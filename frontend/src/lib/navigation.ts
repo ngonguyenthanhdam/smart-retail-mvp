@@ -44,7 +44,7 @@ export function findSection(value: string) {
 export function canAccessSection(role: UserRole, section: SectionId): boolean {
   if (role === 'ADMIN') return true;
   if (role === 'STORE_MANAGER')
-    return section !== 'stores' && section !== 'users' && section !== 'imports';
+    return section !== 'stores' && section !== 'users';
   return (
     role === 'STAFF' && (section === 'products' || section === 'inventory' || section === 'sales')
   );

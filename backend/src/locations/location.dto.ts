@@ -36,8 +36,13 @@ export function parseLocation(input: unknown, partial = false): Partial<Location
   const result: Partial<LocationInput> = {};
   if (!partial || 'code' in body) result.code = requiredText(body.code, 'Code', 30);
   if (!partial || 'name' in body) result.name = requiredText(body.name, 'Name', 150);
-  if (!partial || 'locationType' in body)
+  if (!partial) {
+    result.locationType = 'locationType' in body
+      ? choiceValue(body.locationType, ['STORE'] as const, 'Location type')
+      : 'STORE';
+  } else if ('locationType' in body) {
     result.locationType = choiceValue(body.locationType, LOCATION_TYPES, 'Location type');
+  }
   if ('address' in body) result.address = optionalText(body.address, 'Address', 2000);
   if ('district' in body) result.district = optionalText(body.district, 'District', 100);
   if ('city' in body) result.city = optionalText(body.city, 'City', 100);

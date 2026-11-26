@@ -6,6 +6,8 @@ import { useMessages } from '@/i18n/provider';
 import { useEffect, useState, type FormEvent } from 'react';
 import { AdminDialog } from '@/components/admin-dialog';
 import { useAuth } from '@/components/auth-provider';
+import { PriceWarning, useLossConfirmation, usePriceReference } from './price-warning';
+import { useFormDraft, useSessionState } from '@/lib/use-session-state';
 import {
   catalogError,
   allOptions,
@@ -31,13 +33,17 @@ export function StoreProductForm({
   const { c, a } = usePageCopy();
   const { user } = useAuth();
   const admin = user?.role === 'ADMIN';
+  const loss = useLossConfirmation();
+  const close = () => { clearDraft(); clearProduct(); onClose(); };
   const [products, setProducts] = useState<Product[] | null>(record ? [record.product] : null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<object | null>(null);
   const [stock, setStock] = useState<RemainingStock[]>([]);
   const [revision, setRevision] = useState(0);
-  const [selectedProduct, setSelectedProduct] = useState(record?.productId ?? '');
+  const [selectedProduct, setSelectedProduct, clearProduct] = useSessionState(`store-price-product:${locationId}:${record?.id ?? 'new'}`, record?.productId ?? '');
+  const { restoreForm, onChange: saveDraft, clear: clearDraft, values: draftValues } = useFormDraft(`store-price:${locationId}:${record?.id ?? selectedProduct}`, ['sellingPrice', 'safetyStock', 'minStockLevel']);
+  const reference = usePriceReference(selectedProduct, locationId);
   const product = products?.find((item) => item.id === selectedProduct);
   const productUnit = product?.baseUnit;
   const defaults = {
@@ -61,7 +67,9 @@ export function StoreProductForm({
     setBusy(true);
     setError('');
     try {
-      await saveRecord('/store-products', values, record?.id);
+      const result = await loss.run((confirmLoss) => saveRecord('/store-products', { ...values, ...(confirmLoss ? { confirmLoss: true } : {}) }, record?.id));
+      if (result === undefined) { setBusy(false); return; }
+      clearDraft(); clearProduct();
       onSaved();
     } catch (e) {
       setBusy(false);
@@ -84,7 +92,8 @@ export function StoreProductForm({
     void save(values);
   }
   return (
-    <AdminDialog titleId="store-product-title" busy={busy} onClose={onClose}>
+    <AdminDialog titleId="store-product-title" busy={busy} onClose={close}>
+      {loss.dialog}
       <h2 id="store-product-title">
         {pending ? c.deactivateStoreProduct : record ? c.editStoreProduct : c.addStoreProduct}
       </h2>
@@ -110,7 +119,7 @@ export function StoreProductForm({
           )}
         </p>
       )}
-      <form className="admin-form" onSubmit={submit}>
+      <form key={`${!!products}:${selectedProduct}`} className="admin-form" onSubmit={submit} ref={restoreForm} onChange={saveDraft}>
         <fieldset className="admin-fieldset" disabled={busy || !products} hidden={!!pending}>
           <p className="catalog-form-hint">{c.requiredFieldsHint}</p>
           <div className="admin-form-grid">
@@ -121,7 +130,7 @@ export function StoreProductForm({
                 name="productId"
                 required
                 disabled={!!record}
-                defaultValue={record?.productId ?? ''}
+                defaultValue={selectedProduct}
                 onChange={(event) => setSelectedProduct(event.target.value)}
               >
                 <option value="">{c.choose}</option>
@@ -168,6 +177,8 @@ export function StoreProductForm({
               </select>
             </div>}
           </div>
+          <PriceWarning selling={draftValues.sellingPrice ?? record?.sellingPrice ?? defaults.sellingPrice}
+            cost={reference?.baseCost ?? product?.defaultCost} unit={unitLabel(productUnit)} />
         </fieldset>
         {pending && <div role="alert"><p>{c.stockWarning}</p><ul>{stock.map((s) => <li key={s.locationId}>{s.locationName}: {s.quantity}</li>)}</ul></div>}
         <div className="admin-form-actions">
@@ -175,7 +186,7 @@ export function StoreProductForm({
             type="button"
             className="secondary-button"
             disabled={busy}
-            onClick={() => (pending ? setPending(null) : onClose())}
+            onClick={() => (pending ? setPending(null) : close())}
           >
             {pending ? a.back : a.cancel}
           </button>

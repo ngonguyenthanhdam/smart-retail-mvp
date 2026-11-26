@@ -45,7 +45,7 @@ async function provision() {
     } else if (Object.values(role.rows[0]).some(Boolean)) {
       throw new Error('The existing application role has elevated privileges. It was not altered.');
     }
-    for (const name of ['retailsense', 'retailsense_test']) {
+    for (const name of ['retailsense', 'retailsense_test', 'retailsense_momo_sandbox']) {
       const existing = await admin.query(
         'SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = $1',
         [name],

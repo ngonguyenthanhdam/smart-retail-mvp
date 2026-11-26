@@ -108,6 +108,29 @@ test('Dashboard preview is scoped; manager and staff guards remain unchanged', a
   await expect(page.locator('[data-dashboard-metrics]')).toHaveCount(0);
 });
 
+for (const role of ['ADMIN', 'STORE_MANAGER']) {
+  test(`Dashboard sales history link reaches the invoice list for ${role} in VI and EN`, async ({ page }) => {
+    const api = await mockApi(page, { role });
+    await page.setViewportSize({ width: 375, height: 844 });
+    for (const [language, linkName, heading] of [
+      ['Tiếng Việt', 'Xem lịch sử bán hàng', 'Lịch sử bán hàng'],
+      ['English', 'View sales history', 'Sales history'],
+    ]) {
+      await page.goto('/dashboard');
+      await page.getByRole('button', { name: language, exact: true }).click();
+      const link = page.getByRole('link', { name: linkName, exact: true });
+      await expect(link).toHaveAttribute('href', '/sales');
+      await noPageOverflow(page);
+      await link.click();
+      await expect(page).toHaveURL(/\/sales\/history$/);
+      await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
+      await noPageOverflow(page);
+    }
+    expect(api.writes).toEqual([]);
+    expect(api.unknown).toEqual([]);
+  });
+}
+
 test('Dashboard report failure stays explicit and retry restores the same report', async ({ page }) => {
   const api = await mockApi(page);
   let fail = true;

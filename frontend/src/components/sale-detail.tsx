@@ -1,6 +1,7 @@
 'use client';
 import { useFormatters } from '@/i18n/formatters';
 import { useMessages } from '@/i18n/provider';
+import { usePaymentCopy } from '@/i18n/payments';
 import { AdminDialog } from '@/components/admin-dialog';
 import { useAuth } from '@/components/auth-provider';
 import { type SaleDetail as Detail } from '@/lib/operations';
@@ -9,10 +10,11 @@ import { formatMoney, formatQuantity } from '@/lib/format';
 import { StatusBadge } from './status-value';
 import { operationTone } from '@/lib/presentation-status';
 
-export function SaleDetail({ record, onClose }: { record: Detail; onClose: () => void }) {
-  const { displayDate, unitLabel } = useFormatters();
+export function SaleDetail({ record, onClose, newTransaction = false }: { record: Detail; onClose: () => void; newTransaction?: boolean }) {
+  const { formatTimestamp, unitLabel } = useFormatters();
   const { statusCopy, vi, importCopy, o } = usePageCopy();
   const { user } = useAuth();
+  const payment = usePaymentCopy();
   const costs = user?.role !== 'STAFF';
   return (
     <AdminDialog titleId="sale-detail-title" onClose={onClose}>
@@ -22,11 +24,16 @@ export function SaleDetail({ record, onClose }: { record: Detail; onClose: () =>
         <p>
           {record.location?.name} ·{' '}
           <StatusBadge tone={operationTone(record.status)}>{o.status[record.status]}</StatusBadge> ·{' '}
-          {displayDate(record.soldAt)}
+          {formatTimestamp(record.soldAt)}
         </p>
         <p>
           {o.createdBy}: {record.creator?.fullName ?? vi.admin.noValue}
         </p>
+        <dl className="operation-totals">
+          <div><dt>{payment.method}</dt><dd>{record.sandboxDemo ? 'MoMo QR (Sandbox)' : record.paymentMethod === 'MOMO' ? 'MoMo QR' : record.paymentMethod === 'CASH' ? payment.cash : payment.unknown}</dd></div>
+          <div><dt>{payment.paymentStatus}</dt><dd>{record.paymentMethod && record.status === 'COMPLETED' ? payment.paid : payment.unknown}</dd></div>
+          {record.momoPayment?.transId && <div><dt>{payment.transaction}</dt><dd>{record.momoPayment.transId}</dd></div>}
+        </dl>
         <p>{record.importJobId ? importCopy.origin.historical : importCopy.origin.live}</p>
         <p className="table-scroll-hint">{statusCopy.tableHint}</p>
         <div className="admin-table-scroll" tabIndex={0} role="region" aria-label={o.items}>
@@ -79,6 +86,7 @@ export function SaleDetail({ record, onClose }: { record: Detail; onClose: () =>
           </div>
         </dl>
         <div className="admin-form-actions">
+          {newTransaction && <button className="primary-button" onClick={onClose}>{payment.newSale}</button>}
           <button className="secondary-button" onClick={onClose}>
             {vi.catalog.close}
           </button>

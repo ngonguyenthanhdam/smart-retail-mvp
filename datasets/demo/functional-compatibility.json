@@ -1,0 +1,28 @@
+{
+  "fromSchemaSha256": "b8758f51cfa650c8d3e9432ebd2a76f879bca01dec33807a19f4d42db5a143d2",
+  "beforeExpenseVoidSha256": "f3fdc8926f002a825155e5065cd767d8f369fe0e4fc4fa259e78ce7951b63707",
+  "toSchemaSha256": "df2c5ccdedbaaebabf94285a8ede4ceee912233de5699eff6e1468ac8b2cbbce",
+  "additionalMigrations": [
+    {
+      "name": "20261115010000_replenishment_cycles",
+      "sha256": "0626f47f48c9a0d77c5d1937fe7b7c955ca14b30da5559419572fa8e8600cff4"
+    },
+    {
+      "name": "20261120010000_momo_checkout",
+      "sha256": "10a43787889489e5c0c35dc40b8e757e88b38441ef83e20e733242b549bf4181"
+    },
+    {
+      "name": "20261123010000_expense_void",
+      "sha256": "95457a748505460a08c6ae5af8d3e032363618b0b18abb3bfb9ca383153a72c4"
+    },
+    {
+      "name": "20261124010000_csv_imports",
+      "sha256": "1718e11be6e0656744e223693982db6889b7384da78baa1c162ae1c1924eedd1"
+    },
+    {
+      "name": "20261124010100_opening_balance_time",
+      "sha256": "71d957c7d823eced3917448cb479017da16d0097fc2e17113199701d61b20505"
+    }
+  ],
+  "beforeCsvSha256": "ea335af9ed0b378f063bfe9ef898aec9baf795e6a5d8d3a428a19e9a2469454b"
+}

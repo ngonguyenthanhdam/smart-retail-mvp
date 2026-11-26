@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Header, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Header, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { productBody, productUploadOptions } from './product-images';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
@@ -27,6 +27,17 @@ export class ProductsController {
   detail(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.products.detail(id, user);
   }
+  @Get(':id/price-reference')
+  @Roles('ADMIN', 'STORE_MANAGER')
+  @Header('Cache-Control', 'no-store')
+  priceReference(@Param('id') id: string, @Query() query: unknown, @CurrentUser() user: AuthenticatedUser) {
+    return this.products.priceReference(id, query, user);
+  }
+  @Delete(':id')
+  remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.products.remove(id, user.id);
+  }
+
   @Post()
   @UseInterceptors(FileInterceptor('image', productUploadOptions))
   @Header('Cache-Control', 'no-store')

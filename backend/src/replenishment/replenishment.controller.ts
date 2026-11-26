@@ -21,6 +21,10 @@ export class ReplenishmentController {
   generate(@Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
     return this.service.generate(body, user);
   }
+  @Post('history/hide')
+  hideHistory(@Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.hideHistory(body, user);
+  }
   @Post(':id/decision')
   @Header('Cache-Control', 'no-store')
   decide(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {

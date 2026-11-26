@@ -1,4 +1,5 @@
 'use client';
+import type { ReactNode } from 'react';
 import { useFormatters } from '@/i18n/formatters';
 import { useMessages, useScreen } from '@/i18n/provider';
 import { LayoutGrid, List, Pencil, Package, CalendarClock } from 'lucide-react';
@@ -30,10 +31,12 @@ export function CatalogCard({
   sellingPrice,
   isActive = product.isActive,
   onEdit,
+  extraAction,
 }: {
   product: Product;
   sellingPrice?: string;
   isActive?: boolean | null;
+  extraAction?: ReactNode;
   onEdit?: () => void;
 }) {
   const { unitLabel } = useFormatters();
@@ -44,7 +47,6 @@ export function CatalogCard({
       <div className="catalog-product-visual">
         <ProductImage
           name={product.name}
-          category={product.category?.name}
           imageKey={product.imageKey} imagePath={product.imagePath}
         />
         <span className={`catalog-state ${isActive ? '' : 'is-inactive'}`}>
@@ -53,7 +55,6 @@ export function CatalogCard({
       </div>
       <div className="catalog-product-body">
         <div className="product-meta">
-          <span>{product.category?.name ?? t.uncategorized}</span>
           <span>{product.sku}</span>
         </div>
         <h2>{product.name}</h2>
@@ -87,6 +88,7 @@ export function CatalogCard({
               <Pencil size={17} />
             </button>
           )}
+          {extraAction}
         </div>
       </div>
     </article>

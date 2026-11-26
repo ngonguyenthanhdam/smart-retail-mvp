@@ -1,6 +1,6 @@
 import type { DictionaryShape } from '../types';
 export const vi = {
-  eyebrow: 'Cùng cửa hàng phát triển',
+  eyebrow: 'Quản lý bán lẻ',
   title: 'Chào mừng trở lại',
   description: 'Đăng nhập để bắt đầu ngày làm việc của bạn.',
   identifier: 'Tên đăng nhập hoặc email',
@@ -37,7 +37,7 @@ export const vi = {
   resetInvalid: 'Liên kết không hợp lệ hoặc đã hết hạn. Hãy yêu cầu liên kết mới.',
   resetFailed: 'Chưa thể đổi mật khẩu. Vui lòng thử lại.',
   requestNewLink: 'Yêu cầu liên kết mới',
-  footer: 'Vận hành rõ ràng. Quyết định vững vàng.',
+  footer: 'Quản lý bán hàng, nhập hàng và tồn kho.',
   loading: 'Đang mở không gian làm việc…',
   unavailableTitle: 'Chưa thể tải tài khoản',
   unavailableDescription: 'Kiểm tra kết nối và thử lại.',
@@ -53,7 +53,7 @@ export const vi = {
   },
 } as const;
 export const en = {
-  eyebrow: 'Retail workspace',
+  eyebrow: 'Retail management',
   title: 'Welcome back',
   description: 'Sign in to your account to continue.',
   identifier: 'Username or Email',
@@ -90,7 +90,7 @@ export const en = {
   resetInvalid: 'This reset link is invalid or has expired. Request a new link to continue.',
   resetFailed: "We couldn't reset your password. Please try again.",
   requestNewLink: 'Request a new reset link',
-  footer: 'Your workspace for retail operations and planning.',
+  footer: 'Manage sales, purchases and inventory.',
   loading: 'Loading your workspace…',
   unavailableTitle: 'Unable to load your account',
   unavailableDescription: 'Please check your connection and try again.',

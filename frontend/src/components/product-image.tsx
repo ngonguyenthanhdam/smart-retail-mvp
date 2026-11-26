@@ -23,7 +23,6 @@ export function ProductImage({ name, imagePath, imageKey, previewUrl, className 
   name: string;
   imagePath?: string | null;
   previewUrl?: string;
-  category?: string | null;
   imageKey?: string | null;
   className?: string;
 }) {

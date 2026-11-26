@@ -1,10 +1,13 @@
 'use client';
+import { useSessionState } from '@/lib/use-session-state';
 import { Feedback } from '@/i18n/feedback';
 import { useMessages } from '@/i18n/provider';
 import { LoaderCircle, Plus, Store } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 
 import { AdminDialog } from '@/components/admin-dialog';
+import { useFunctionalCopy } from '@/i18n/functional';
+import { RecordAction } from './record-action';
 import { useAuth } from '@/components/auth-provider';
 
 import { ApiRequestError } from '@/lib/api';
@@ -60,7 +63,7 @@ function LocationForm({
     const values: LocationValues = {
       code: value('code'),
       name: value('name'),
-      locationType: value('locationType') as LocationType,
+      ...(location && { locationType: value('locationType') as LocationType }),
       address: value('address') || null,
       district: value('district') || null,
       city: value('city') || null,
@@ -94,18 +97,20 @@ function LocationForm({
                 autoFocus
               />
             </div>
-            <div className="form-field">
-              <label htmlFor="location-type">{copy.type}</label>
-              <select
-                id="location-type"
-                name="locationType"
-                defaultValue={location?.locationType ?? 'STORE'}
-                aria-describedby="warehouse-hint"
-              >
-                <option value="STORE">{copy.types.STORE}</option>
-                <option value="CENTRAL_WAREHOUSE">{copy.types.CENTRAL_WAREHOUSE}</option>
-              </select>
-            </div>
+            {location && (
+              <div className="form-field">
+                <label htmlFor="location-type">{copy.type}</label>
+                <select
+                  id="location-type"
+                  name="locationType"
+                  defaultValue={location.locationType}
+                  aria-describedby="warehouse-hint"
+                >
+                  <option value="STORE">{copy.types.STORE}</option>
+                  <option value="CENTRAL_WAREHOUSE">{copy.types.CENTRAL_WAREHOUSE}</option>
+                </select>
+              </div>
+            )}
             <div className="form-field admin-span-full">
               <label htmlFor="location-name">{copy.name}</label>
               <input
@@ -162,9 +167,11 @@ function LocationForm({
               </select>
             </div>
           </div>
-          <p className="field-hint" id="warehouse-hint">
-            {copy.warehouseHint}
-          </p>
+          {location && (
+            <p className="field-hint" id="warehouse-hint">
+              {copy.warehouseHint}
+            </p>
+          )}
         </fieldset>
         {pending && (
           <p className="admin-dialog-description">
@@ -280,8 +287,9 @@ function DeactivateLocation({
 
 export function LocationsPage() {
   const { vi, copy, common } = usePageCopy();
+  const f = useFunctionalCopy();
   const { retry } = useAuth();
-  const [query, setQuery] = useState<LocationQuery>(initialQuery);
+  const [query, setQuery] = useSessionState<LocationQuery>('filters', initialQuery);
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<LocationPage | null>(null);
   const [error, setError] = useState('');
@@ -318,7 +326,7 @@ export function LocationsPage() {
     return () => {
       controller.abort();
     };
-  }, [query, revision, failureMessage]);
+  }, [query, revision, failureMessage, setQuery]);
 
   function refresh() {
     setError('');
@@ -425,11 +433,11 @@ export function LocationsPage() {
               name="search"
               placeholder={copy.searchPlaceholder}
               maxLength={150}
-            />
+             defaultValue={query.search} />
           </div>
           <div className="form-field">
             <label htmlFor="locations-type">{copy.type}</label>
-            <select id="locations-type" name="type" defaultValue="">
+            <select id="locations-type" name="type" defaultValue={query.type}>
               <option value="">{copy.allTypes}</option>
               <option value="STORE">{copy.types.STORE}</option>
               <option value="CENTRAL_WAREHOUSE">{copy.types.CENTRAL_WAREHOUSE}</option>
@@ -437,7 +445,7 @@ export function LocationsPage() {
           </div>
           <div className="form-field">
             <label htmlFor="locations-status">{common.status}</label>
-            <select id="locations-status" name="status" defaultValue="all">
+            <select id="locations-status" name="status" defaultValue={query.status}>
               <option value="all">{common.allStatuses}</option>
               <option value="active">{common.active}</option>
               <option value="inactive">{common.inactive}</option>
@@ -533,6 +541,8 @@ export function LocationsPage() {
                               ? common.deactivate
                               : common.activate}
                         </button>
+                        {location.canDelete && <RecordAction name={location.name}
+                          path={`/locations/${location.id}`} method="DELETE" onSaved={() => { setQuery({ ...query, page: 1 }); saved(f.recordDeleted); }} />}
                       </div>
                     </td>
                   </tr>

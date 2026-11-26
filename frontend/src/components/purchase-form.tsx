@@ -1,4 +1,5 @@
 'use client';
+import { useFunctionalCopy } from '@/i18n/functional';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback } from '@/i18n/feedback';
 import { useMessages } from '@/i18n/provider';
@@ -9,6 +10,8 @@ import { useAuth } from '@/components/auth-provider';
 import { catalogError, allOptions, saveRecord, type Product } from '@/lib/catalog';
 import type { Location } from '@/lib/locations';
 import { localDate, type PurchaseDetail } from '@/lib/operations';
+import { PriceWarning, useLossConfirmation, usePriceReference } from './price-warning';
+import { useFormDraft, useSessionState } from '@/lib/use-session-state';
 
 type Line = {
   key: string;
@@ -39,15 +42,19 @@ export function PurchaseForm({
   const { vi, o, c, a } = usePageCopy();
   const { user } = useAuth();
   const admin = user?.role === 'ADMIN';
+  const loss = useLossConfirmation();
+  const { restoreForm, onChange: saveDraft, clear: clearDraft } = useFormDraft(`purchase:${record?.id ?? 'new'}`, ['orderedAt', 'note']);
+  const [locationId, setLocationId, clearLocation] = useSessionState(`purchase-location:${record?.id ?? 'new'}`, record?.locationId ?? user?.locationId ?? '');
+  const close = () => { clearDraft(); clearLines(); clearLocation(); onClose(); };
   const [products, setProducts] = useState<Product[] | null>(null);
   const [locations, setLocations] = useState<Location[]>([]);
-  const [lines, setLines] = useState<Line[]>(() =>
+  const [lines, setLines, clearLines] = useSessionState<Line[]>(`purchase-lines:${record?.id ?? 'new'}`, () =>
     record
       ? record.items.map((i) => ({
           key: i.id,
           productId: i.productId,
           purchaseQuantity: i.purchaseQuantity,
-          unitCost: i.unitCost,
+          unitCost: i.costPending ? '' : i.unitCost,
           lotNumber: i.lotNumber ?? '',
           expiryDate: i.expiryDate?.slice(0, 10) ?? '',
         }))
@@ -89,14 +96,11 @@ export function PurchaseForm({
     setError('');
     const date = String(f.get('orderedAt'));
     try {
-      await saveRecord(
+      const result = await loss.run((confirmLoss) => saveRecord(
         '/purchases',
         {
-          locationId: record?.replenishmentRecommendationId
-            ? record.locationId
-            : admin
-              ? String(f.get('locationId'))
-              : user?.locationId,
+          locationId,
+          confirmLoss,
           orderedAt:
             record && date === localDate(record.orderedAt)
               ? record.orderedAt
@@ -111,7 +115,9 @@ export function PurchaseForm({
           })),
         },
         record?.id,
-      );
+      ));
+      if (result === undefined) { setBusy(false); return; }
+      clearDraft(); clearLines(); clearLocation();
       onSaved();
     } catch (e) {
       setError(catalogError(e));
@@ -119,7 +125,8 @@ export function PurchaseForm({
     }
   }
   return (
-    <AdminDialog titleId="purchase-form-title" busy={busy} onClose={onClose}>
+    <AdminDialog titleId="purchase-form-title" busy={busy} onClose={close}>
+      {loss.dialog}
       <div className="operation-dialog">
         <h2 id="purchase-form-title">{record ? o.editPurchase : o.newPurchase}</h2>
         {error && (
@@ -145,7 +152,7 @@ export function PurchaseForm({
           </p>
         )}
         {products?.length === 0 && <p>{o.noProducts}</p>}
-        <form className="admin-form" onSubmit={submit}>
+        <form className="admin-form" onSubmit={submit} ref={restoreForm} onChange={saveDraft}>
           <fieldset className="admin-fieldset" disabled={busy || !products}>
             <div className="admin-form-grid">
               {admin ? (
@@ -156,7 +163,8 @@ export function PurchaseForm({
                     name="locationId"
                     required
                     disabled={!!record?.replenishmentRecommendationId}
-                    defaultValue={record?.locationId ?? ''}
+                    value={locationId}
+                    onChange={(e) => setLocationId(e.target.value)}
                   >
                     <option value="">{o.chooseLocation}</option>
                     {locations.map((l) => (
@@ -266,6 +274,8 @@ export function PurchaseForm({
                         />
                       </div>
                     </div>
+                    <PurchaseLinePrice product={product} locationId={locationId} cost={line.unitCost}
+                      onUseReference={(value) => update(line.key, 'unitCost', value)} />
                     <p>
                       {o.baseQuantity}:{' '}
                       {formatQuantity(
@@ -301,7 +311,7 @@ export function PurchaseForm({
             <p className="field-hint">{o.estimated}</p>
           </fieldset>
           <div className="admin-form-actions">
-            <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>
+            <button type="button" className="secondary-button" disabled={busy} onClick={close}>
               {a.cancel}
             </button>
             <button className="primary-button" disabled={busy || !products?.length}>
@@ -312,6 +322,21 @@ export function PurchaseForm({
       </div>
     </AdminDialog>
   );
+}
+
+function PurchaseLinePrice({ product, locationId, cost, onUseReference }: {
+  product?: Product; locationId: string; cost: string; onUseReference: (value: string) => void;
+}) {
+  const f = useFunctionalCopy();
+  const reference = usePriceReference(product?.id ?? '', locationId);
+  const { unitLabel } = useFormatters();
+  return <>
+    {reference?.suggestedUnitCost != null && <p className="field-hint">
+      {f.referenceCost}: {formatMoney(reference.suggestedUnitCost)} / {unitLabel(product?.purchaseUnit)} · {reference.priceSource?.location?.name}.
+      <button type="button" className="text-button" onClick={() => onUseReference(reference.suggestedUnitCost!)}>{f.useReference}</button>
+    </p>}
+    <PriceWarning selling={reference?.sellingPrice} cost={cost} ratio={product?.purchaseToBaseRatio ?? 0} unit={unitLabel(product?.baseUnit)} />
+  </>;
 }
 
 function usePageCopy() {

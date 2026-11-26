@@ -13,7 +13,7 @@ export type Purchase = {
   status: 'DRAFT' | 'RECEIVED' | 'CANCELLED';
   orderedAt: string;
   receivedAt: string | null;
-  totalCost: string;
+  totalCost: string | null;
   note: string | null;
   location: { id: string; code: string; name: string } | null;
   creator: { fullName: string } | null;
@@ -27,6 +27,7 @@ export type PurchaseDetail = Purchase & {
     purchaseQuantity: string;
     baseQuantity: string;
     unitCost: string;
+    costPending?: boolean;
     lotNumber: string | null;
     expiryDate: string | null;
     lineTotal: string;
@@ -34,6 +35,9 @@ export type PurchaseDetail = Purchase & {
   }[];
 };
 export type Sale = {
+  paymentMethod?: 'CASH' | 'MOMO' | null;
+  momoPayment?: { transId: string | null } | null;
+  sandboxDemo?: boolean;
   id: string;
   invoiceNumber: string;
   locationId: string;
@@ -59,6 +63,8 @@ export type SaleDetail = Sale & {
   }[];
 };
 export type Expense = {
+  archivedAt: string | null;
+  voidedAt: string | null;
   id: string;
   locationId: string | null;
   expenseType: 'RENT' | 'SALARY' | 'ELECTRICITY' | 'WATER' | 'TRANSPORT' | 'MARKETING' | 'OTHER';

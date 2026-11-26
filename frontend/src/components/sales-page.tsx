@@ -1,9 +1,13 @@
 'use client';
+import { useFunctionalCopy } from '@/i18n/functional';
+import { useSessionState } from '@/lib/use-session-state';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback } from '@/i18n/feedback';
 import { useMessages, useScreen } from '@/i18n/provider';
 import { catalogError } from '@/lib/catalog';
-import { useState } from 'react';
+import { usePaymentCopy } from '@/i18n/payments';
+import type { Payment } from './momo-checkout';
+import { useEffect, useState } from 'react';
 import { History, ShoppingBasket, CheckCircle2 } from 'lucide-react';
 import { OperationList } from './operation-list';
 import { SaleDetail } from './sale-detail';
@@ -19,20 +23,39 @@ import { operationTone } from '@/lib/presentation-status';
 
 export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
   const { displayDate } = useFormatters();
+  const f = useFunctionalCopy();
+  const pay = usePaymentCopy();
   const { t, o, a } = usePageCopy();
   const { user } = useAuth();
   const canSell = user?.role === 'STAFF' && !historyOnly;
-  const [mode, setMode] = useState<'pos' | 'history'>(historyOnly ? 'history' : 'pos');
+  const [mode, setMode] = useSessionState<'pos' | 'history'>('tab', historyOnly ? 'history' : 'pos');
   const [revision, setRevision] = useState(0);
   const [success, setSuccess] = useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  async function open(id: string) {
+  const [newReceipt, setNewReceipt] = useState(false);
+  const [reviews, setReviews] = useState<Payment[]>([]);
+  const history = !canSell || mode === 'history';
+  useEffect(() => {
+    if (!history || !user) return;
+    const abort = new AbortController();
+    async function refresh() {
+      try {
+        const rows = await apiRequest<Payment[]>('/payments/momo/review', { signal: abort.signal });
+        if (!abort.signal.aborted && Array.isArray(rows)) setReviews(rows);
+      } catch { /* Invoice history is independently available. */ }
+    }
+    void refresh();
+    const timer = setInterval(() => void refresh(), 30000);
+    return () => { abort.abort(); clearInterval(timer); };
+  }, [history, user, revision]);
+  async function open(sale: Sale) {
+    setNewReceipt(false);
     setBusy(true);
     setError('');
     try {
-      setDetail(await apiRequest<Detail>(`/sales/${id}`));
+      setDetail(await apiRequest<Detail>((sale.sandboxDemo ? '/payments/momo/receipts/' : '/sales/') + sale.id));
     } catch (e) {
       setError(catalogError(e));
     } finally {
@@ -41,11 +64,14 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
   }
   return (
     <div className="page-content sales-workspace">
+      {historyOnly && <p className="field-hint">{f.salesRetention}</p>}
       <div className="page-heading">
         <div>
           <p className="eyebrow">{t.storeTransactions}</p>
           <h1>{canSell ? t.sales : t.salesHistory}</h1>
-          <p className="page-description">{canSell ? t.selectProductsReviewTheCartAndComplete : t.lookUpRecordedStoreInvoices}</p>
+          <p className="page-description">
+            {history ? t.lookUpRecordedStoreInvoices : t.selectProductsReviewTheCartAndComplete}
+          </p>
         </div>
         {canSell && <div className="segmented-control" aria-label={t.salesMode}>
           <button
@@ -64,10 +90,10 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
               setError('');
             }}
           >
-            <History size={17} /> {t.history}
+            <History size={17} /> {t.salesHistory}
           </button>
         </div>}
-        {historyOnly && user?.role === 'STAFF' && <Link className="primary-button" href="/sales">{t.pointOfSale}</Link>}
+        {historyOnly && user?.role === 'STAFF' && <Link className="primary-button" href="/sales">{t.backToSales}</Link>}
       </div>
       {error && (
         <p className="form-error" role="alert">
@@ -85,26 +111,33 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
       )}
       {canSell && <div hidden={mode !== 'pos'}>
         <SaleForm
-          key={revision}
+          key={[user?.id, user?.locationId, revision].join('-')}
           onClose={() => setMode('history')}
           onSaved={(sale) => {
+            setNewReceipt(true);
             setDetail(sale);
             setSuccess(true);
             setRevision((value) => value + 1);
           }}
         />
       </div>}
+      {history && reviews.length > 0 && <section className="admin-card">
+        <h2>{pay.reviewList}</h2>
+        {reviews.map(row => <p key={row.id}>{row.location.name} · {row.id} · {formatMoney(row.amount)}
+          {row.transId && <> · {pay.transaction} {row.transId}</>} · {row.paidAt ? pay.received : pay.statuses.REVIEW_REQUIRED}</p>)}
+      </section>}
       {(!canSell || mode === 'history') && (
         <OperationList<Sale>
           embedded
           path="/sales"
+          paymentFilter={pay}
           title={t.salesHistory}
           description={t.lookUpRecordedStoreInvoices}
           revision={revision}
           createLabel={o.newSale}
           onCreate={canSell ? () => setMode('pos') : undefined}
           statuses={['COMPLETED', 'VOIDED']}
-          columns={[o.invoiceNumber, o.location, o.soldAt, a.status, o.total, a.actions]}
+          columns={[o.invoiceNumber, o.location, o.soldAt, a.status, pay.method, pay.paymentStatus, pay.transaction, o.total, a.actions]}
           row={(sale) => (
             <>
               <th scope="row" className="operation-number">
@@ -115,9 +148,12 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
               <td>
                 <StatusBadge tone={operationTone(sale.status)}>{o.status[sale.status]}</StatusBadge>
               </td>
+              <td>{sale.sandboxDemo ? 'MoMo QR (Sandbox)' : sale.paymentMethod === 'MOMO' ? 'MoMo QR' : sale.paymentMethod === 'CASH' ? pay.cash : pay.unknown}</td>
+              <td>{sale.paymentMethod && sale.status === 'COMPLETED' ? pay.paid : pay.unknown}</td>
+              <td>{sale.momoPayment?.transId ?? '—'}</td>
               <td className="numeric-cell">{formatMoney(sale.totalAmount)}</td>
               <td>
-                <button className="text-button" disabled={busy} onClick={() => void open(sale.id)}>
+                <button className="text-button" disabled={busy} onClick={() => void open(sale)}>
                   {o.view}
                 </button>
               </td>
@@ -125,7 +161,7 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
           )}
         />
       )}
-      {detail && <SaleDetail record={detail} onClose={() => setDetail(null)} />}
+      {detail && <SaleDetail record={detail} newTransaction={newReceipt} onClose={() => { setDetail(null); if (newReceipt) { setMode('pos'); setSuccess(false); } }} />}
     </div>
   );
 }

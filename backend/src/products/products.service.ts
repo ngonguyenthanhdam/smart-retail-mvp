@@ -6,11 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
+import { deletionOptions, removeUnused } from '../common/unused-master';
 import { PrismaService } from '../database/prisma.service';
 import { databaseError, serializable } from '../common/database-errors';
 import { assignmentOptions, confirmRemainingStock, productDefaults, syncAssignments } from '../store-products/assignment';
 import { ProductImages } from './product-images';
-import { listQuery, uuidValue } from '../common/validation';
+import { bodyObject, listQuery, uuidValue } from '../common/validation';
+import { checkPriceRisk, confirmLoss, purchaseReference } from '../common/price-risk';
 import { parseProduct } from './product.dto';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { resolveLocationScope } from '../auth/location-scope';
@@ -35,7 +37,6 @@ export const productSelect = {
   isActive: true,
   createdAt: true,
   updatedAt: true,
-  category: { select: { id: true, code: true, name: true } },
   baseUnit: { select: { id: true, code: true, name: true, symbol: true, allowFraction: true } },
   purchaseUnit: { select: { id: true, code: true, name: true, symbol: true } },
 } as const;
@@ -43,6 +44,24 @@ export const productSelect = {
 @Injectable()
 export class ProductsService {
   constructor(private readonly prisma: PrismaService, private readonly images: ProductImages) {}
+  async priceReference(rawId: string, input: unknown, user: AuthenticatedUser) {
+    if (user.role === 'STAFF') throw new ForbiddenException('Cost access requires store management.');
+    const query = bodyObject(input, ['locationId']);
+    const locationId = resolveLocationScope(user, query.locationId === undefined ? undefined : uuidValue(query.locationId));
+    const productId = uuidValue(rawId);
+    return this.prisma.$transaction(async (tx) => {
+      const product = await tx.product.findFirst({ where: { id: productId, deletedAt: null } });
+      if (!product) throw new NotFoundException('Product not found.');
+      const setting = locationId ? await tx.storeProduct.findUnique({ where: { locationId_productId: { locationId, productId } } }) : null;
+      if (user.role !== 'ADMIN' && !setting) throw new NotFoundException('Product not assigned to your store.');
+      const reference = await purchaseReference(tx, productId, locationId);
+      return { sellingPrice: setting?.sellingPrice ?? (locationId ? null : product.defaultSellingPrice),
+        baseCost: reference?.baseCost ?? null,
+        suggestedUnitCost: reference && product.purchaseToBaseRatio?.gt(0) ? reference.baseCost.mul(product.purchaseToBaseRatio).toDecimalPlaces(2) : null,
+        priceSource: reference ? { scope: reference.scope, location: reference.location, date: reference.date } : null,
+      };
+    });
+  }
   async image(filename: string, user: AuthenticatedUser) {
     const locationId = resolveLocationScope(user);
     const path = `/products/images/${filename}`;
@@ -55,8 +74,10 @@ export class ProductsService {
     if (!product) throw new NotFoundException('Image not found.');
     return this.images.read(path);
   }
+  remove(id: string, actorId: string) { return removeUnused(this.prisma, 'products', id, actorId); }
+
   async list(input: unknown, user: AuthenticatedUser) {
-    const { query, search, status, page, pageSize } = listQuery(input, ['categoryId', 'available']);
+    const { query, search, status, page, pageSize } = listQuery(input, ['available']);
     if (query.available !== undefined && query.available !== 'true')
       throw new BadRequestException('Available must be true when provided.');
     const available = query.available === 'true';
@@ -65,7 +86,6 @@ export class ProductsService {
     const locationId = resolveLocationScope(user);
     const where: Prisma.ProductWhereInput = {
       deletedAt: null,
-      ...(query.categoryId ? { categoryId: uuidValue(query.categoryId) } : {}),
       ...(status === 'active'
         ? { isActive: true }
         : status === 'inactive'
@@ -119,7 +139,7 @@ export class ProductsService {
         suggestedUnitCost: cost?.lte('999999999999.99') ? cost.toString() : null,
       };
     }) : items;
-    return { items: options, total, page, pageSize };
+    return { items: user.role === 'ADMIN' && !available ? await deletionOptions(this.prisma, 'products', items) : options, total, page, pageSize };
   }
   async detail(rawId: string, user: AuthenticatedUser) {
     const locationId = resolveLocationScope(user);
@@ -152,11 +172,12 @@ export class ProductsService {
       isActive?: boolean | null;
     },
   ) {
-    const category =
-      data.categoryId && (await tx.category.findUnique({ where: { id: data.categoryId } }));
-    if (!category) throw new BadRequestException('Select a category.');
-    if (data.isActive !== false && !category.isActive)
-      throw new ConflictException('An active product requires an active category.');
+    if (data.categoryId) {
+      const category = await tx.category.findUnique({ where: { id: data.categoryId } });
+      if (!category) throw new BadRequestException('Unknown categoryId.');
+      if (data.isActive !== false && !category.isActive)
+        throw new ConflictException('An active product requires an active category.');
+    }
     for (const id of [data.baseUnitId, data.purchaseUnitId]) {
       if (!id || !(await tx.unit.findUnique({ where: { id } })))
         throw new BadRequestException('Select valid base and purchase units.');
@@ -164,6 +185,7 @@ export class ProductsService {
   }
   async create(input: unknown, file?: Express.Multer.File) {
     const data = parseProduct(input, false);
+    checkPriceRisk(data.defaultSellingPrice, data.defaultCost, confirmLoss(input));
     const options = assignmentOptions(input as Record<string, unknown>);
     if (!data.defaultSellingPrice) throw new BadRequestException({ code: 'DEFAULT_PRICE_REQUIRED', message: 'A positive default selling price is required.' });
     const image = file ? await this.images.save(file) : undefined;
@@ -222,7 +244,9 @@ export class ProductsService {
               'All existing lots require expiry dates before enabling expiry tracking.',
             );
           }
-          await this.validateRelations(tx, { ...current, ...data });
+          await this.validateRelations(tx, { ...current, ...data, categoryId: data.categoryId });
+          if (data.defaultSellingPrice !== undefined || data.defaultCost !== undefined)
+            checkPriceRisk(data.defaultSellingPrice ?? current.defaultSellingPrice, data.defaultCost ?? current.defaultCost, confirmLoss(input));
           if (data.isGlobalAllStores ?? current.isGlobalAllStores)
             productDefaults({ ...current, ...data });
           if (current.isActive && data.isActive === false)

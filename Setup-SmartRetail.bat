@@ -1,5 +1,7 @@
 @echo off
 setlocal
+rem Let Windows PowerShell load its own built-in modules when launched from PowerShell 7.
+set "PSModulePath="
 if not exist "%~dp0setup.ps1" (
     echo [ERROR] setup.ps1 was not found. Extract or clone the entire repository first.
     pause

@@ -6,13 +6,14 @@ import { AdminDialog } from '@/components/admin-dialog';
 import { ProductImage, productIllustrations } from '@/components/product-image';
 import type { Location } from '@/lib/locations';
 import { apiRequest } from '@/lib/api';
+import { PriceWarning, useLossConfirmation } from './price-warning';
+import { useFormDraft } from '@/lib/use-session-state';
 import {
   allOptions,
   catalogError,
   saveRecord,
   remainingStock,
   type RemainingStock,
-  type Category,
   type Product,
   type Unit,
 } from '@/lib/catalog';
@@ -27,8 +28,10 @@ export function ProductForm({
   onSaved: () => void;
 }) {
   const { c, a } = usePageCopy();
+  const loss = useLossConfirmation();
+  const { restoreForm, onChange: saveDraft, clear: clearDraft, values: draftValues } = useFormDraft(`product:${id ?? 'new'}`, ['sku', 'name', 'barcode', 'baseUnitId', 'purchaseUnitId', 'purchaseToBaseRatio', 'defaultCost', 'defaultSellingPrice', 'defaultMinStockLevel', 'defaultSafetyStock', 'shelfLifeDays']);
+  const close = () => { clearDraft(); onClose(); };
   const [options, setOptions] = useState<{
-    categories: Category[];
     units: Unit[];
     record: Product | null;
     stores: Location[];
@@ -53,14 +56,13 @@ export function ProductForm({
   useEffect(() => {
     const abort = new AbortController();
     Promise.all([
-      allOptions<Category>('/categories', abort.signal),
       allOptions<Unit>('/units', abort.signal),
       id ? apiRequest<Product>(`/products/${id}`, { signal: abort.signal }) : Promise.resolve(null),
       allOptions<Location>('/locations?type=STORE&status=active', abort.signal),
     ])
-      .then(([categories, units, record, stores]) => {
+      .then(([units, record, stores]) => {
         if (!abort.signal.aborted) {
-          setOptions({ categories, units, record, stores });
+          setOptions({ units, record, stores });
           setAllStores(record?.isGlobalAllStores ?? false);
           setStoreIds(record?.storeProducts?.filter((s) => s.isActive && stores.some((l) => l.id === s.locationId)).map((s) => s.locationId) ?? []);
           setImagePath(record?.imagePath ?? '');
@@ -76,12 +78,17 @@ export function ProductForm({
     setBusy(true);
     setError('');
     try {
+      const result = await loss.run(async (confirmLoss) => {
+      const confirmedValues = { ...values, ...(confirmLoss ? { confirmLoss: true } : {}) };
       if (file) {
         const form = new FormData();
-        form.set('data', JSON.stringify(values));
+        form.set('data', JSON.stringify(confirmedValues));
         form.set('image', file);
-        await apiRequest(`/products${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body: form }, 30000);
-      } else await saveRecord('/products', values, id);
+        return apiRequest(`/products${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body: form }, 30000);
+      } else return saveRecord('/products', confirmedValues, id);
+      });
+      if (result === undefined) { setBusy(false); return; }
+      clearDraft();
       onSaved();
     } catch (e) {
       const remaining = remainingStock(e);
@@ -98,7 +105,6 @@ export function ProductForm({
       sku: v('sku'),
       name: v('name'),
       barcode: v('barcode') || null,
-      categoryId: v('categoryId'),
       baseUnitId: v('baseUnitId'),
       purchaseUnitId: v('purchaseUnitId'),
       purchaseToBaseRatio: v('purchaseToBaseRatio'),
@@ -120,9 +126,10 @@ export function ProductForm({
     void save(values);
   }
   const record = options?.record;
-  const ready = options && options.categories.length > 0 && options.units.length > 0;
+  const ready = options && options.units.length > 0;
   return (
-    <AdminDialog titleId="product-title" busy={busy} onClose={onClose}>
+    <AdminDialog titleId="product-title" busy={busy} onClose={close}>
+      {loss.dialog}
       <h2 id="product-title" ref={confirmationRef} tabIndex={-1}>
         {pending ? c.reviewAssignments : id ? c.editProduct : c.addProduct}
       </h2>
@@ -150,7 +157,7 @@ export function ProductForm({
       )}
       {options && !ready && <p>{c.prerequisites}</p>}
       {options && (
-        <form className="admin-form" onSubmit={submit}>
+        <form className="admin-form" onSubmit={submit} ref={restoreForm} onChange={saveDraft}>
           <fieldset className="admin-fieldset" disabled={busy || !ready} hidden={!!pending}>
             <p className="catalog-form-hint">{c.requiredFieldsHint}</p>
             <div className="admin-form-grid">
@@ -186,23 +193,6 @@ export function ProductForm({
                   maxLength={200}
                   defaultValue={record?.name}
                 />
-              </div>
-              <div className="form-field">
-                <label htmlFor="product-category">{c.category}</label>
-                <select
-                  id="product-category"
-                  name="categoryId"
-                  required
-                  defaultValue={record?.categoryId ?? ''}
-                >
-                  <option value="">{c.choose}</option>
-                  {options.categories.map((row) => (
-                    <option key={row.id} value={row.id}>
-                      {row.name}
-                      {row.isActive ? '' : ` (${a.inactive})`}
-                    </option>
-                  ))}
-                </select>
               </div>
               <h3 className="catalog-form-section admin-span-full">{c.unitsAndTracking}</h3>
               {(
@@ -282,6 +272,8 @@ export function ProductForm({
                 </div>
               ))}
               <p className="field-hint admin-span-full">{c.defaultsHint}</p>
+              <PriceWarning selling={draftValues.defaultSellingPrice ?? record?.defaultSellingPrice}
+                cost={draftValues.defaultCost ?? record?.defaultCost} unit={options.units.find((u) => u.id === (draftValues.baseUnitId ?? record?.baseUnitId))?.symbol ?? ''} />
               <fieldset className="product-store-picker admin-span-full">
                 <legend>{c.assignedStores}</legend>
                 <label className="product-checkbox">
@@ -376,7 +368,7 @@ export function ProductForm({
               className="secondary-button"
               type="button"
               disabled={busy}
-              onClick={() => (pending ? setPending(null) : onClose())}
+              onClick={() => (pending ? setPending(null) : close())}
             >
               {pending ? a.back : a.cancel}
             </button>

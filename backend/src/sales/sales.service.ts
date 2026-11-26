@@ -1,34 +1,33 @@
 import {
-  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../database/prisma.service';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { resolveLocationScope } from '../auth/location-scope';
-import { bodyObject, uuidValue } from '../common/validation';
+import { choiceValue, uuidValue } from '../common/validation';
 import {
-  activeLocation,
   creatorSelect,
-  itemArray,
   locationSelect,
-  money,
   operationProductSelect,
   operationQuery,
-  writeActor,
 } from '../common/operations';
-import { decimalValue } from '../common/decimal';
-import { databaseError } from '../common/database-errors';
+import { checkoutContext, parseCheckout, priceCheckout, type SaleQuote } from './checkout';
+import { databaseError, serializable } from '../common/database-errors';
 import { consumeStock } from '../inventory/consume-stock';
+import { evaluateStock } from '../replenishment/evaluate-stock';
 import { businessDate } from '../inventory/expiry';
 
+export const openPaymentStatuses = ['CREATING', 'VERIFYING', 'PENDING', 'REVIEW_REQUIRED'];
 const summarySelect = {
   id: true,
   invoiceNumber: true,
+  paymentMethod: true,
+  momoPayment: { select: { transId: true } },
   importJobId: true,
   locationId: true,
   soldAt: true,
@@ -63,176 +62,111 @@ export class SalesService {
   constructor(private readonly prisma: PrismaService) {}
   async create(input: unknown, user: AuthenticatedUser) {
     if (user.role !== 'STAFF') throw new ForbiddenException('Only staff can create POS sales.');
-    const body = bodyObject(input, [
-      'locationId',
-      'discountAmount',
-      'items',
-      'clientRequestId',
-      'expectedTotal',
-    ]);
-    const requested = body.locationId === undefined ? undefined : uuidValue(body.locationId);
-    const clientRequestId =
-      body.clientRequestId === undefined ? undefined : uuidValue(body.clientRequestId);
-    const expectedTotal =
-      body.expectedTotal === undefined
-        ? undefined
-        : decimalValue(body.expectedTotal, 'Expected total', 2);
-    const discountAmount = decimalValue(body.discountAmount ?? 0, 'Invoice discount', 2);
-    const requestedItems = itemArray(body.items)
-      .map((value) => {
-        const item = bodyObject(value, ['productId', 'quantity']);
-        return {
-          productId: uuidValue(item.productId),
-          quantity: decimalValue(item.quantity, 'Quantity', 4, true),
-        };
-      })
-      .sort((a, b) => a.productId.localeCompare(b.productId));
-    if (new Set(requestedItems.map((i) => i.productId)).size !== requestedItems.length)
-      throw new BadRequestException('Combine quantities into one line per product.');
+    const checkout = parseCheckout(input);
+    const { clientRequestId } = checkout;
     try {
-      return await this.prisma.$transaction(
-        async (tx) => {
-          const actor = await writeActor(tx, user, true);
-          if (actor.role !== 'STAFF') throw new ForbiddenException('Only staff can create POS sales.');
-          const locationId = await activeLocation(tx, actor, requested, true);
-          const requestHash = createHash('sha256')
-            .update(
-              JSON.stringify({
-                actor: user.id,
-                locationId,
-                discount: discountAmount.toString(),
-                expectedTotal: expectedTotal?.toString(),
-                items: requestedItems.map((item) => [item.productId, item.quantity.toString()]),
-              }),
-            )
-            .digest('hex');
-          if (clientRequestId) {
-            const previous = await tx.sale.findUnique({
-              where: { clientRequestId },
-              select: { id: true, createdBy: true, locationId: true, requestHash: true },
-            });
-            if (previous) {
-              if (
-                previous.createdBy !== user.id ||
-                previous.locationId !== locationId ||
-                previous.requestHash !== requestHash
-              ) {
-                throw new ConflictException({
-                  code: 'SALE_REQUEST_CONFLICT',
-                  message: 'This checkout reference was already used for a different sale.',
-                });
-              }
-              return tx.sale.findUniqueOrThrow({
-                where: { id: previous.id },
-                select: saleDetailSelect(actor.role !== 'STAFF'),
-              });
-            }
-          }
-          const lines = [];
-          for (const item of requestedItems) {
-            const setting = await tx.storeProduct.findFirst({
-              where: {
-                locationId,
-                productId: item.productId,
-                isActive: true,
-                product: { isActive: true, deletedAt: null },
-              },
-              include: {
-                product: {
-                  select: {
-                    id: true,
-                    name: true,
-                    trackExpiry: true,
-                    baseUnit: { select: { allowFraction: true } },
-                  },
-                },
-              },
-            });
-            if (!setting?.product || !setting.sellingPrice.greaterThan(0))
-              throw new BadRequestException({
-                code: 'PRODUCT_NOT_AVAILABLE_AT_STORE',
-                message: 'Each product must be active and enabled at this store.',
-              });
-            if (setting.product.baseUnit?.allowFraction === false && !item.quantity.isInteger()) {
-              throw new BadRequestException({
-                code: 'WHOLE_QUANTITY_REQUIRED',
-                message: 'This product must be sold in whole units.',
-              });
-            }
-            lines.push({
-              ...item,
-              product: setting.product,
-              unitPrice: setting.sellingPrice,
-              lineTotal: money(setting.sellingPrice.mul(item.quantity), 'Line total'),
-            });
-          }
-          const subtotal = money(
-            lines.reduce((sum, i) => sum.add(i.lineTotal), new Prisma.Decimal(0)),
-            'Subtotal',
-          );
-          if (discountAmount.greaterThan(subtotal))
-            throw new BadRequestException({
-              code: 'INVALID_DISCOUNT',
-              message: 'Invoice discount must not exceed subtotal.',
-            });
-          if (actor.role === 'STAFF' && !discountAmount.isZero()) {
-            throw new ForbiddenException({
-              code: 'DISCOUNT_REQUIRES_MANAGER',
-              message: 'Only a manager can authorize a manual invoice discount.',
-            });
-          }
-          if (expectedTotal !== undefined && !expectedTotal.equals(subtotal.sub(discountAmount))) {
-            throw new ConflictException({
-              code: 'PRICE_CHANGED',
-              message: 'Selling prices changed. Refresh the cart and confirm the new total.',
-            });
-          }
-          const now = new Date();
-          const today = new Date(businessDate(now));
-          const items = [];
-          for (const { product, ...line } of lines) {
-            const costOfGoodsSold = await consumeStock(
-              tx,
-              locationId,
-              product,
-              line.quantity,
-              today,
-            );
-            items.push({
-              ...line,
-              discountAmount: new Prisma.Decimal(0),
-              promotionFlag: false,
-              costOfGoodsSold,
-            });
-          }
-          return tx.sale.create({
-            data: {
-              invoiceNumber: `INV-${randomUUID()}`,
-              clientRequestId,
-              requestHash: clientRequestId ? requestHash : null,
-              locationId,
-              soldAt: now,
-              subtotal,
-              discountAmount,
-              totalAmount: subtotal.sub(discountAmount),
-              status: 'COMPLETED',
-              createdBy: user.id,
-              createdAt: now,
-              items: { create: items },
-            },
-            select: saleDetailSelect(actor.role !== 'STAFF'),
+      return await serializable(this.prisma, async (tx) => {
+        const { locationId, requestHash, actor } = await checkoutContext(tx, user, checkout);
+        if (clientRequestId) {
+          const previous = await tx.sale.findUnique({
+            where: { clientRequestId },
+            select: { id: true, createdBy: true, locationId: true, requestHash: true, paymentMethod: true },
           });
-        },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 },
-      );
+          if (previous) {
+            if (
+              previous.paymentMethod === 'MOMO' ||
+              previous.createdBy !== user.id ||
+              previous.locationId !== locationId ||
+              previous.requestHash !== requestHash
+            ) {
+              throw new ConflictException({
+                code: 'SALE_REQUEST_CONFLICT',
+                message: 'This checkout reference was already used for a different sale.',
+              });
+            }
+            return tx.sale.findUniqueOrThrow({
+              where: { id: previous.id },
+              select: saleDetailSelect(actor.role !== 'STAFF'),
+            });
+          }
+        }
+        if (
+          await tx.momoPayment.findFirst({
+            where: {
+              OR: [
+                { userId: user.id, status: { in: openPaymentStatuses } },
+                ...(clientRequestId ? [{ id: clientRequestId }] : []),
+              ],
+            },
+            select: { id: true },
+          })
+        )
+          throw new ConflictException({
+            code: 'OPEN_MOMO_PAYMENT',
+            message: 'Check the existing MoMo transaction.',
+          });
+        const quote = await priceCheckout(tx, locationId, actor.role, checkout);
+        return this.record(tx, locationId, user.id, quote, 'CASH', clientRequestId, requestHash);
+      });
     } catch (error) {
       databaseError(error);
     }
   }
+  async record(
+    tx: Prisma.TransactionClient,
+    locationId: string,
+    userId: string,
+    quote: SaleQuote,
+    method: 'CASH' | 'MOMO',
+    clientRequestId?: string,
+    requestHash?: string,
+    now = new Date(),
+  ) {
+    const items = [];
+    const today = new Date(businessDate());
+    for (const { product, ...line } of quote.lines) {
+      const costOfGoodsSold = await consumeStock(
+        tx,
+        locationId,
+        product,
+        new Prisma.Decimal(line.quantity),
+        today,
+      );
+      items.push({ ...line, discountAmount: 0, promotionFlag: false, costOfGoodsSold });
+    }
+    const sale = await tx.sale.create({
+      data: {
+        invoiceNumber: `INV-${randomUUID()}`,
+        clientRequestId,
+        requestHash: clientRequestId ? requestHash : null,
+        paymentMethod: method,
+        locationId,
+        soldAt: now,
+        subtotal: quote.subtotal,
+        discountAmount: quote.discountAmount,
+        totalAmount: quote.total,
+        status: 'COMPLETED',
+        createdBy: userId,
+        createdAt: new Date(),
+        items: { create: items },
+      },
+      select: saleDetailSelect(false),
+    });
+    await evaluateStock(
+      tx,
+      locationId,
+      items.map((i) => i.productId),
+      `sale:${sale.id}`,
+    );
+    return sale;
+  }
   async list(input: unknown, user: AuthenticatedUser) {
-    const q = operationQuery(input, ['COMPLETED', 'VOIDED']);
+    const q = operationQuery(input, ['COMPLETED', 'VOIDED'], ['paymentMethod']);
     const locationId = resolveLocationScope(user, q.requestedLocation);
     const where: Prisma.SaleWhereInput = {
+      ...(q.query.paymentMethod
+        ? { paymentMethod: choiceValue(q.query.paymentMethod, ['CASH', 'MOMO'], 'Payment method') }
+        : {}),
       ...(locationId ? { locationId } : {}),
       ...(q.status ? { status: q.status } : {}),
       soldAt: q.timestampRange,
@@ -253,10 +187,10 @@ export class SalesService {
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
   }
-  async detail(rawId: string, user: AuthenticatedUser) {
+  async detail(rawId: string, user: AuthenticatedUser, paymentMethod?: 'MOMO') {
     const locationId = resolveLocationScope(user);
     const row = await this.prisma.sale.findFirst({
-      where: { id: uuidValue(rawId), ...(locationId ? { locationId } : {}) },
+      where: { id: uuidValue(rawId), paymentMethod, ...(locationId ? { locationId } : {}) },
       select: saleDetailSelect(user.role !== 'STAFF'),
     });
     if (!row) throw new NotFoundException('Sale not found.');

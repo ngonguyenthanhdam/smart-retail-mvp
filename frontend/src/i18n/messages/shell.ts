@@ -2,7 +2,7 @@ import type { DictionaryShape } from '../types';
 export const vi = {
   workspace: 'Không gian làm việc',
   salesHistory: 'Lịch sử bán hàng',
-  subtitle: 'Cửa hàng trong tầm tay',
+  subtitle: 'Quản lý bán lẻ',
   preview: 'Xem trước',
   previewNote: 'Theo dõi hoạt động cửa hàng tại đây.',
   navigation: 'Điều hướng chính',
@@ -19,7 +19,7 @@ export const vi = {
 export const en = {
   workspace: 'Retail workspace',
   salesHistory: 'Sales history',
-  subtitle: 'Operations & planning',
+  subtitle: 'Retail management',
   preview: 'Preview',
   previewNote: 'Monitor store operations here.',
   navigation: 'Main navigation',

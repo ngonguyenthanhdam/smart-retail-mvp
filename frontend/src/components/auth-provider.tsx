@@ -19,6 +19,7 @@ import {
   type CurrentUser,
   type LoginCredentials,
 } from '@/lib/auth';
+import { clearUiSession } from '@/lib/session-storage';
 
 type AuthState =
   | { status: 'loading' | 'unauthenticated' | 'error'; user: null }
@@ -75,6 +76,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(async (credentials: LoginCredentials) => {
     ++requestVersion.current;
     const user = await login(credentials);
+    clearUiSession();
     ++requestVersion.current;
     setState({ status: 'authenticated', user });
   }, []);
@@ -82,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     ++requestVersion.current;
     await logout();
+    clearUiSession();
     ++requestVersion.current;
     setState({ status: 'unauthenticated', user: null });
   }, []);

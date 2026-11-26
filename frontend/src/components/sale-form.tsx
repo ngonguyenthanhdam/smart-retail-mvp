@@ -19,6 +19,8 @@ import {
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
+import { usePaymentCopy } from '@/i18n/payments';
+import { MomoDialog, useMomoCheckout, type CheckoutPayload } from './momo-checkout';
 import { AdminDialog } from './admin-dialog';
 import { useAuth } from './auth-provider';
 import { ProductImage } from './product-image';
@@ -36,13 +38,7 @@ import { cents, formatCents, lineCents } from '@/lib/money';
 import { formatMoney, formatQuantity } from '@/lib/format';
 
 type Line = { productId: string; quantity: string };
-type Payload = {
-  locationId: string;
-  discountAmount: string;
-  items: Line[];
-  clientRequestId: string;
-  expectedTotal: string;
-};
+type Payload = CheckoutPayload;
 export function SaleForm({
   onClose,
   onSaved,
@@ -67,7 +63,6 @@ export function SaleForm({
   const [lines, setLines] = useState<Line[]>([]);
   const [discount, setDiscount] = useState('0');
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -76,7 +71,14 @@ export function SaleForm({
   const attempt = useRef<Payload | null>(null);
   const sending = useRef(false);
   const storageKey = user ? `retailsense:pending-sale:${user.id}` : '';
-  const locked = busy || uncertain;
+  const pay = usePaymentCopy();
+  const [method, setMethod] = useState<'CASH' | 'MOMO'>('CASH');
+  const momo = useMomoCheckout(user?.id, (items, value) => {
+    setMethod('MOMO');
+    setLines(items);
+    setDiscount(value);
+  }, onSaved, () => setRevision(value => value + 1));
+  const locked = busy || uncertain || !!momo.intent;
   useEffect(() => {
     if (!storageKey) return;
 
@@ -170,13 +172,6 @@ export function SaleForm({
         Number(line.quantity) <= stock(line.productId) &&
         (fractional(line.productId) || Number.isInteger(Number(line.quantity))),
     );
-  const categories = [
-    ...new Map(
-      products
-        .filter((p) => p.product.category)
-        .map((p) => [p.product.category!.id, p.product.category!]),
-    ).values(),
-  ];
   const normalized = (text: string) =>
     text
       .normalize('NFD')
@@ -185,7 +180,6 @@ export function SaleForm({
       .toLowerCase();
   const visible = products.filter(
     (p) =>
-      (!category || p.product.categoryId === category) &&
       normalized(`${p.product.name} ${p.product.sku} ${p.product.barcode ?? ''}`).includes(
         normalized(search),
       ),
@@ -211,10 +205,20 @@ export function SaleForm({
         : [...previous, { productId, quantity: String(amount) }],
     );
   }
+  function startMomo() {
+    if (momo.enabled && !locked && ready && validLines && validDiscount)
+      momo.start({ locationId, items: lines, discountAmount: discountValue, expectedTotal: formatCents(total),
+        clientRequestId: crypto.randomUUID() });
+  }
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!validLines || !validDiscount) return;
     setError('');
+    if (momo.intent) return momo.show();
+    if (method === 'MOMO') {
+      startMomo();
+      return;
+    }
     setConfirm(true);
   }
   async function complete() {
@@ -250,7 +254,7 @@ export function SaleForm({
         !(e instanceof ApiRequestError) ||
         e.status >= 500 ||
         (e.status === 409 &&
-          !['PRICE_CHANGED', 'SALE_REQUEST_CONFLICT', 'INSUFFICIENT_STOCK'].includes(e.code ?? ''));
+          !['PRICE_CHANGED', 'SALE_REQUEST_CONFLICT', 'INSUFFICIENT_STOCK', 'OPEN_MOMO_PAYMENT'].includes(e.code ?? ''));
       setUncertain(unknown);
       setConfirm(false);
       setError(unknown ? vi.operations.uncertainSale : catalogError(e));
@@ -282,7 +286,6 @@ export function SaleForm({
                   if (e.target.value === store) return;
                   setStore(e.target.value);
                   setCatalog(null);
-                  setCategory('');
                   setError('');
                 }}
               >
@@ -321,25 +324,6 @@ export function SaleForm({
           />
           <kbd>↵</kbd>
         </div>
-        <div className="category-chips" aria-label={t.filterCategories}>
-          <button
-            aria-pressed={!category}
-            className={!category ? 'is-active' : ''}
-            onClick={() => setCategory('')}
-          >
-            {t.all} <span>{products.length}</span>
-          </button>
-          {categories.map((row) => (
-            <button
-              key={row.id}
-              aria-pressed={category === row.id}
-              className={category === row.id ? 'is-active' : ''}
-              onClick={() => setCategory(row.id)}
-            >
-              {row.name}
-            </button>
-          ))}
-        </div>
         {!ready && !error && (
           <p className="admin-loading" role="status">
             {locationId ? t.loadingProductsAndInventory : t.selectAStoreToStartSelling}
@@ -349,7 +333,7 @@ export function SaleForm({
           <div className="retail-empty">
             <ShoppingBasket size={38} />
             <h2>{t.noProductsFound}</h2>
-            <p>{t.tryADifferentNameSkuOrCategory}</p>
+            <p>{t.tryDifferentNameOrSku}</p>
           </div>
         )}
         <div className="pos-product-grid">
@@ -368,7 +352,6 @@ export function SaleForm({
               >
                 <ProductImage
                   name={row.product.name}
-                  category={row.product.category?.name}
                   imageKey={row.product.imageKey} imagePath={row.product.imagePath}
                 />
                 {selected && (
@@ -404,7 +387,7 @@ export function SaleForm({
             );
           })}
         </div>
-        <p className="illustration-note">{t.categoryIllustrationCheckTheProductNameAnd}</p>
+        <p className="illustration-note">{t.illustrationHint}</p>
       </section>
       <form className="pos-cart" onSubmit={review}>
         <div className="pos-cart-heading">
@@ -456,6 +439,14 @@ export function SaleForm({
         )}
         <div className="cart-lines">
           {lines.map((line) => {
+            const frozen = momo.payment?.prices?.find(p => p.productId === line.productId);
+            if (frozen) return <article className="cart-line" key={line.productId}>
+              <div className="cart-line-content">
+                <h3>{frozen.name}</h3>
+                <p>{formatQuantity(line.quantity)} × {formatMoney(frozen.unitPrice)}</p>
+              </div>
+              <strong className="cart-line-end">{formatMoney(frozen.lineTotal)}</strong>
+            </article>;
             const row = setting(line.productId);
             if (!row)
               return (
@@ -474,15 +465,13 @@ export function SaleForm({
                   </button>
                 </p>
               );
-            const invalid =
-              Number(line.quantity) > stock(line.productId) ||
-              (!fractional(line.productId) && !Number.isInteger(Number(line.quantity)));
+            const invalid = !momo.intent && (Number(line.quantity) > stock(line.productId) ||
+              (!fractional(line.productId) && !Number.isInteger(Number(line.quantity))));
             return (
               <article className="cart-line" key={line.productId}>
                 <ProductImage
                   name={row.product.name}
                   imageKey={row.product.imageKey} imagePath={row.product.imagePath}
-                  category={row.product.category?.name}
                 />
                 <div className="cart-line-content">
                   <h3>{row.product.name}</h3>
@@ -559,7 +548,7 @@ export function SaleForm({
           <dl>
             <div>
               <dt>{t.subtotal}</dt>
-              <dd>{formatMoney(formatCents(subtotal))}</dd>
+              <dd>{formatMoney(momo.payment?.subtotal ?? formatCents(subtotal))}</dd>
             </div>
             <div>
               <dt>{t.discount}</dt>
@@ -590,11 +579,25 @@ export function SaleForm({
             </div>
             <div className="cart-grand-total">
               <dt>{t.totalPayment}</dt>
-              <dd>{validDiscount ? formatMoney(formatCents(total)) : '—'}</dd>
+              <dd>{momo.intent ? formatMoney(momo.intent.expectedTotal) : validDiscount ? formatMoney(formatCents(total)) : '—'}</dd>
             </div>
           </dl>
           {!validDiscount && <p className="field-error">{vi.operations.discountInvalid}</p>}
-          {uncertain ? (
+          <div className="form-field">
+            <label htmlFor="pos-payment-method">{pay.method}</label>
+            <select id="pos-payment-method" value={method} disabled={locked}
+              onChange={e => {
+                const selected = e.target.value as 'CASH' | 'MOMO';
+                setMethod(selected);
+              }}>
+              <option value="CASH">{pay.cash}</option>
+              <option value="MOMO" disabled={!momo.enabled}>MoMo QR</option>
+            </select>
+          </div>
+          {method === 'MOMO' && momo.issue && <p className="form-error" role="alert">{momo.issue}</p>}
+          {momo.intent ? (
+            <button type="button" className="primary-button checkout-button" onClick={momo.show}>{pay.resume}</button>
+          ) : uncertain ? (
             <>
               <button
                 type="button"
@@ -612,7 +615,7 @@ export function SaleForm({
               className="primary-button checkout-button"
               disabled={busy || !ready || !validLines || !validDiscount}
             >
-              {t.completeSale} <ArrowRight size={19} />
+              {method === 'MOMO' ? pay.title : t.completeSale} <ArrowRight size={19} />
             </button>
           )}
           <p className="checkout-note">
@@ -623,6 +626,7 @@ export function SaleForm({
           </button>
         </div>
       </form>
+      <MomoDialog checkout={momo} store={user?.location?.name} />
       {confirm && (
         <AdminDialog titleId="sale-confirm-title" busy={busy} onClose={() => setConfirm(false)}>
           <div className="confirm-icon">

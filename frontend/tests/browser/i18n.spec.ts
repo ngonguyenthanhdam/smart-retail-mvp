@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { mockApi, product, store, category, account } from './fixtures';
+import { mockApi, product, store, unit, account } from './fixtures';
 import type { Page } from '@playwright/test';
 
 const renderingErrors = new WeakMap<Page, string[]>();
@@ -23,7 +23,6 @@ async function expectEnglishUi(page: Page) {
       for (const value of [
         product.name,
         store.name,
-        category.name,
         account.fullName,
         store.city,
         store.district,
@@ -67,13 +66,13 @@ test('default VI, instant switching, validation, auth, persistence and navigatio
 const routes = [
   '/dashboard',
   '/products',
-  '/products/categories',
   '/products/units',
   '/products/store-settings',
   '/inventory',
   '/stores',
   '/users',
   '/sales',
+  '/sales/history',
   '/purchases',
   '/expenses',
   '/imports',
@@ -205,7 +204,7 @@ test('password recovery and reset validation respond to locale', async ({ page }
   await expect(page.locator('#new-password')).toHaveValue('password123');
 });
 
-test('product form keeps user text and category when switching inside a modal', async ({
+test('product form keeps user text and base unit when switching inside a modal', async ({
   page,
 }) => {
   await mockApi(page);
@@ -216,11 +215,11 @@ test('product form keeps user text and category when switching inside a modal', 
   await expect(dialog).toBeVisible();
   await dialog.locator('input[name="name"]').fill('Tên nhập chưa lưu');
   await dialog.locator('input[name="sku"]').fill('KEEP-123');
-  await dialog.locator('select[name="categoryId"]').selectOption(category.id);
+  await dialog.locator('select[name="baseUnitId"]').selectOption(unit.id);
   await dialog.getByRole('button', { name: 'English', exact: true }).click();
   await expect(dialog.locator('input[name="name"]')).toHaveValue('Tên nhập chưa lưu');
   await expect(dialog.locator('input[name="sku"]')).toHaveValue('KEEP-123');
-  await expect(dialog.locator('select[name="categoryId"]')).toHaveValue(category.id);
+  await expect(dialog.locator('select[name="baseUnitId"]')).toHaveValue(unit.id);
   await expect(dialog.getByRole('heading', { level: 2 })).toHaveText('Add product');
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveCount(5);
   await page.screenshot({ path: '../.test-artifacts/i18n/product-modal-en.png', fullPage: true });
@@ -246,6 +245,31 @@ test('inventory filters and store selection survive locale changes', async ({ pa
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await expect(page.locator('select[name="locationId"]')).toHaveValue(store.id);
   await expect(page.locator('#inventory-search')).toHaveValue('Cà phê');
+});
+
+test('product, inventory and data import links describe their destinations', async ({ page }) => {
+  const api = await mockApi(page);
+  await page.goto('/dashboard');
+  await page.getByRole('link', { name: 'Xem tồn kho', exact: true }).click();
+  await expect(page).toHaveURL(/\/inventory$/);
+  await page.goto('/dashboard');
+  await page.getByRole('link', { name: 'Xem danh sách sản phẩm', exact: true }).click();
+  await expect(page).toHaveURL(/\/products$/);
+  await page.getByRole('link', { name: 'Sản phẩm theo cửa hàng', exact: true }).click();
+  await expect(page).toHaveURL(/\/products\/store-settings$/);
+  await expect(page.locator('.breadcrumb')).toContainText('Sản phẩm theo cửa hàng');
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await expect(page.locator('.breadcrumb')).toContainText('Products by store');
+  await page.goto('/forecasts');
+  await page.locator('.forecast-data-panel summary').first().click();
+  await page.getByRole('link', { name: 'Open Import Data', exact: true }).click();
+  await expect(page).toHaveURL(/\/imports$/);
+  await expect(page.getByRole('heading', { name: 'Import Data', level: 1 })).toBeVisible();
+  await page.locator('main').getByRole('link', { name: 'AI Center', exact: true }).click();
+  await expect(page).toHaveURL(/\/ai-center$/);
+  await page.getByRole('button', { name: 'Tiếng Việt', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Trung tâm AI', level: 1 })).toBeVisible();
+  expect(api.writes).toEqual([]);
 });
 
 test('forecast quantities, revenue and daily chart use product metadata in VI and EN', async ({
@@ -290,6 +314,25 @@ test('sales cart and quantities survive locale changes with the same request val
     items: [{ productId: product.id, quantity: '1.5' }],
     expectedTotal: '15000.75',
   });
+});
+
+test('sales history tab and return link reflect the staff sales views', async ({ page }) => {
+  const api = await mockApi(page, { role: 'STAFF' });
+  await page.setViewportSize({ width: 375, height: 844 });
+  await page.goto('/sales');
+  await page.getByRole('button', { name: 'Lịch sử bán hàng', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Lịch sử bán hàng', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('Tra cứu hóa đơn đã ghi nhận tại cửa hàng.').first()).toBeVisible();
+  await expect(page).toHaveURL(/\/sales$/);
+  await page.goto('/sales/history');
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await page.getByRole('link', { name: 'Back to Sales', exact: true }).click();
+  await expect(page).toHaveURL(/\/sales$/);
+  await expect(page.getByRole('button', { name: 'Sales history', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Point of sale', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Point of sale', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(api.writes).toEqual([]);
 });
 
 for (const width of [390, 768, 1440])

@@ -1,4 +1,7 @@
 'use client';
+import { useFunctionalCopy } from '@/i18n/functional';
+import { RecordAction } from './record-action';
+import { useSessionState } from '@/lib/use-session-state';
 import { Feedback } from '@/i18n/feedback';
 import { catalogError as message } from '@/lib/catalog';
 import { useMessages, useScreen } from '@/i18n/provider';
@@ -114,12 +117,13 @@ function UnitForm({
 }
 
 export function UnitsPage() {
+  const f = useFunctionalCopy();
   const { c, a } = usePageCopy();
-  const [query, setQuery] = useState({ search: '', page: 1 });
+  const [query, setQuery] = useSessionState('filters', { search: '', page: 1 });
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<Page<Unit> | null>(null);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState(false);
+  const [success, setSuccess] = useState<'' | 'saved' | 'deleted'>('');
   const [dialog, setDialog] = useState<Unit | 'new' | null>(null);
   useEffect(() => {
     const abort = new AbortController();
@@ -151,7 +155,7 @@ export function UnitsPage() {
         <button
           className="primary-button"
           onClick={() => {
-            setSuccess(false);
+            setSuccess('');
             setDialog('new');
           }}
         >
@@ -161,7 +165,7 @@ export function UnitsPage() {
       <CatalogNav />
       {success && (
         <p className="form-success admin-notice" role="status">
-          {c.saved}
+          {success === 'deleted' ? f.recordDeleted : c.saved}
         </p>
       )}
       {error && (
@@ -192,7 +196,7 @@ export function UnitsPage() {
                 type="search"
                 maxLength={150}
                 placeholder={c.search}
-              />
+               defaultValue={query.search} />
             </div>
             <button className="secondary-button">{a.applyFilters}</button>
           </form>
@@ -230,12 +234,14 @@ export function UnitsPage() {
                         className="text-button"
                         aria-label={a.editRecord(row.name)}
                         onClick={() => {
-                          setSuccess(false);
+                          setSuccess('');
                           setDialog(row);
                         }}
                       >
                         {a.edit}
                       </button>
+                      {row.canDelete && <RecordAction name={row.name} path={`/units/${row.id}`} method="DELETE" onSaved={() => { setSuccess('deleted'); setQuery({ ...query, page: 1 }); reload(); }} />}
+                      {row.canDelete === false && <small className="admin-cell-note">{f.unitInUse}</small>}
                     </td>
                   </tr>
                 ))}
@@ -277,7 +283,7 @@ export function UnitsPage() {
           onClose={() => setDialog(null)}
           onSaved={() => {
             setDialog(null);
-            setSuccess(true);
+            setSuccess('saved');
             reload();
           }}
         />

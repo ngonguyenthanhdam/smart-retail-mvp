@@ -3,6 +3,7 @@ import type { UserRole } from '@/lib/auth';
 import { fetchLocations, type Location, type RecordStatus } from '@/lib/locations';
 
 export type ManagedUser = {
+  canDelete?: boolean;
   id: string;
   username: string;
   email: string;
@@ -57,7 +58,7 @@ export async function fetchStoreOptions(signal: AbortSignal): Promise<Location[]
       { search: '', type: 'STORE', status: 'active', page, pageSize: 100 },
       signal,
     );
-    stores.push(...result.items);
+    stores.push(...result.items.filter((store) => store.locationType === 'STORE' && store.isActive === true));
     if (page * result.pageSize >= result.total || !result.items.length) return stores;
   }
 }

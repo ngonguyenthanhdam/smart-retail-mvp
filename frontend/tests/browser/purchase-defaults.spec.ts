@@ -70,7 +70,7 @@ test('opening an existing purchase preserves its saved cost and quantity', async
   await purchaseOptions(page);
   await page.goto('/purchases');
   await page.getByRole('button', { name: 'English', exact: true }).click();
-  await page.getByRole('button', { name: 'View', exact: true }).click();
+  await page.getByRole('button', { name: 'View details', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Edit', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('#purchase-cost-0')).toHaveValue('5000.25');

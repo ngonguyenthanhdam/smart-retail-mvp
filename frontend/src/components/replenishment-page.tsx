@@ -1,4 +1,5 @@
 'use client';
+import { useFunctionalCopy } from '@/i18n/functional';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback, type FeedbackText } from '@/i18n/feedback';
 import { useMessages } from '@/i18n/provider';
@@ -23,6 +24,9 @@ import { catalogError, saveRecord } from '@/lib/catalog';
 import type { ForecastRun } from '@/lib/forecasts';
 import { quantity, type Recommendation, type DecisionStatus } from '@/lib/decision';
 import { isForecastValue } from '@/lib/forecast-format';
+import { useSessionState } from '@/lib/use-session-state';
+import { PriceWarning, useLossConfirmation } from './price-warning';
+import { formatMoney } from '@/lib/format';
 
 export function ReplenishmentPage() {
   const params = useSearchParams();
@@ -37,10 +41,16 @@ export function ReplenishmentPage() {
 function ReplenishmentContent({ location, search }: { location: string; search: string }) {
   const { displayDate, formatTimestamp, unitLabel } = useFormatters();
   const { vi, c, p } = usePageCopy();
+  const f = useFunctionalCopy();
+  const [view, setView] = useSessionState<'pending' | 'history'>('tab', 'pending');
+  const loss = useLossConfirmation();
+  const [cost, setCost] = useState('');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [hide, setHide] = useState<{ ids?: string[]; all?: boolean; expectedCount?: number; count: number } | null>(null);
   const state = useDecisionList<Recommendation>('/replenishment', 'all', {
     locationId: location,
     search,
-  });
+  }, view);
   const [runs, setRuns] = useState<ForecastRun[]>([]);
   const [runId, setRunId] = useState('');
   const [detail, setDetail] = useState<Recommendation | null>(null);
@@ -101,6 +111,7 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
     try {
       const record = await apiRequest<Recommendation>(`/replenishment/${id}`);
       setDetail(record);
+      setCost(record.suggestedUnitCost ?? '');
       setChoice(record.decisionStatus === 'PENDING' ? decision : null);
     } catch (e) {
       setError(catalogError(e));
@@ -113,13 +124,14 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
     setBusy(true);
     setError('');
     try {
-      setDetail(
-        await saveRecord<Recommendation>(`/replenishment/${detail.id}/decision`, {
+      const result = await loss.run((confirmLoss) => saveRecord<Recommendation>(`/replenishment/${detail.id}/decision`, {
           decision: choice,
+          ...(choice !== 'REJECTED' ? { ...(cost !== '' ? { unitCost: cost } : {}), confirmLoss } : {}),
           reason: String(form.get('reason') ?? ''),
           ...(choice === 'ADJUSTED' ? { managerQuantity: String(form.get('quantity')) } : {}),
-        }),
-      );
+        }));
+      if (!result) return;
+      setDetail(result);
       setChoice(null);
       setSuccess(c.decided);
       state.refresh();
@@ -134,9 +146,11 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
     setBusy(true);
     setError('');
     try {
-      await saveRecord(`/replenishment/${detail.id}/purchase`, {
+      const result = await loss.run((confirmLoss) => saveRecord(`/replenishment/${detail.id}/purchase`, {
         unitCost: String(form.get('cost')),
-      });
+        confirmLoss,
+      }));
+      if (!result) return;
       setDetail(await apiRequest<Recommendation>(`/replenishment/${detail.id}`));
       setSuccess(c.purchaseSaved);
       setPurchaseConfirm(false);
@@ -147,8 +161,27 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
       setBusy(false);
     }
   }
+  async function hideHistory() {
+    if (!hide || busy) return;
+    setBusy(true); setError('');
+    try {
+      await saveRecord('/replenishment/history/hide', hide.all ? { all: true, expectedCount: hide.count } : { ids: hide.ids });
+      setHide(null); setSelected([]); state.refresh();
+      setSuccess(f.historyHidden);
+    } catch (e) { setError(catalogError(e)); }
+    finally { setBusy(false); }
+  }
+  async function previewAll() {
+    setBusy(true); setError('');
+    try {
+      const result = await apiRequest<{ total: number }>('/replenishment?view=history&pageSize=1');
+      setHide({ all: true, count: result.total });
+    } catch (e) { setError(catalogError(e)); }
+    finally { setBusy(false); }
+  }
   return (
     <div className="page-content decision-page">
+      {loss.dialog}
       <div className="page-heading">
         <div>
           <h1>{c.title}</h1>
@@ -170,7 +203,13 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
         <strong>{c.demo}</strong>
         <p>{c.demoNotice}</p>
       </aside>
-      <p className="decision-flow">{c.flow}</p>
+      <p className="decision-flow">{f.flow}</p>
+      <div className="admin-form-actions" role="tablist" aria-label={c.title}>
+        {(['pending', 'history'] as const).map((tab) => <button key={tab} type="button" role="tab" aria-selected={view === tab}
+          className={view === tab ? 'primary-button' : 'secondary-button'} onClick={() => { setView(tab); setSelected([]); state.setData(null); state.setQuery({ ...state.query, status: 'all', page: 1 }); }}>
+          {tab === 'pending' ? (f.pending) : (f.history)}
+        </button>)}
+      </div>
       {!detail && error && (
         <p className="form-error" role="alert">
           {<Feedback text={error} />}
@@ -222,12 +261,15 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
       <DecisionList
         state={state}
         busy={busy}
-        statuses={['PENDING', 'ACCEPTED', 'ADJUSTED', 'REJECTED']}
+        statuses={view === 'pending' ? ['PENDING'] : ['ACCEPTED', 'ADJUSTED', 'REJECTED']}
         card={(r) => (
           <article className="planning-card">
+            {view === 'history' && <label><input type="checkbox" checked={selected.includes(r.id)} onChange={(e) => setSelected(e.target.checked ? [...selected, r.id] : selected.filter((id) => id !== r.id))} /> {f.select} {r.product.name}</label>}
             <RecommendationOverview record={r} />
+            <RecommendationPrice record={r} />
+            {r.decidedAt && <p className="field-hint">{f.processedAt}: {formatTimestamp(r.decidedAt)}</p>}
             <p className="planning-caption">
-              {p.snapshot}. {p.estimateHint} {p.draftHint}
+              {p.snapshot}. {p.estimateHint} {f.incomingIncluded}
             </p>
             {r.purchaseOrder && (
               <p className="planning-linked">
@@ -237,6 +279,7 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
               </p>
             )}
             <div className="planning-actions">
+              {view === 'history' && <button className="danger-button" disabled={busy} onClick={() => setHide({ ids: [r.id], count: 1 })}>{f.hideHistory}</button>}
               {r.decisionStatus === 'PENDING' ? (
                 <>
                   <button
@@ -281,11 +324,25 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
           </article>
         )}
       />
+      {view === 'history' && <div className="admin-form-actions">
+        <label><input type="checkbox" checked={!!state.data?.items.length && state.data.items.every((r) => selected.includes(r.id))}
+          onChange={(e) => setSelected(e.target.checked ? state.data?.items.map((r) => r.id) ?? [] : [])} /> {f.selectPage}</label>
+        <button className="danger-button" disabled={!selected.length || busy} onClick={() => setHide({ ids: selected, count: selected.length })}>{f.hideSelected} ({selected.length})</button>
+        <button className="danger-button" disabled={busy} onClick={() => void previewAll()}>{f.hideAll}</button>
+      </div>}
+      {hide && <AdminDialog titleId="hide-history-title" busy={busy} onClose={() => setHide(null)}>
+        <h2 id="hide-history-title">{f.hideTitle}</h2>
+        <p>{f.hidePrompt(hide.count)}</p>
+        {error && <p role="alert" className="form-error"><Feedback text={error} /></p>}
+        <div className="admin-form-actions"><button className="secondary-button" disabled={busy} onClick={() => setHide(null)}>{vi.admin.cancel}</button>
+          <button className="danger-button" disabled={busy || hide.count === 0} onClick={() => void hideHistory()}>{f.confirm}</button></div>
+      </AdminDialog>}
       {detail && (
         <AdminDialog titleId="recommendation-title" busy={busy} onClose={() => setDetail(null)}>
           <div className="operation-dialog decision-detail">
             <h2 id="recommendation-title">{c.detail}</h2>
             <RecommendationOverview record={detail} />
+            <RecommendationPrice record={detail} />
             <p className="page-description">
               {p.reviewHint} {c.snapshot}
             </p>
@@ -392,6 +449,11 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
                       </div>
                     )}
                     <div className="form-field">
+                      {choice !== 'REJECTED' && <><label htmlFor="decision-cost">{f.costPerPurchaseUnit}</label>
+                        <input id="decision-cost" type="number" min="0" step="0.01" value={cost} onChange={(e) => setCost(e.target.value)} disabled={busy} />
+                        <p className="field-hint">{f.optionalCostHint}</p>
+                        <PriceWarning selling={detail.sellingPrice} cost={cost} ratio={detail.product.purchaseToBaseRatio ?? 0} unit={unitLabel(detail.product.baseUnit)} />
+                      </>}
                       <label htmlFor="decision-reason">
                         {choice === 'ADJUSTED' ? c.requiredReason : c.reason}
                       </label>
@@ -417,7 +479,7 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
                   {detail.purchaseOrder.orderNumber} ·{' '}
                   {p.purchaseStatuses[detail.purchaseOrder.status] ?? detail.purchaseOrder.status}
                 </p>
-                <Link className="secondary-button" href="/purchases">
+                <Link className="secondary-button" href={`/purchases?open=${detail.purchaseOrder.id}`}>
                   {c.openPurchases}
                 </Link>
               </div>
@@ -459,9 +521,12 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
                           min="0"
                           step="0.01"
                           required
+                          value={cost}
+                          onChange={(e) => setCost(e.target.value)}
                           disabled={busy}
                         />
                       </div>
+                      <PriceWarning selling={detail.sellingPrice} cost={cost} ratio={detail.product.purchaseToBaseRatio ?? 0} unit={unitLabel(detail.product.baseUnit)} />
                       <p className="page-description">{c.costHint}</p>
                       <button className="primary-button" disabled={busy}>
                         {c.purchase}
@@ -483,6 +548,19 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
       )}
     </div>
   );
+}
+
+function RecommendationPrice({ record }: { record: Recommendation }) {
+  const f = useFunctionalCopy();
+  const { unitLabel } = useFormatters();
+  return <div className="field-hint">
+    {record.source === 'STOCK_THRESHOLD' && <p>{f.stockThreshold}</p>}
+    <p>{f.sellingPrice}: {formatMoney(record.sellingPrice)} / {unitLabel(record.product.baseUnit)}</p>
+    <p>{f.referenceCost}: {record.suggestedUnitCost != null ? `${formatMoney(record.suggestedUnitCost)} / ${unitLabel(record.product.purchaseUnit)}` : (f.manualCost)} · {f.estimatedTotal}: {formatMoney(record.estimatedTotalCost)}</p>
+    {record.priceSource && <p>{f.priceSource}: {record.priceSource.location?.name ?? '—'} · {record.priceSource.date.slice(0, 10)} {record.priceSource.scope === 'SYSTEM' ? (f.systemReference) : ''}</p>}
+    {record.grossDifference != null && <p>{f.grossDifference}: {formatMoney(record.grossDifference)} / {unitLabel(record.product.baseUnit)}</p>}
+    <PriceWarning selling={record.sellingPrice} cost={record.suggestedUnitCost} ratio={record.product.purchaseToBaseRatio ?? 0} unit={unitLabel(record.product.baseUnit)} />
+  </div>;
 }
 
 function usePageCopy() {

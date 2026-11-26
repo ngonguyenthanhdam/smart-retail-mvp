@@ -30,7 +30,7 @@ test('Opening inventory rejects existing pairs, preserves expiry and prevents co
       line(product, 'A'),
       line(product, 'B'),
       line(occupied, 'C'),
-      line(product, 'NO-DATE', ''),
+      line(racing, 'NO-DATE', ''),
     ].join('\n'),
   );
   assert.equal(preview.body.validRows, 2);

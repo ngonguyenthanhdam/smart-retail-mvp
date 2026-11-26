@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { resolveLocationScope } from '../auth/location-scope';
@@ -23,6 +23,11 @@ export class LocationsController {
     const validId = uuidValue(id);
     resolveLocationScope(user, validId);
     return this.locations.detail(validId);
+  }
+
+  @Delete(':id')
+  remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.locations.remove(id, user.id);
   }
 
   @Post()

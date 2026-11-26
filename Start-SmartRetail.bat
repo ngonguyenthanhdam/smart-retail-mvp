@@ -1,5 +1,6 @@
 @echo off
 setlocal
+set "PSModulePath="
 if not exist "%~dp0start-dev.ps1" (
     echo [ERROR] start-dev.ps1 was not found beside this launcher.
     pause

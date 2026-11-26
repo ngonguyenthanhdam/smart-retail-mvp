@@ -122,6 +122,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
         else request.resolve(message.result);
       }
     }
+    if (message.method === 'Page.javascriptDialogOpening' && message.params.type === 'confirm') {
+      const expected = /Hủy lần nhập đang chờ|Ẩn lần nhập này khỏi danh sách/.test(message.params.message);
+      if (!expected) errors.push('Unexpected confirmation: ' + message.params.message);
+      void send('Page.handleJavaScriptDialog', { accept: expected });
+    }
     if (message.method === 'Runtime.exceptionThrown')
       errors.push(
         message.params.exceptionDetails.exception?.description ||
@@ -223,7 +228,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       );
       await shot('imports-missing-prerequisites');
       checks.push({
-        name: 'Original product CSV without category/units: confirm disabled, no successful rows',
+        name: 'Original product CSV without units: confirm disabled, no successful rows',
         evidence: await evaluate("document.querySelector('.operation-dialog').innerText"),
       });
       await button('Hủy nhập');
@@ -277,7 +282,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       );
       assert.match(
         await evaluate("document.querySelector('.import-errors').innerText"),
-        /Không tìm thấy mã nhóm hàng hoặc đơn vị tính/,
+        /Không tìm thấy mã đơn vị tính/,
       );
       await shot('imports-error-explained');
       if (layoutOnly) {
@@ -338,11 +343,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
           locationType: 'STORE',
           createdAt: new Date(),
         });
-      await fixture.fixture('category', {
-        code: 'SYN_DEMO',
-        name: 'Sản phẩm mô phỏng',
-        createdAt: new Date(),
-      });
       for (const code of ['CAN', 'KG', 'PCS'])
         if (!(await fixture.prisma.unit.findUnique({ where: { code } })))
           await fixture.fixture('unit', { code, name: code });

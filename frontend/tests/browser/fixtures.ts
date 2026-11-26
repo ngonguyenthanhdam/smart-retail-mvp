@@ -18,21 +18,11 @@ export const unit = {
   symbol: 'KG',
   allowFraction: true,
 };
-export const category = {
-  id: 'category-1',
-  code: 'COFFEE',
-  name: 'Danh mục người dùng',
-  isActive: true,
-  parentId: null,
-  parent: null,
-};
 export const product = {
   id: 'product-1',
   sku: 'COFFEE',
   barcode: '123456789',
   name: 'Cà phê nguyên chất',
-  categoryId: category.id,
-  category,
   baseUnitId: unit.id,
   baseUnit: unit,
   purchaseUnitId: unit.id,
@@ -62,8 +52,6 @@ export const inventory = {
   productId: product.id,
   sku: product.sku,
   productName: product.name,
-  categoryId: category.id,
-  categoryName: category.name,
   baseUnitCode: 'KG',
   currentQuantity: '500',
   sellableQuantity: '500',
@@ -311,8 +299,9 @@ export async function mockApi(
     if (endpoint === '/locations/' + store.id) return reply(route, store);
     if (endpoint === '/products') return reply(route, list([product]));
     if (endpoint === '/products/' + product.id) return reply(route, product);
-    if (endpoint === '/categories') return reply(route, list([category]));
     if (endpoint === '/units') return reply(route, list([unit]));
+    if (endpoint === '/payments/momo/register') return reply(route, { enabled: false, active: null });
+    if (endpoint === '/payments/momo/review') return reply(route, []);
     if (endpoint === '/store-products') return reply(route, list([storeProduct]));
     if (endpoint === '/inventory')
       return reply(route, {
@@ -380,7 +369,7 @@ export async function mockApi(
     if (endpoint === '/imports/templates')
       return reply(route, {
         types: Object.fromEntries(
-          ['PRODUCT', 'SALE', 'INVENTORY', 'PURCHASE', 'EXPENSE'].map((k) => [
+          (role === 'STORE_MANAGER' ? ['EXPENSE'] : ['PRODUCT', 'SALE', 'INVENTORY', 'PURCHASE', 'EXPENSE', 'STORE', 'STORE_PRODUCT']).map((k) => [
             k,
             { columns: ['sku'], required: ['sku'], instructions: '' },
           ]),

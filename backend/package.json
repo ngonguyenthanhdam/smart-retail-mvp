@@ -10,7 +10,7 @@
   },
   "scripts": {
     "predev": "prisma generate",
-    "dev": "tsc-watch --noClear -p tsconfig.build.json --onSuccess \"node dist/src/main.js\"",
+    "dev": "tsc-watch --noClear -p tsconfig.build.json --onSuccess \"node ../scripts/start-momo-sandbox.cjs --regular-pos\"",
     "prebuild": "prisma generate",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/src/main.js",

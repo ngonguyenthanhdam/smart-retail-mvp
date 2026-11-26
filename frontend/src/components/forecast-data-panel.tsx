@@ -112,7 +112,7 @@ export function ForecastDataPanel({
         {admin && (
           <>
             <Link href="/imports" className="secondary-button">
-              <Upload size={16} /> {t.importSalesHistory}
+              <Upload size={16} /> {t.openDataImports}
             </Link>
             <details className="coverage-editor">
               <summary>{t.confirmCompleteImportedHistory}</summary>

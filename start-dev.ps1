@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$NoBrowser,
+    [switch]$Sandbox,
 
     [ValidateSet('ML', 'Backend', 'Frontend', 'Mailpit')]
     [string]$Service
@@ -35,7 +36,13 @@ $Services = @(
         Url = 'http://127.0.0.1:3000'
     }
 )
-if (Test-Path -LiteralPath (Join-Path $LocalDirectory 'mailpit/mailpit.exe')) {
+if ($Sandbox) {
+    foreach ($entry in $Services) {
+        $entry.Port += 100
+        $entry.Url = $entry.Url -replace ':\d+', (':' + $entry.Port)
+    }
+}
+if (!$Sandbox -and (Test-Path -LiteralPath (Join-Path $LocalDirectory 'mailpit/mailpit.exe'))) {
     $Services = @(@{
             Name = 'Mailpit'
             Title = 'Local Mail'
@@ -57,6 +64,7 @@ function Test-Listening([int]$Port) {
 }
 
 function Open-LaunchLock([string]$Name) {
+    if ($Sandbox) { $Name = "Sandbox-$Name" }
 
     $lockPath = Join-Path $LocalDirectory "launcher-$Name.lock"
     try {
@@ -100,7 +108,7 @@ function Test-ServiceHealth($Entry) {
                 $client.Dispose()
             }
         }
-        return $body.status -eq 'ok'
+        return $body.status -eq 'ok' -and (!$Sandbox -or $body.environment -eq 'sandbox')
     }
     catch {
         return $false
@@ -109,6 +117,13 @@ function Test-ServiceHealth($Entry) {
 
 function Start-ServiceConsole($Entry) {
     if (Test-Listening $Entry.Port) {
+        if ($Sandbox) {
+            $lock = Open-LaunchLock $Entry.Name
+            if ($null -ne $lock) {
+                $lock.Dispose()
+                throw "Sandbox port $($Entry.Port) belongs to another process or checkout."
+            }
+        }
         Write-Host "[SKIP] $($Entry.Title) already has a listener on port $($Entry.Port); checking health."
         return
     }
@@ -124,7 +139,14 @@ function Start-ServiceConsole($Entry) {
     Write-Host "[START] $($Entry.Title)"
 
     $arguments = '-NoProfile -ExecutionPolicy Bypass -NoExit -File "{0}" -Service {1}' -f $LauncherPath, $Entry.Name
-    Start-Process -FilePath $PowerShellExe -ArgumentList $arguments -WorkingDirectory (Join-Path $ProjectRoot $Entry.Directory) -WindowStyle Normal | Out-Null
+    if ($Sandbox) { $arguments += ' -Sandbox' }
+    if ($NoBrowser) {
+        $prefix = if ($Sandbox) { 'sandbox-' } else { '' }
+        $log = Join-Path $LocalDirectory ("launcher-" + $prefix + $Entry.Name)
+        Start-Process -FilePath $PowerShellExe -ArgumentList ($arguments.Replace('-NoExit ', '')) -WorkingDirectory (Join-Path $ProjectRoot $Entry.Directory) -WindowStyle Hidden -RedirectStandardOutput "$log.out.log" -RedirectStandardError "$log.err.log" | Out-Null
+    } else {
+        Start-Process -FilePath $PowerShellExe -ArgumentList $arguments -WorkingDirectory (Join-Path $ProjectRoot $Entry.Directory) -WindowStyle Normal | Out-Null
+    }
 }
 
 function Start-ProjectPostgres {
@@ -146,18 +168,29 @@ if ($Service) {
         }
         Write-Host "[INFO] Working directory: $((Get-Location).Path)"
         if ($Service -eq 'ML') {
-            & (Join-Path $ProjectRoot 'ml-service\.venv\Scripts\python.exe') -m uvicorn app:app --host 127.0.0.1 --port 8000
+            & (Join-Path $ProjectRoot 'ml-service\.venv\Scripts\python.exe') -m uvicorn app:app --host 127.0.0.1 --port $entry.Port
         }
         elseif ($Service -eq 'Mailpit') {
             & (Join-Path $LocalDirectory 'mailpit/mailpit.exe') --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025 --allowed-hosts localhost,127.0.0.1 --database (Join-Path $LocalDirectory 'mailpit/mailpit.db') --disable-version-check --smtp-disable-rdns
         }
         else {
             Use-ProjectNode $ProjectRoot
+            if ($Sandbox -and $Service -eq 'Backend') {
+                & node.exe (Join-Path $ProjectRoot 'scripts/start-momo-sandbox.cjs')
+                exit $LASTEXITCODE
+            }
+            if ($Sandbox -and $Service -eq 'Frontend') {
+                $env:RETAILSENSE_SANDBOX = 'true'
+                $env:NEXT_PUBLIC_API_URL = 'http://127.0.0.1:3101'
+                & npm.cmd run dev -- --hostname 127.0.0.1 --port 3100
+                exit $LASTEXITCODE
+            }
             if ($Service -eq 'Backend') {
                 $configuration = Read-ProjectEnvironment (Join-Path $ProjectRoot 'backend/.env')
                 foreach ($key in $configuration.Keys) {
                     [Environment]::SetEnvironmentVariable($key, $configuration[$key], 'Process')
                 }
+                $env:RETAILSENSE_POS_DEMO = 'true'
             }
             else {
                 $env:NODE_ENV = $null
@@ -241,15 +274,16 @@ try {
     Write-Host '========================================'
     Write-Host 'SMART RETAIL READY'
     Write-Host '========================================'
-    Write-Host 'Frontend : http://localhost:3000'
-    Write-Host 'Backend  : http://localhost:3001/health'
-    Write-Host 'ML       : http://localhost:8000'
+    $website = 'http://localhost:3000'
+    if ($Sandbox) { $website = 'http://127.0.0.1:3100'; Write-Host 'SANDBOX - isolated demo database' }
+    Write-Host "Frontend : $website"
+    foreach ($entry in $Services | Where-Object Name -ne 'Frontend') { Write-Host "$($entry.Name) : $($entry.Url)" }
     Write-Host "Database : PostgreSQL localhost:$(Get-ProjectDatabasePort $ProjectRoot)"
     if ($Services.Name -contains 'Mailpit') {
         Write-Host 'Local mail: http://localhost:8025 (no external email delivery)'
     }
     if (-not $NoBrowser) {
-        Start-Process 'http://localhost:3000' | Out-Null
+        Start-Process $website | Out-Null
     }
 }
 catch {

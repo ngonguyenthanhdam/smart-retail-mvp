@@ -570,21 +570,6 @@
   font-size: 12px;
   min-height: 40px;
 }
-.retail-ui .category-chips {
-  padding-block: 14px;
-}
-.retail-ui .category-chips button {
-  color: var(--ds-muted);
-  background: #fff;
-  border-color: var(--ds-control-border);
-  border-radius: 7px;
-  font-size: 12px;
-}
-.retail-ui .category-chips button.is-active {
-  background: var(--ds-primary);
-  color: #fff;
-  border-color: var(--ds-primary);
-}
 .retail-ui .pos-product {
   border-color: var(--ds-border);
   border-radius: 10px;
@@ -1243,3 +1228,9 @@
 .product-cell > .product-image svg { width: 24px; height: 24px; }
 
 .product-image-picker { cursor: pointer; width: fit-content; }
+
+.import-pick:has(.import-mapping) { flex-wrap: wrap; }
+.import-pick:has(.import-mapping) > div:first-child { width: 100%; min-width: 0; }
+.import-mapping { min-width: 0; max-width: 100%; }
+.import-mapping .admin-filters { flex-wrap: wrap; }
+.import-mapping select { max-width: 100%; }

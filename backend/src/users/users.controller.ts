@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { UsersService } from './users.service';
@@ -10,14 +10,19 @@ export class UsersController {
 
   @Get()
   @Header('Cache-Control', 'no-store')
-  list(@Query() query: unknown) {
-    return this.users.list(query);
+  list(@Query() query: unknown, @CurrentUser() user: AuthenticatedUser) {
+    return this.users.list(query, user.id);
   }
 
   @Get(':id')
   @Header('Cache-Control', 'no-store')
   detail(@Param('id') id: string) {
     return this.users.detail(id);
+  }
+
+  @Delete(':id')
+  remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.users.remove(id, user.id);
   }
 
   @Post()

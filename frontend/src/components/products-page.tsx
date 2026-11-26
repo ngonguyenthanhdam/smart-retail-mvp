@@ -1,4 +1,7 @@
 'use client';
+import { useFunctionalCopy } from '@/i18n/functional';
+import { RecordAction } from './record-action';
+import { useSessionState } from '@/lib/use-session-state';
 import { ProductImage } from './product-image';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback } from '@/i18n/feedback';
@@ -10,7 +13,7 @@ import { CatalogNav } from '@/components/catalog-nav';
 import { ProductForm } from '@/components/product-form';
 import { useAuth } from '@/components/auth-provider';
 import { apiRequest } from '@/lib/api';
-import { allOptions, catalogError, type Category, type Page, type Product } from '@/lib/catalog';
+import { catalogError, type Page, type Product } from '@/lib/catalog';
 
 import { StoreProductsPage } from '@/components/store-products-page';
 import { CatalogCard, CatalogViewToggle } from './catalog-cards';
@@ -18,32 +21,24 @@ import { Plus } from 'lucide-react';
 import { formatMoney } from '@/lib/format';
 
 export function ProductsPage() {
+  const f = useFunctionalCopy();
   const { unitLabel } = useFormatters();
   const { statusCopy, t, c, a } = usePageCopy();
   const { user } = useAuth();
-  const [view, setView] = useState<'grid' | 'table'>('table');
-  const [query, setQuery] = useState({ search: '', status: 'all', categoryId: '', page: 1 });
+  const [view, setView] = useSessionState<'grid' | 'table'>('view', 'table');
+  const [query, setQuery] = useSessionState('filters', { search: '', status: 'all', page: 1 });
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<Page<Product> | null>(null);
-  const [categories, setCategories] = useState<Category[]>([]);
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState(false);
+  const [success, setSuccess] = useState<'' | 'saved' | 'deleted'>('');
   const [dialog, setDialog] = useState<string | null>(null);
   useEffect(() => {
     if (user?.role !== 'ADMIN') return;
     const abort = new AbortController();
-    Promise.all([
-      apiRequest<Page<Product>>(
-        `/products?${new URLSearchParams({ ...query, page: String(query.page) })}`,
-        { signal: abort.signal },
-      ),
-      allOptions<Category>('/categories', abort.signal),
-    ])
-      .then(([records, options]) => {
-        if (!abort.signal.aborted) {
-          setData(records);
-          setCategories(options);
-        }
+    const params = new URLSearchParams({ search: query.search, status: query.status, page: String(query.page) });
+    apiRequest<Page<Product>>(`/products?${params}`, { signal: abort.signal })
+      .then((records) => {
+        if (!abort.signal.aborted) setData(records);
       })
       .catch((e) => {
         if (!abort.signal.aborted) setError(catalogError(e));
@@ -54,6 +49,10 @@ export function ProductsPage() {
     setData(null);
     setError('');
     setRevision(revision + 1);
+  }
+  function deleteAction(row: Product) {
+    return row.canDelete && <RecordAction name={`${row.name} · ${row.sku}`} path={`/products/${row.id}`}
+      method="DELETE" onSaved={() => { setSuccess('deleted'); setQuery({ ...query, page: 1 }); reload(); }} />;
   }
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / 20));
   if (user?.role !== 'ADMIN') return <StoreProductsPage />;
@@ -68,7 +67,7 @@ export function ProductsPage() {
         <button
           className="primary-button"
           onClick={() => {
-            setSuccess(false);
+            setSuccess('');
             setDialog('new');
           }}
         >
@@ -79,7 +78,7 @@ export function ProductsPage() {
       <CatalogNav />
       {success && (
         <p className="form-success admin-notice" role="status">
-          {c.saved}
+          {success === 'deleted' ? f.recordDeleted : c.saved}
         </p>
       )}
       {error && (
@@ -102,7 +101,6 @@ export function ProductsPage() {
               setQuery({
                 search: String(f.get('search')),
                 status: String(f.get('status')),
-                categoryId: String(f.get('categoryId')),
                 page: 1,
               });
             }}
@@ -115,22 +113,11 @@ export function ProductsPage() {
                 type="search"
                 maxLength={150}
                 placeholder={c.productSearch}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="products-category">{c.category}</label>
-              <select id="products-category" name="categoryId">
-                <option value="">{c.allCategories}</option>
-                {categories.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
+               defaultValue={query.search} />
             </div>
             <div className="form-field">
               <label htmlFor="products-status">{a.status}</label>
-              <select id="products-status" name="status">
+              <select id="products-status" name="status" defaultValue={query.status} >
                 <option value="all">{a.allStatuses}</option>
                 <option value="active">{a.active}</option>
                 <option value="inactive">{a.inactive}</option>
@@ -164,8 +151,9 @@ export function ProductsPage() {
                   <CatalogCard
                     key={row.id}
                     product={row}
+                    extraAction={deleteAction(row)}
                     onEdit={() => {
-                      setSuccess(false);
+                      setSuccess('');
                       setDialog(row.id);
                     }}
                   />
@@ -184,7 +172,6 @@ export function ProductsPage() {
                     <thead>
                       <tr>
                         <th>{c.product}</th>
-                        <th>{c.category}</th>
                         <th>{c.baseUnit}</th>
                         <th className="numeric-cell">{c.cost}</th>
                         <th>{c.trackExpiry}</th>
@@ -202,7 +189,6 @@ export function ProductsPage() {
                               {row.barcode ? ` · ${row.barcode}` : ''}
                             </span>
                           </th>
-                          <td>{row.category?.name ?? a.noValue}</td>
                           <td>{unitLabel(row.baseUnit)}</td>
                           <td className="numeric-cell">
                             {row.defaultCost == null ? a.noValue : formatMoney(row.defaultCost)}
@@ -220,12 +206,13 @@ export function ProductsPage() {
                               className="text-button"
                               aria-label={a.editRecord(row.name)}
                               onClick={() => {
-                                setSuccess(false);
+                                setSuccess('');
                                 setDialog(row.id);
                               }}
                             >
                               {a.edit}
                             </button>
+                            {deleteAction(row)}
                           </td>
                         </tr>
                       ))}
@@ -270,7 +257,7 @@ export function ProductsPage() {
           onClose={() => setDialog(null)}
           onSaved={() => {
             setDialog(null);
-            setSuccess(true);
+            setSuccess('saved');
             reload();
           }}
         />

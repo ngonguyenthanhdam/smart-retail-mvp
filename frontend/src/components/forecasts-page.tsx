@@ -1,4 +1,5 @@
 'use client';
+import { useSessionState } from '@/lib/use-session-state';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback, type FeedbackText } from '@/i18n/feedback';
 import { useMessages, useScreen } from '@/i18n/provider';
@@ -35,8 +36,8 @@ export function ForecastsPage() {
   const { user } = useAuth();
   const admin = user?.role === 'ADMIN';
   const [stores, setStores] = useState<Location[]>([]);
-  const [locationId, setLocationId] = useState('');
-  const [horizon, setHorizon] = useState(3);
+  const [locationId, setLocationId] = useSessionState('store', '');
+  const [horizon, setHorizon] = useSessionState('horizon', 3);
   const [runs, setRuns] = useState<ForecastRun[] | null>(null);
   const [selected, setSelected] = useState('');
   const [detail, setDetail] = useState<ForecastDetail | null>(null);

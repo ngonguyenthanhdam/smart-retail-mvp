@@ -172,7 +172,7 @@ export class AiCenterController {
     if (user.role !== 'ADMIN')
       aiError('ACCESS_DENIED', 'Chỉ ADMIN xem nhật ký AI toàn hệ thống.', 403);
     return {
-      items: await this.db.aiAuditEvent.findMany({ orderBy: { createdAt: 'desc' }, take: 100 }),
+      items: await this.db.aiAuditEvent.findMany({ where: { NOT: [{ action: { startsWith: 'EXPENSE_' } }, { action: 'MASTER_DELETED' }] }, orderBy: { createdAt: 'desc' }, take: 100 }),
     };
   }
 }

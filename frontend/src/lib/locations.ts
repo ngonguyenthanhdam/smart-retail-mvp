@@ -4,6 +4,7 @@ export type LocationType = 'STORE' | 'CENTRAL_WAREHOUSE';
 export type RecordStatus = 'all' | 'active' | 'inactive';
 
 export type Location = {
+  canDelete?: boolean;
   id: string;
   code: string;
   name: string;
@@ -18,8 +19,9 @@ export type Location = {
 
 export type LocationValues = Pick<
   Location,
-  'code' | 'name' | 'locationType' | 'address' | 'district' | 'city'
+  'code' | 'name' | 'address' | 'district' | 'city'
 > & {
+  locationType?: LocationType;
   isActive: boolean;
 };
 

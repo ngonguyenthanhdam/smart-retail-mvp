@@ -28,10 +28,11 @@ test('Units master data', async (t) => {
     assert.equal(list.items[0].symbol, null);
   });
   await t.test(
-    'Only admin may manage units; status/conversion/delete are unavailable',
+    'Only admin may manage or delete unused units; status/conversion are unavailable',
     async () => {
       assert.equal((await f.request('/units')).status, 401);
       for (const cookie of [f.cookies.STORE_MANAGER, f.cookies.STAFF]) {
+        assert.equal((await f.request(`/units/${unit.id}`, cookie, 'DELETE')).status, 403);
         assert.equal(
           (await f.request('/units', cookie, 'POST', { code: f.code(), name: 'Denied' })).status,
           403,
@@ -45,7 +46,8 @@ test('Units master data', async (t) => {
         (await f.request(`/units/${unit.id}`, admin, 'PATCH', { isActive: false })).status,
         400,
       );
-      assert.equal((await f.request(`/units/${unit.id}`, admin, 'DELETE')).status, 404);
+      assert.equal((await f.request(`/units/${unit.id}`, admin, 'DELETE')).status, 200);
+      assert.equal(await f.prisma.unit.findUnique({ where: { id: unit.id } }), null);
       assert.equal(
         (await f.create('/units', 'unit', admin, { code: ' ', name: 'Invalid' })).status,
         400,

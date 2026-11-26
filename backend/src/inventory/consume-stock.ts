@@ -8,6 +8,7 @@ export async function consumeStock(
   product: { id: string; name: string; trackExpiry: boolean | null },
   quantity: Prisma.Decimal,
   today: Date,
+  reserveFor?: string,
 ) {
   const lots = await tx.inventoryLot.findMany({
     where: {
@@ -18,13 +19,18 @@ export async function consumeStock(
         ? { expiryDate: { gte: today } }
         : { OR: [{ expiryDate: null }, { expiryDate: { gte: today } }] }),
     },
+    include: { reservations: { select: { quantity: true } } },
     orderBy: [
       ...(product.trackExpiry ? [{ expiryDate: 'asc' as const }] : []),
       { receivedDate: 'asc' },
       { id: 'asc' },
     ],
   });
-  const available = lots.reduce((sum, lot) => sum.add(lot.quantityOnHand), new Prisma.Decimal(0));
+  const freeLots = lots.map((lot) => ({
+    ...lot,
+    free: lot.reservations.reduce((n, hold) => n.sub(hold.quantity), lot.quantityOnHand),
+  }));
+  const available = freeLots.reduce((sum, lot) => sum.add(lot.free), new Prisma.Decimal(0));
   if (available.lessThan(quantity))
     throw new ConflictException({
       code: 'INSUFFICIENT_STOCK',
@@ -32,9 +38,17 @@ export async function consumeStock(
     });
   let remaining = quantity;
   let cost = new Prisma.Decimal(0);
-  for (const lot of lots) {
+  for (const lot of freeLots) {
     if (remaining.isZero()) break;
-    const consumed = Prisma.Decimal.min(remaining, lot.quantityOnHand);
+    if (lot.free.lte(0)) continue;
+    const consumed = Prisma.Decimal.min(remaining, lot.free);
+    if (reserveFor) {
+      await tx.paymentReservation.create({
+        data: { paymentId: reserveFor, lotId: lot.id, quantity: consumed },
+      });
+      remaining = remaining.sub(consumed);
+      continue;
+    }
     const updated = await tx.inventoryLot.updateMany({
       where: { id: lot.id, quantityOnHand: { gte: consumed } },
       data: { quantityOnHand: { decrement: consumed } },

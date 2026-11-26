@@ -13,6 +13,7 @@ import { decimalValue } from '../common/decimal';
 import { databaseError, serializable } from '../common/database-errors';
 import { assignmentOptions, confirmRemainingStock, productDefaults, syncAssignments } from './assignment';
 import { productSelect } from '../products/products.service';
+import { confirmLoss, storePriceRisk } from '../common/price-risk';
 
 const selection = (costs: boolean) =>
   ({
@@ -34,6 +35,7 @@ function parse(input: unknown, partial: boolean) {
     'minStockLevel',
     'isActive',
     'confirmDiscontinue',
+    'confirmLoss',
     ...(!partial ? ['locationId', 'productId'] : []),
   ]);
   if (!Object.keys(body).length) throw new BadRequestException('Provide at least one field.');
@@ -60,10 +62,7 @@ function parse(input: unknown, partial: boolean) {
 export class StoreProductsService {
   constructor(private readonly prisma: PrismaService) {}
   async list(input: unknown, user: AuthenticatedUser) {
-    const { query, search, status, page, pageSize } = listQuery(input, [
-      'locationId',
-      'categoryId',
-    ]);
+    const { query, search, status, page, pageSize } = listQuery(input, ['locationId']);
     const locationId = resolveLocationScope(
       user,
       query.locationId ? uuidValue(query.locationId) : undefined,
@@ -73,7 +72,6 @@ export class StoreProductsService {
       location: { locationType: 'STORE', deletedAt: null },
       product: {
         deletedAt: null,
-        ...(query.categoryId ? { categoryId: uuidValue(query.categoryId) } : {}),
         ...(user.role === 'STAFF' ? { isActive: true } : {}),
         ...(search
           ? {
@@ -152,6 +150,7 @@ export class StoreProductsService {
           const defaults = existing
             ? { sellingPrice: existing.sellingPrice, minStockLevel: existing.minStockLevel, safetyStock: existing.safetyStock }
             : productDefaults(await tx.product.findUniqueOrThrow({ where: { id: data.productId! } }));
+          if (!existing) await storePriceRisk(tx, data.productId!, locationId!, data.sellingPrice ?? defaults.sellingPrice, confirmLoss(input));
           if (existing && data.isActive === false)
             await confirmRemainingStock(tx, data.productId!, [locationId!], assignmentOptions(input as Record<string, unknown>).confirmDiscontinue);
           if (existing && data.isActive !== false && !existing.sellingPrice.greaterThan(0))
@@ -193,6 +192,8 @@ export class StoreProductsService {
             current.productId,
             data.isActive ?? current.isActive === true,
           );
+          if (data.sellingPrice !== undefined)
+            await storePriceRisk(tx, current.productId!, current.locationId!, data.sellingPrice, confirmLoss(input));
           return tx.storeProduct.update({ where: { id }, data, select: selection(true) });
         },
       );
@@ -202,7 +203,7 @@ export class StoreProductsService {
   }
   async batch(input: unknown, user: AuthenticatedUser) {
     if (user.role !== 'ADMIN') throw new ForbiddenException('Only administrators can assign products.');
-    const body = bodyObject(input, ['productId', 'storeIds', 'isGlobalAllStores', 'confirmDiscontinue', 'applyDefaultsToExisting']);
+    const body = bodyObject(input, ['productId', 'storeIds', 'isGlobalAllStores', 'confirmDiscontinue', 'applyDefaultsToExisting', 'confirmLoss']);
     const id = uuidValue(body.productId);
     const options = assignmentOptions(body);
     const global = booleanValue(body.isGlobalAllStores ?? false);

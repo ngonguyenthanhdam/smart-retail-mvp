@@ -1,9 +1,12 @@
 'use client';
+import { useSessionState } from '@/lib/use-session-state';
 import { Feedback } from '@/i18n/feedback';
 import { useMessages } from '@/i18n/provider';
 import { LoaderCircle, Plus, Users } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { AdminDialog } from '@/components/admin-dialog';
+import { useFunctionalCopy } from '@/i18n/functional';
+import { RecordAction } from './record-action';
 import { useAuth } from '@/components/auth-provider';
 
 import { ApiRequestError } from '@/lib/api';
@@ -39,7 +42,7 @@ function UserForm({
 }) {
   const { copy, common } = usePageCopy();
   const [role, setRole] = useState<UserRole>(user?.role ?? 'STAFF');
-  const [storeId, setStoreId] = useState(user?.locationId ?? '');
+  const [storeId, setStoreId] = useState(user?.role === 'ADMIN' ? '' : user?.locationId ?? '');
   const [stores, setStores] = useState<Location[] | null>(null);
   const [storeError, setStoreError] = useState('');
   const [storeRevision, setStoreRevision] = useState(0);
@@ -47,8 +50,10 @@ function UserForm({
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<UserValues | null>(null);
   const isSelf = user?.id === ownId;
+  const isAdmin = role === 'ADMIN';
 
   useEffect(() => {
+    if (isAdmin) return;
     const controller = new AbortController();
     void fetchStoreOptions(controller.signal)
       .then((items) => {
@@ -58,7 +63,7 @@ function UserForm({
         if (!controller.signal.aborted) setStoreError(failureMessage(error));
       });
     return () => controller.abort();
-  }, [storeRevision, failureMessage]);
+  }, [isAdmin, storeRevision, failureMessage]);
 
   async function save(values: UserValues) {
     setBusy(true);
@@ -81,13 +86,9 @@ function UserForm({
       fullName: value('fullName'),
       email: value('email'),
       role,
-      locationId: role === 'ADMIN' ? null : storeId || null,
+      locationId: isAdmin ? null : storeId || null,
       isActive: isSelf || value('isActive') === 'true',
     };
-    if (role !== 'ADMIN' && !storeId) {
-      setError(copy.storeRequired);
-      return;
-    }
     if (!user) {
       values.username = value('username');
       values.password = String(form.get('password') ?? '');
@@ -105,7 +106,7 @@ function UserForm({
   }
 
   const existingUnavailable =
-    user?.location && stores && !stores.some((store) => store.id === user.locationId);
+    storeId && stores && !stores.some((store) => store.id === storeId);
   return (
     <AdminDialog titleId="user-dialog-title" busy={busy} onClose={onClose}>
       <h2 id="user-dialog-title">
@@ -170,33 +171,31 @@ function UserForm({
             </div>
             <div className="form-field">
               <label htmlFor="user-store">{copy.store}</label>
-              <select
-                id="user-store"
-                required={role !== 'ADMIN'}
-                disabled={role === 'ADMIN' || stores === null}
-                value={role === 'ADMIN' ? '' : storeId}
-                onChange={(event) => setStoreId(event.target.value)}
-                aria-describedby="user-store-hint"
-              >
-                <option value="">
-                  {role === 'ADMIN'
-                    ? copy.noStore
-                    : stores === null
-                      ? copy.loadingStores
-                      : copy.selectStore}
-                </option>
-                {stores?.map((store) => (
-                  <option key={store.id} value={store.id}>
-                    {store.code} — {store.name}
+              {isAdmin ? (
+                <input id="user-store" value={copy.systemWide} readOnly />
+              ) : (
+                <select
+                  id="user-store"
+                  disabled={stores === null}
+                  value={stores === null ? '' : storeId}
+                  onChange={(event) => setStoreId(event.target.value)}
+                  aria-describedby="user-store-hint"
+                >
+                  <option value="">
+                    {stores === null ? copy.loadingStores : copy.unassignedStore}
                   </option>
-                ))}
-                {existingUnavailable && (
-                  <option value={user.locationId ?? ''} disabled>
-                    {user.location?.name}
-                    {copy.unavailableStore}
-                  </option>
-                )}
-              </select>
+                  {stores?.map((store) => (
+                    <option key={store.id} value={store.id}>
+                      {store.code} — {store.name}
+                    </option>
+                  ))}
+                  {existingUnavailable && (
+                    <option value={storeId} disabled>
+                      {copy.unavailableStore}
+                    </option>
+                  )}
+                </select>
+              )}
             </div>
             {!user && (
               <div className="form-field admin-span-full">
@@ -230,13 +229,15 @@ function UserForm({
           <p className="field-hint" id="username-hint">
             {copy.usernameHint}
           </p>
-          <p className="field-hint" id="user-store-hint">
-            {isSelf ? copy.ownHint : copy.storeHint}
-          </p>
-          {role !== 'ADMIN' && stores?.length === 0 && (
+          {(isSelf || !isAdmin) && (
+            <p className="field-hint" id="user-store-hint">
+              {isSelf ? copy.ownHint : copy.storeHint}
+            </p>
+          )}
+          {!isAdmin && stores?.length === 0 && (
             <p className="field-hint">{copy.noStores}</p>
           )}
-          {storeError && (
+          {!isAdmin && storeError && (
             <div className="form-error" role="alert">
               {<Feedback text={storeError} />}
               <button
@@ -296,7 +297,7 @@ function UserForm({
               <button
                 className="primary-button"
                 type="submit"
-                disabled={busy || (role !== 'ADMIN' && stores === null)}
+                disabled={busy || (!isAdmin && stores === null)}
               >
                 {busy ? common.saving : user ? common.save : copy.create}
               </button>
@@ -369,8 +370,9 @@ function DeactivateUser({
 
 export function UsersPage() {
   const { vi, copy, common } = usePageCopy();
+  const f = useFunctionalCopy();
   const { user: currentUser, retry, refresh: refreshAccount } = useAuth();
-  const [query, setQuery] = useState<UserQuery>({
+  const [query, setQuery] = useSessionState<UserQuery>('filters', {
     search: '',
     role: '',
     status: 'all',
@@ -410,7 +412,7 @@ export function UsersPage() {
         if (!controller.signal.aborted) setError(failureMessage(error));
       });
     return () => controller.abort();
-  }, [query, revision, failureMessage]);
+  }, [query, revision, failureMessage, setQuery]);
 
   function refresh() {
     setError('');
@@ -509,11 +511,11 @@ export function UsersPage() {
               type="search"
               maxLength={150}
               placeholder={copy.searchPlaceholder}
-            />
+             defaultValue={query.search} />
           </div>
           <div className="form-field">
             <label htmlFor="users-role">{copy.role}</label>
-            <select id="users-role" name="role" defaultValue="">
+            <select id="users-role" name="role" defaultValue={query.role}>
               <option value="">{copy.allRoles}</option>
               {roles.map((role) => (
                 <option key={role} value={role}>
@@ -524,7 +526,7 @@ export function UsersPage() {
           </div>
           <div className="form-field">
             <label htmlFor="users-status">{common.status}</label>
-            <select id="users-status" name="status" defaultValue="all">
+            <select id="users-status" name="status" defaultValue={query.status}>
               <option value="all">{common.allStatuses}</option>
               <option value="active">{common.active}</option>
               <option value="inactive">{common.inactive}</option>
@@ -573,7 +575,11 @@ export function UsersPage() {
                     <td>{user.username}</td>
                     <td>{user.email}</td>
                     <td>{copy.roles[user.role]}</td>
-                    <td>{user.location?.name ?? copy.noStore}</td>
+                    <td>
+                      {user.role === 'ADMIN'
+                        ? copy.systemWide
+                        : (user.location?.name ?? copy.unassignedStore)}
+                    </td>
                     <td>
                       <span
                         className={`record-status ${user.isActive ? 'is-active' : 'is-inactive'}`}
@@ -617,6 +623,8 @@ export function UsersPage() {
                               ? common.deactivate
                               : common.activate}
                         </button>
+                        {user.canDelete && user.id !== currentUser?.id && <RecordAction name={user.fullName}
+                          path={`/users/${user.id}`} method="DELETE" onSaved={() => { setQuery({ ...query, page: 1 }); saved(f.recordDeleted); }} />}
                       </div>
                     </td>
                   </tr>

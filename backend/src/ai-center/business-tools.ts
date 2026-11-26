@@ -184,6 +184,7 @@ export class BusinessTools {
         ? await this.db.expense.count({
             where: {
               ...scopeQuery,
+              voidedAt: null,
               expenseDate: { gte: new Date(report.from), lte: new Date(report.to) },
             },
           })
@@ -193,7 +194,7 @@ export class BusinessTools {
       if (!records) {
         if (expense) {
           const range = await this.db.expense.aggregate({
-            where: scopeQuery,
+            where: { ...scopeQuery, voidedAt: null },
             _min: { expenseDate: true },
             _max: { expenseDate: true },
           });
@@ -252,7 +253,7 @@ export class BusinessTools {
         'Cửa hàng': r.location.name,
         'Đề xuất': r.recommendedQuantity.toString(),
         'Đơn vị': r.product.baseUnit?.code ?? '',
-        'Tạo lúc': r.forecast.createdAt.toISOString(),
+        'Tạo lúc': (r.forecast?.createdAt ?? r.createdAt).toISOString(),
       }));
       result.note =
         'Snapshot đề xuất đã lưu; cần người quản lý kiểm tra và duyệt tại trang Đề xuất nhập hàng.';

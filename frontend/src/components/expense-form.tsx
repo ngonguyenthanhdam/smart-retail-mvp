@@ -7,6 +7,7 @@ import { useAuth } from '@/components/auth-provider';
 import { catalogError, allOptions, saveRecord } from '@/lib/catalog';
 import type { Location } from '@/lib/locations';
 import { localDate, type Expense } from '@/lib/operations';
+import { useFormDraft } from '@/lib/use-session-state';
 
 export function ExpenseForm({
   record,
@@ -18,6 +19,8 @@ export function ExpenseForm({
   onSaved: () => void;
 }) {
   const { vi, o, a } = usePageCopy();
+  const { restoreForm, onChange: saveDraft, clear: clearDraft } = useFormDraft(`expense:${record?.id ?? 'new'}`, ['locationId', 'expenseType', 'amount', 'expenseDate', 'description']);
+  const close = () => { clearDraft(); onClose(); };
   const { user } = useAuth();
   const admin = user?.role === 'ADMIN';
   const [locations, setLocations] = useState<Location[] | null>(null);
@@ -54,14 +57,14 @@ export function ExpenseForm({
         },
         record?.id,
       );
-      onSaved();
+      clearDraft(); onSaved();
     } catch (e) {
       setError(catalogError(e));
       setBusy(false);
     }
   }
   return (
-    <AdminDialog titleId="expense-form-title" busy={busy} onClose={onClose}>
+    <AdminDialog titleId="expense-form-title" busy={busy} onClose={close}>
       <h2 id="expense-form-title">{record ? o.editExpense : o.newExpense}</h2>
       {error && (
         <p className="form-error" role="alert">
@@ -80,7 +83,7 @@ export function ExpenseForm({
         </p>
       )}
       {admin && !locations && !error && <p role="status">{vi.catalog.loading}</p>}
-      <form className="admin-form" onSubmit={submit}>
+      <form key={String(!!locations)} className="admin-form" onSubmit={submit} ref={restoreForm} onChange={saveDraft}>
         <fieldset className="admin-fieldset" disabled={busy || (admin && !locations)}>
           <div className="admin-form-grid">
             {admin ? (
@@ -159,7 +162,7 @@ export function ExpenseForm({
           </p>
         )}
         <div className="admin-form-actions">
-          <button type="button" className="secondary-button" disabled={busy} onClick={onClose}>
+          <button type="button" className="secondary-button" disabled={busy} onClick={close}>
             {a.cancel}
           </button>
           <button className="primary-button" disabled={busy || (admin && !locations)}>

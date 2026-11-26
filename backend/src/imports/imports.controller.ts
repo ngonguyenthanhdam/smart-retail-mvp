@@ -16,32 +16,38 @@ import type { AuthenticatedUser } from '../auth/auth.types';
 import { MAX_BYTES } from './import-file';
 import { ImportsService } from './imports.service';
 
+const uploadFile = FileInterceptor('file', {
+  limits: { fileSize: MAX_BYTES, files: 1, fields: 4, parts: 6, fieldSize: 8192 },
+});
+
 @Controller('imports')
-@Roles('ADMIN')
+@Roles('ADMIN', 'STORE_MANAGER')
 export class ImportsController {
   constructor(private readonly service: ImportsService) {}
   @Get('templates')
   @Header('Cache-Control', 'no-store')
-  templates() {
-    return this.service.definitions();
+  templates(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.definitions(user);
   }
   @Get()
   @Header('Cache-Control', 'no-store')
-  list(@Query() query: unknown) {
-    return this.service.list(query);
+  list(@Query() query: unknown, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.list(query, user);
   }
   @Get(':id')
   @Header('Cache-Control', 'no-store')
-  detail(@Param('id') id: string) {
-    return this.service.detail(id);
+  detail(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.detail(id, user);
+  }
+  @Post('inspect')
+  @Header('Cache-Control', 'no-store')
+  @UseInterceptors(uploadFile)
+  inspect(@Body() body: unknown, @UploadedFile() file: Express.Multer.File | undefined, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.inspect(body, file, user);
   }
   @Post('preview')
   @Header('Cache-Control', 'no-store')
-  @UseInterceptors(
-    FileInterceptor('file', {
-      limits: { fileSize: MAX_BYTES, files: 1, fields: 1, parts: 2, fieldSize: 100 },
-    }),
-  )
+  @UseInterceptors(uploadFile)
   preview(
     @Body() body: unknown,
     @UploadedFile() file: Express.Multer.File | undefined,

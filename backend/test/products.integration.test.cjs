@@ -3,7 +3,7 @@ const { randomUUID } = require('node:crypto');
 const { test } = require('node:test');
 require('./test-database.cjs').prepareTestEnvironment();
 const { catalogFixture } = require('./catalog-fixture.cjs');
-test('Global products, precision and category dependencies', async (t) => {
+test('Global products, precision and legacy category compatibility', async (t) => {
   const f = await catalogFixture(t);
   const admin = f.cookies.ADMIN;
   const category = await f.fixture('category', {
@@ -15,7 +15,6 @@ test('Global products, precision and category dependencies', async (t) => {
   const values = (extra = {}) => ({
     sku: f.code(),
     name: 'Sparkling water',
-    categoryId: category.id,
     baseUnitId: unit.id,
     purchaseUnitId: unit.id,
     purchaseToBaseRatio: '24',
@@ -33,6 +32,7 @@ test('Global products, precision and category dependencies', async (t) => {
     );
     assert.equal(r.status, 201);
     product = r.body;
+    assert.equal(product.categoryId, null);
     assert.equal(product.purchaseToBaseRatio, '24');
     assert.equal(product.defaultCost, '1.25');
     assert.equal(product.baseUnit.id, unit.id);
@@ -40,7 +40,7 @@ test('Global products, precision and category dependencies', async (t) => {
     const detail = await (await f.request(`/products/${product.id}`, admin)).json();
     assert.equal(detail.barcode, product.barcode);
     const result = await (
-      await f.request(`/products?search=${product.sku}&categoryId=${category.id}`, admin)
+      await f.request(`/products?search=${product.sku}`, admin)
     ).json();
     assert.equal(result.total, 1);
   });
@@ -129,29 +129,18 @@ test('Global products, precision and category dependencies', async (t) => {
       );
     }
     assert.equal((await f.request('/products')).status, 401);
-    assert.equal((await f.request(`/products/${product.id}`, admin, 'DELETE')).status, 404);
+    assert.equal((await f.request(`/products/${product.id}`, f.cookies.STORE_MANAGER, 'DELETE')).status, 403);
   });
-  await t.test(
-    'Active product blocks category deactivation and reactivation requires active category',
-    async () => {
-      assert.equal(
-        (await f.request(`/categories/${category.id}`, admin, 'PATCH', { isActive: false })).status,
-        409,
-      );
-      assert.equal(
-        (await f.request(`/products/${product.id}`, admin, 'PATCH', { isActive: false })).status,
-        200,
-      );
-      assert.equal(
-        (await f.request(`/categories/${category.id}`, admin, 'PATCH', { isActive: false })).status,
-        200,
-      );
-      assert.equal(
-        (await f.request(`/products/${product.id}`, admin, 'PATCH', { isActive: true })).status,
-        409,
-      );
-    },
-  );
+  await t.test('Editing products preserves existing category links and supports ungrouped products', async () => {
+    const legacy = await f.create('/products', 'product', admin, values({ categoryId: category.id }));
+    assert.equal(legacy.status, 201);
+    for (const [id, categoryId] of [[legacy.body.id, category.id], [product.id, null]]) {
+      const edited = await f.request(`/products/${id}`, admin, 'PATCH', { name: 'Updated product' });
+      assert.equal(edited.status, 200);
+      assert.equal((await f.prisma.product.findUniqueOrThrow({ where: { id } })).categoryId, categoryId);
+    }
+    assert.equal((await f.request('/categories', admin)).status, 404);
+  });
   await t.test('Database constraints reject invalid direct writes', async () => {
     for (const data of [{ purchaseToBaseRatio: 0 }, { defaultCost: -1 }, { shelfLifeDays: -1 }])
       await assert.rejects(f.prisma.product.update({ where: { id: product.id }, data }));

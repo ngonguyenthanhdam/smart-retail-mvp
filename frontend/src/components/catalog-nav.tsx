@@ -13,7 +13,6 @@ export function CatalogNav() {
     ...(user?.role === 'ADMIN'
       ? [
           { href: '/products/store-settings', label: vi.catalog.storeProducts },
-          { href: '/products/categories', label: vi.catalog.categories },
           { href: '/products/units', label: vi.catalog.units },
         ]
       : []),

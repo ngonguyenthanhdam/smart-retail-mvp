@@ -46,6 +46,7 @@ test('Product import confirmation, partial results, duplicate protection and rol
         (await f.prisma.product.findUniqueOrThrow({ where: { sku } })).defaultCost.toString(),
         '5.5',
       );
+      assert.equal((await f.prisma.product.findUniqueOrThrow({ where: { sku } })).categoryId, category.id);
       assert.equal((await f.upload('PRODUCT', bytes, 'renamed.csv')).status, 409);
       assert.equal((await f.upload('PRODUCT', csv([row(sku)]))).body.validRows, 0);
     },
@@ -68,6 +69,23 @@ test('Product import confirmation, partial results, duplicate protection and rol
       assert.equal((await f.upload('PRODUCT', csv([row(sku), row(sku)]))).body.invalidRows, 2);
     },
   );
+  await t.test('AUTO imports current and legacy product headers without inventing a category', async () => {
+    for (const legacy of [false, true]) {
+      const sku = f.code();
+      const columns = legacy ? header : header.filter((column) => column !== 'category_code');
+      const cells = row(sku);
+      if (legacy) cells[2] = '';
+      else cells.splice(2, 1);
+      const preview = await f.upload('AUTO', [columns, cells].map((r) => r.join(',')).join('\n'));
+      assert.equal(preview.body.importType, 'PRODUCT');
+      assert.equal(preview.body.validRows, 1);
+      assert.equal((await confirm(preview.body)).body.status, 'COMPLETED');
+      assert.equal((await f.prisma.product.findUniqueOrThrow({ where: { sku } })).categoryId, null);
+    }
+    const cells = row(f.code());
+    cells[2] = f.code();
+    assert.equal((await f.upload('PRODUCT', csv([cells]))).body.validRows, 0);
+  });
   await t.test('Changed relation state requires another preview', async () => {
     const preview = await f.upload('PRODUCT', csv([row(f.code())]));
     await f.prisma.category.update({ where: { id: category.id }, data: { isActive: false } });

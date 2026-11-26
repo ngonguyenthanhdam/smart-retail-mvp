@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import { Prisma } from '../../generated/prisma/client';
+import { deletionOptions, removeUnused } from '../common/unused-master';
 import { PrismaService } from '../database/prisma.service';
 import { databaseError } from '../common/database-errors';
 import { uuidValue } from '../common/validation';
@@ -31,7 +32,9 @@ const accountResponse = (user: SafeUserRow) => ({ ...user, role: user.role.code 
 export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(input: unknown) {
+  remove(id: string, actorId: string) { return removeUnused(this.prisma, 'users', id, actorId); }
+
+  async list(input: unknown, actorId: string) {
     const { search, status, role, page, pageSize } = userQuery(input);
     const where: Prisma.UserWhereInput = {
       deletedAt: null,
@@ -66,7 +69,7 @@ export class UsersService {
       ],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
-    return { items: items.map(accountResponse), total, page, pageSize };
+    return { items: await deletionOptions(this.prisma, 'users', items.map(accountResponse), actorId), total, page, pageSize };
   }
 
   async detail(rawId: string) {
@@ -109,17 +112,24 @@ export class UsersService {
     locationId: string | null,
     requireActive: boolean,
   ) {
-    if (!locationId) {
-      if (role !== 'ADMIN')
-        throw new BadRequestException('Manager and staff accounts require one store.');
-      return;
-    }
+    if (locationId === null) return;
+    if (role === 'ADMIN')
+      throw new BadRequestException({
+        code: 'ADMIN_STORE_ASSIGNMENT',
+        message: 'Administrators have system-wide access without a store assignment.',
+      });
     const location = await tx.location.findFirst({ where: { id: locationId, deletedAt: null } });
-    if (!location || (role !== 'ADMIN' && location.locationType !== 'STORE')) {
-      throw new BadRequestException('Select a valid store for this account.');
+    if (!location || location.locationType !== 'STORE') {
+      throw new BadRequestException({
+        code: 'INVALID_STAFF_STORE',
+        message: 'Select a valid store for this account.',
+      });
     }
     if (requireActive && location.isActive !== true)
-      throw new BadRequestException('Select an active store for this assignment.');
+      throw new BadRequestException({
+        code: 'INACTIVE_STAFF_STORE',
+        message: 'Select an active store for this assignment.',
+      });
   }
 
   async create(input: unknown, actorId: string) {
@@ -159,11 +169,12 @@ export class UsersService {
           });
           if (!current) throw new NotFoundException('User not found.');
           const role = requestedRole ?? current.role.code;
+          const roleChanged = role !== current.role.code;
           const active = changes.isActive ?? current.isActive === true;
           const locationId =
             changes.locationId !== undefined
               ? changes.locationId
-              : requestedRole === 'ADMIN' && current.role.code !== 'ADMIN'
+              : requestedRole === 'ADMIN' || (roleChanged && current.role.code === 'ADMIN')
                 ? null
                 : current.locationId;
           if (id === actorId && (!active || role !== 'ADMIN')) {
@@ -186,9 +197,10 @@ export class UsersService {
           await this.requireAssignment(
             tx,
             role,
-            locationId,
+            // A PATCH unrelated to assignment may retain a legacy ADMIN location.
+            role === 'ADMIN' ? changes.locationId ?? null : locationId,
             locationId !== current.locationId ||
-              role !== current.role.code ||
+              roleChanged ||
               (active && current.isActive !== true),
           );
           const assignedRole = await tx.role.findUnique({ where: { code: role } });

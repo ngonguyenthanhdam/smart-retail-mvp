@@ -21,6 +21,7 @@ export function parseProduct(input: unknown, partial: boolean) {
     'isGlobalAllStores',
     'storeIds',
     'confirmDiscontinue',
+    'confirmLoss',
     'applyDefaultsToExisting',
     'categoryId',
     'baseUnitId',
@@ -82,7 +83,7 @@ export function parseProduct(input: unknown, partial: boolean) {
     ...(body.defaultSafetyStock !== undefined ? { defaultSafetyStock: decimalValue(body.defaultSafetyStock, 'Default safety stock', 4) } : {}),
     ...(body.isGlobalAllStores !== undefined ? { isGlobalAllStores: booleanValue(body.isGlobalAllStores) } : {}),
     ...(body.barcode !== undefined ? { barcode: optionalText(body.barcode, 'Barcode', 100) } : {}),
-    ...(!partial || body.categoryId !== undefined
+    ...(body.categoryId !== undefined
       ? { categoryId: uuidValue(body.categoryId) }
       : {}),
     ...(!partial || body.baseUnitId !== undefined

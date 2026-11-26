@@ -41,7 +41,7 @@ export const vi = {
     PENDING: 'Chờ xử lý',
     RUNNING: 'Đang xử lý',
     COMPLETED: 'Hoàn tất',
-    FAILED: 'Chưa hoàn tất',
+    FAILED: 'Thất bại',
   },
   errors: {
     MODEL_UNAVAILABLE: 'Mô hình chưa sẵn sàng. Liên hệ quản trị viên để cập nhật mô hình.',
@@ -94,7 +94,7 @@ export const en = {
     PENDING: 'Pending',
     RUNNING: 'Running',
     COMPLETED: 'Completed',
-    FAILED: 'Incomplete',
+    FAILED: 'Failed',
   },
   errors: {
     MODEL_UNAVAILABLE: 'The model is not ready. Contact an administrator to update it.',

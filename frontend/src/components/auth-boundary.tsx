@@ -18,8 +18,7 @@ export function AuthBoundary({ children }: { children: ReactNode }) {
   const isLogin = pathname === '/login';
   const isRecovery = pathname === '/forgot-password' || pathname === '/reset-password';
   const section = findSection(pathname.split('/')[1]);
-  const masterPage =
-    pathname.startsWith('/products/categories') || pathname.startsWith('/products/units');
+  const masterPage = pathname.startsWith('/products/units');
   const deniedPos = user !== null && user.role !== 'STAFF' && pathname === '/sales';
   const denied =
     user !== null &&
@@ -68,7 +67,7 @@ export function AuthBoundary({ children }: { children: ReactNode }) {
   }
 
   return user ? (
-    <AppShell>{children}</AppShell>
+    <AppShell key={`${user.id}/${user.role}/${user.locationId ?? ''}`}>{children}</AppShell>
   ) : (
     <>
       <LanguageSwitcher standalone />

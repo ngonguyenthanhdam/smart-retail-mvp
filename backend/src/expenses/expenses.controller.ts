@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { ExpensesService } from './expenses.service';
@@ -25,5 +25,13 @@ export class ExpensesController {
   @Header('Cache-Control', 'no-store')
   update(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
     return this.service.update(id, body, user);
+  }
+  @Delete(':id')
+  voidExpense(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.changeStatus(id, user, 'void');
+  }
+  @Post(':id/archive')
+  archive(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.changeStatus(id, user, 'archive');
   }
 }

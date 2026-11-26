@@ -67,16 +67,17 @@ test('Expense management and location isolation', async (t) => {
     },
   );
   await t.test(
-    'Staff denied; no delete endpoint; invalid amounts, dates, types and spoofed creator rejected',
+    'Staff denied; invalid amounts, dates, types and spoofed creator rejected',
     async () => {
       for (const [path, method, body] of [
         ['/expenses', 'GET'],
         ['/expenses', 'POST', values],
         [`/expenses/${own.body.id}`, 'GET'],
+        [`/expenses/${own.body.id}`, 'DELETE'],
         [`/expenses/${own.body.id}`, 'PATCH', { amount: '1' }],
       ])
         assert.equal((await f.request(path, staff, method, body)).status, 403);
-      assert.equal((await f.request(`/expenses/${own.body.id}`, admin, 'DELETE')).status, 404);
+      assert.equal((await f.request(`/expenses/${other.body.id}`, manager, 'DELETE')).status, 404);
       for (const change of [
         { amount: '-1' },
         { amount: '1.001' },
@@ -110,5 +111,39 @@ test('Expense management and location isolation', async (t) => {
     assert.equal(list.total, 1);
     assert.equal((await f.request('/expenses?expenseType=INVALID', admin)).status, 400);
     assert.equal((await f.request(`/expenses/${own.body.id}`, manager, 'PATCH', {})).status, 400);
+  });
+  await t.test('Corrections, archive and void reconcile with dashboard and audit', async () => {
+    const path = `/expenses/${own.body.id}`;
+    const report = async () => {
+      const r = await f.request('/reports/dashboard?from=2026-09-25&to=2026-09-25', manager);
+      assert.equal(r.status, 200);
+      return (await r.json()).metrics;
+    };
+    const before = await report();
+    assert.equal(Number(before.expenses), 0);
+    const edited = await f.request(path, manager, 'PATCH', { amount: '98.75', expenseType: 'WATER' });
+    assert.equal(edited.status, 200);
+    assert.equal((await edited.json()).expenseType, 'WATER');
+    assert.equal(Number((await report()).expenses), 98.75);
+    assert.equal((await f.request(path + '/archive', manager, 'POST', {})).status, 201);
+    assert.equal(Number((await report()).estimatedOperatingProfit), -98.75);
+    assert.equal((await (await f.request('/expenses?status=ARCHIVED', manager)).json()).total, 1);
+    assert.equal((await (await f.request('/expenses', manager)).json()).total, 0);
+    const results = await Promise.all([f.request(path, manager, 'DELETE'), f.request(path, manager, 'DELETE')]);
+    assert.deepEqual(results.map(r => r.status), [200, 200]);
+    const after = await report();
+    assert.equal(Number(after.expenses), Number(before.expenses));
+    assert.deepEqual({ ...after, expenses: Number(after.expenses) }, { ...before, expenses: Number(before.expenses) });
+    assert.equal((await (await f.request('/expenses?status=ARCHIVED', manager)).json()).total, 0);
+    const voided = (await (await f.request('/expenses?status=VOIDED', manager)).json()).items;
+    assert.equal(voided.length, 1);
+    assert.ok(voided[0].voidedAt);
+    assert.equal(voided[0].id, own.body.id);
+    assert.equal(voided[0].creator.id, own.body.creator.id);
+    assert.equal((await f.request(path, manager, 'PATCH', { amount: '1' })).status, 409);
+    assert.equal((await f.request(path + '/archive', manager, 'POST', {})).status, 409);
+    const events = await f.prisma.aiAuditEvent.findMany({ where: { recordId: own.body.id, actorId: own.body.creator.id } });
+    assert.equal(events.filter(e => e.action === 'EXPENSE_VOIDED').length, 1);
+    assert.ok(events.some(e => e.action === 'EXPENSE_UPDATED' && e.detail.after.expenseType === 'WATER'));
   });
 });

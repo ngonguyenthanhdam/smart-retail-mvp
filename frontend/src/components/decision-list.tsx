@@ -1,4 +1,5 @@
 'use client';
+import { useSessionState } from '@/lib/use-session-state';
 import { Feedback } from '@/i18n/feedback';
 import { useMessages } from '@/i18n/provider';
 import type { decisionCopy as c } from '@/i18n/vi';
@@ -15,11 +16,12 @@ export function useDecisionList<T>(
   path: string,
   defaultStatus = 'all',
   initialFilter: { locationId?: string; search?: string } = {},
+  view?: 'pending' | 'history',
 ) {
   const { user } = useAuth();
   const admin = user?.role === 'ADMIN';
   const [stores, setStores] = useState<Location[]>([]);
-  const [query, setQuery] = useState({
+  const [query, setQuery] = useSessionState(`filters:${path}:${initialFilter.locationId ?? ''}:${initialFilter.search ?? ''}`, {
     locationId: initialFilter.locationId ?? '',
     status: defaultStatus,
     search: initialFilter.search ?? '',
@@ -38,6 +40,7 @@ export function useDecisionList<T>(
     });
     if (query.locationId) params.set('locationId', query.locationId);
     if (query.alertType) params.set('alertType', query.alertType);
+    if (view) params.set('view', view);
     apiRequest<DecisionPage<T>>(`${path}?${params}`, { signal: abort.signal })
       .then((value) => {
         if (!abort.signal.aborted) setData(value);
@@ -46,7 +49,7 @@ export function useDecisionList<T>(
         if (!abort.signal.aborted) setError(catalogError(e));
       });
     return () => abort.abort();
-  }, [path, query, revision, user?.locationId]);
+  }, [path, query, revision, user?.locationId, view]);
   useEffect(() => {
     if (!admin) return;
     const abort = new AbortController();
@@ -128,7 +131,7 @@ export function DecisionList<T extends { id: string }>({
           )}
           <div className="form-field">
             <label htmlFor="decision-status">{c.status}</label>
-            <select id="decision-status" name="status" defaultValue={query.status}>
+            <select key={query.status} id="decision-status" name="status" defaultValue={query.status}>
               <option value="all">{c.all}</option>
               {statuses.map((s) => (
                 <option key={s} value={s}>

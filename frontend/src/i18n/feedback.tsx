@@ -3,6 +3,7 @@ import { messages } from './messages';
 import { screens } from './screens';
 import * as errors from './messages/errors';
 import * as dynamic from './dynamic';
+import { functionalCopy } from './functional';
 import { useLocale } from './provider';
 import type { Locale } from './types';
 
@@ -18,6 +19,7 @@ function collect(vi: unknown, en: unknown) {
 }
 collect(messages.vi, messages.en);
 collect(errors.vi, errors.en);
+collect(functionalCopy.vi, functionalCopy.en);
 Object.values(screens).forEach((copy) => collect(copy.vi, copy.en));
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // These patterns are generated only from our own interpolation templates, never server messages.

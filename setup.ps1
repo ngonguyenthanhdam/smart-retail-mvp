@@ -214,6 +214,14 @@ function Initialize-ProjectConfiguration {
     }
     else {
         Write-Host '[KEEP] Existing backend/.env and account credentials'
+        # Recover a fresh installation interrupted between writing .env and its login note.
+        $loginPath = Join-Path $LocalDirectory 'first-login.txt'
+        if ($state.managedDatabase -and !$state.complete -and !(Test-Path -LiteralPath $pgVersionPath) -and !(Test-Path -LiteralPath $loginPath)) {
+            $initial = Read-ProjectEnvironment $envPath
+            Protect-PrivateFile $envPath
+            Write-Utf8 $loginPath ("RetailSense local account`r`nUsername: " + $initial.INITIAL_ADMIN_USERNAME + "`r`nInitial password: " + $initial.INITIAL_ADMIN_PASSWORD + "`r`nKeep this file private.")
+            Protect-PrivateFile $loginPath
+        }
     }
     $actualPort = Get-ProjectDatabasePort $ProjectRoot
     if ($state.port -ne $actualPort) {
@@ -297,7 +305,7 @@ try {
     if ($ProjectRoot.StartsWith('\\')) {
         throw 'Extract the project to a local disk before running setup.'
     }
-    foreach ($required in @('backend/package-lock.json', 'frontend/package-lock.json', 'ml-service/requirements-training.txt', '.env.example')) {
+    foreach ($required in @('backend/package-lock.json', 'frontend/package-lock.json', 'ml-service/requirements-training.txt', '.env.example','backend/.env.momo-sandbox.example','datasets/demo/manifest.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot $required))) {
             throw "Missing $required. Download/extract the complete repository."
         }
@@ -315,7 +323,7 @@ try {
         exit 0
     }
     New-Item -ItemType Directory -Path $LocalDirectory -Force | Out-Null
-    foreach ($name in @('main', 'ML', 'Backend', 'Frontend', 'Mailpit')) {
+    foreach ($name in @('main', 'ML', 'Backend', 'Frontend', 'Mailpit','Sandbox-main','Sandbox-Backend','Sandbox-Frontend','Sandbox-ML')) {
         try {
             $locks += [IO.File]::Open((Join-Path $LocalDirectory "launcher-$name.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
         }
@@ -326,7 +334,7 @@ try {
     Start-Transcript -LiteralPath (Join-Path $LocalDirectory 'setup.log') -Append | Out-Null
     $transcript = $true
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Write-Host '[SETUP] RetailSense - tools, libraries, an empty database and one ADMIN'
+    Write-Host '[SETUP] RetailSense - dependencies, local databases and Sandbox demo'
     Write-Host '[INFO] Downloads require Internet access. Existing data and passwords are preserved.'
     $state = Initialize-ProjectConfiguration
 
@@ -364,6 +372,7 @@ try {
     Invoke-ProjectCommand 'npm.cmd' @('run', 'prisma:migrate') $backendDirectory 'Apply pending database migrations'
     Invoke-ProjectCommand 'npm.cmd' @('run', 'build') $backendDirectory 'Build backend and generate Prisma client'
     Invoke-ProjectCommand 'node.exe' @($databaseHelper, 'bootstrap') $ProjectRoot 'Create initial ADMIN only if none exists'
+    Invoke-ProjectCommand 'node.exe' @((Join-Path $ProjectRoot 'scripts/setup-sandbox.cjs')) $ProjectRoot 'Prepare isolated Sandbox and reviewed demo catalog'
     Invoke-ProjectCommand 'npm.cmd' @('run', 'build') (Join-Path $ProjectRoot 'frontend') 'Build frontend'
     $state.complete = $true
     Write-Utf8 (Join-Path $LocalDirectory 'setup-state.json') ($state | ConvertTo-Json)
@@ -372,8 +381,9 @@ try {
     Write-Host 'SMART RETAIL SETUP COMPLETE'
     Write-Host '========================================'
     Write-Host 'Next: double-click Start-SmartRetail.bat to open http://localhost:3000'
+    Write-Host 'Sandbox POS: Start-SmartRetail-Sandbox.bat. Demo logins are private in .local/sandbox-accounts-*.json.'
     Write-Host 'First login: .local/first-login.txt (new installations only). Keep it private.'
-    Write-Host 'Only roles and an ADMIN are seeded; no stores, products or sales are added.'
+    Write-Host 'The regular database initializes roles and an ADMIN. The separate Sandbox includes demo stores, products and sales.'
     Write-Host 'You do not need to run setup for daily use. Rerunning preserves existing data/passwords.'
     Write-Host 'Log: .local/setup.log'
 }

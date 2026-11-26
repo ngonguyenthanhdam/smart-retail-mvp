@@ -730,13 +730,10 @@ export function DataPanel({
                         type="button"
                         className="ai-link ai-danger"
                         disabled={busy}
-                        onClick={() =>
-                          void act(() =>
-                            apiRequest(`/ai-center/datasets/${selected.id}/files/${file.id}`, {
-                              method: 'DELETE',
-                            }),
-                          )
-                        }
+                        onClick={() => {
+                          if (window.confirm(`${file.name}\n\n${t.removeStagedFilePrompt}`))
+                            void act(() => apiRequest(`/ai-center/datasets/${selected.id}/files/${file.id}`, { method: 'DELETE' }));
+                        }}
                       >
                         {t.remove}
                       </button>

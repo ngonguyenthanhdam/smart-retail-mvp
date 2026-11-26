@@ -7,7 +7,7 @@ export const vi = {
     'Cần ít nhất 30 ngày liên tục đã xác nhận đầy đủ. Ngày không có giao dịch chỉ được tính là bán 0 khi nằm trong khoảng đã xác nhận.',
   historyReviewRequired: 'Cần kiểm tra lịch sử',
   sufficientHistory: 'Đủ lịch sử',
-  importSalesHistory: 'Nhập lịch sử bán hàng',
+  openDataImports: 'Mở trang Nhập dữ liệu',
   confirmCompleteImportedHistory: 'Xác nhận lịch sử đã nhập đầy đủ',
   selectAStoreAboveToConfirmIts: 'Chọn một cửa hàng ở phía trên để xác nhận lịch sử.',
   confirmOnlyAfterReconcilingAllTransactionsAnd:
@@ -24,7 +24,7 @@ export const vi = {
   exportDataToTrainANewVersion: 'Xuất dữ liệu để huấn luyện phiên bản mới',
   syntheticDataIsExcludedFromTrainingBy:
     'Dữ liệu mô phỏng được loại khỏi tập huấn luyện mặc định. Xuất tệp không tự huấn luyện hoặc thay mô hình đang dùng.',
-  includeSyntheticDataToTestTheWorkflow: 'Bao gồm dữ liệu mô phỏng để thử luồng',
+  includeSyntheticDataToTestTheWorkflow: 'Bao gồm dữ liệu mô phỏng để thử nghiệm',
   downloadCsv: 'Tải CSV',
 } as const;
 export const en = {
@@ -35,7 +35,7 @@ export const en = {
     'At least 30 consecutive days of confirmed coverage are required. Days without transactions count as zero sales only within a confirmed period.',
   historyReviewRequired: 'History review required',
   sufficientHistory: 'Sufficient history',
-  importSalesHistory: 'Import sales history',
+  openDataImports: 'Open Import Data',
   confirmCompleteImportedHistory: 'Confirm complete imported history',
   selectAStoreAboveToConfirmIts: 'Select a store above to confirm its history.',
   confirmOnlyAfterReconcilingAllTransactionsAnd:

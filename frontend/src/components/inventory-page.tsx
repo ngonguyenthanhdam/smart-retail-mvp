@@ -1,4 +1,6 @@
 'use client';
+import { useFunctionalCopy } from '@/i18n/functional';
+import { useSessionState } from '@/lib/use-session-state';
 import { ProductImage } from './product-image';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback } from '@/i18n/feedback';
@@ -43,14 +45,14 @@ function StockQuantity({ row }: { row: InventoryRow }) {
   );
 }
 export function InventoryPage() {
+  const f = useFunctionalCopy();
   const { formatQuantityWithUnit } = useFormatters();
   const { c, a, i, s } = usePageCopy();
   const { user } = useAuth();
   const admin = user?.role === 'ADMIN';
-  const [query, setQuery] = useState({
+  const [query, setQuery] = useSessionState('filters', {
     locationId: '',
     productId: '',
-    categoryId: '',
     lowStock: 'false',
     search: '',
     page: 1,
@@ -78,7 +80,7 @@ export function InventoryPage() {
   }, [admin, revision]);
   useEffect(() => {
     const abort = new AbortController();
-    const params = new URLSearchParams({ ...query, page: String(query.page) });
+    const params = new URLSearchParams({ locationId: query.locationId, productId: query.productId, search: query.search, lowStock: query.lowStock, page: String(query.page) });
     if (!admin) params.delete('locationId');
     apiRequest<InventoryData>(`/inventory?${params}`, { signal: abort.signal })
       .then((r) => {
@@ -89,14 +91,10 @@ export function InventoryPage() {
       });
     return () => abort.abort();
   }, [query, admin, revision]);
-  const categories = [
-    ...new Map(
-      options?.products.flatMap((p) => (p.category ? [[p.category.id, p.category] as const] : [])),
-    ).values(),
-  ];
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / 20));
   return (
     <div className="page-content">
+      <p className="field-hint">{f.inventoryRetention}</p>
       <div className="page-heading">
         <div>
           <h1>{i.title}</h1>
@@ -131,7 +129,6 @@ export function InventoryPage() {
               setQuery({
                 locationId: v('locationId'),
                 productId: v('productId'),
-                categoryId: v('categoryId'),
                 search: v('search'),
                 lowStock: f.has('lowStock') ? 'true' : 'false',
                 page: 1,
@@ -141,7 +138,7 @@ export function InventoryPage() {
             {admin ? (
               <div className="form-field">
                 <label htmlFor="inventory-location">{i.location}</label>
-                <select id="inventory-location" name="locationId">
+                <select key={options?.locations.length} id="inventory-location" name="locationId" defaultValue={query.locationId} >
                   <option value="">{i.allLocations}</option>
                   {options?.locations.map((row) => (
                     <option key={row.id} value={row.id}>
@@ -155,7 +152,7 @@ export function InventoryPage() {
             )}
             <div className="form-field">
               <label htmlFor="inventory-product">{c.product}</label>
-              <select id="inventory-product" name="productId">
+              <select key={options?.products.length} id="inventory-product" name="productId" defaultValue={query.productId} >
                 <option value="">{i.allProducts}</option>
                 {options?.products.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -165,22 +162,11 @@ export function InventoryPage() {
               </select>
             </div>
             <div className="form-field">
-              <label htmlFor="inventory-category">{c.category}</label>
-              <select id="inventory-category" name="categoryId">
-                <option value="">{c.allCategories}</option>
-                {categories.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="form-field">
               <label htmlFor="inventory-search">{a.search}</label>
-              <input id="inventory-search" name="search" type="search" maxLength={150} />
+              <input id="inventory-search" name="search" type="search" maxLength={150}  defaultValue={query.search} />
             </div>
             <label className="inventory-checkbox">
-              <input type="checkbox" name="lowStock" />
+              <input type="checkbox" name="lowStock" defaultChecked={query.lowStock === 'true'} />
               {i.lowStock}
             </label>
             <button className="secondary-button">{a.applyFilters}</button>
@@ -244,7 +230,7 @@ export function InventoryPage() {
                       <th scope="row">
                         <div className="product-cell">
                           <ProductImage name={row.productName} imagePath={row.imagePath} imageKey={row.imageKey} />
-                          <span>{row.productName}<span className="admin-cell-note">{row.sku} · {row.categoryName}</span>
+                          <span>{row.productName}<span className="admin-cell-note">{row.sku}</span>
                           {row.locationType === 'STORE' && row.isActive === false && <span className="record-status is-inactive">{c.productInactive}</span>}</span>
                         </div>
                       </th>

@@ -49,7 +49,7 @@ export class ReportsService {
     const start = new Date(from.getTime() - 7 * 3600000);
     const end = new Date(to.getTime() + 17 * 3600000);
     const sales = Prisma.sql`s.status = 'COMPLETED' AND s.sold_at >= ${start} AND s.sold_at < ${end} ${locationId ? Prisma.sql`AND s.location_id = ${locationId}::uuid` : Prisma.empty}`;
-    const expenses = Prisma.sql`e.expense_date >= ${from}::date AND e.expense_date <= ${to}::date ${locationId ? Prisma.sql`AND e.location_id = ${locationId}::uuid` : Prisma.empty}`;
+    const expenses = Prisma.sql`e.voided_at IS NULL AND e.expense_date >= ${from}::date AND e.expense_date <= ${to}::date ${locationId ? Prisma.sql`AND e.location_id = ${locationId}::uuid` : Prisma.empty}`;
     const lotScope = locationId
       ? Prisma.sql`AND l.location_id = ${locationId}::uuid`
       : Prisma.empty;

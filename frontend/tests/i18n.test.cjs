@@ -116,7 +116,7 @@ test('every namespace has complete VI/EN keys and interpolation signatures', () 
   );
   const dynamic = require('../src/i18n/dynamic.ts');
   compare(dynamic.vi, dynamic.en, 'dynamic');
-  for (const file of ['dashboard', 'status']) {
+  for (const file of ['dashboard', 'functional', 'status']) {
     const copy = Object.values(require(`../src/i18n/${file}.ts`))[0];
     compare(copy.vi, copy.en, file);
   }
@@ -179,7 +179,12 @@ test('backend errors are translated by code; unknown messages and user text stay
 test('frontend feedback already visible updates without changing embedded user data', () => {
   const { localizeFeedback } = require('../src/i18n/feedback.tsx');
   const { vi, en } = require('../src/i18n/dynamic.ts');
+  const { functionalCopy } = require('../src/i18n/functional.ts');
   assert.equal(localizeFeedback('Nhập mật khẩu.', 'en'), 'Enter your password.');
+  assert.equal(
+    localizeFeedback(functionalCopy.vi.historyHidden, 'en'),
+    functionalCopy.en.historyHidden,
+  );
   const filename = 'Cà phê nguyên chất.csv';
   assert.equal(
     localizeFeedback(vi.importResult(5, filename, 2), 'en'),

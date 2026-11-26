@@ -11,8 +11,7 @@ import { finalize } from 'rxjs';
 import { mkdir, readFile, writeFile, rename, unlink, readdir, stat } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { Prisma } from '../../generated/prisma/client';
-import { PrismaService } from '../database/prisma.service';
+export { audit, jsonValue } from '../common/audit';
 import { uuidValue } from '../common/validation';
 
 export const AI_LIMITS = {
@@ -27,8 +26,6 @@ export const AI_LIMITS = {
 export const ML_DIRECTORY = resolve(__dirname, '../../../../ml-service');
 export const hashBytes = (value: string | Buffer) =>
   createHash('sha256').update(value).digest('hex');
-export const jsonValue = (value: unknown) =>
-  JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 export function aiError(code: string, message: string, status = 400): never {
   throw new HttpException({ code, message }, status);
 }
@@ -62,14 +59,6 @@ export function numberOption(
     aiError('INVALID_FORMAT', `${name}: chọn giá trị từ ${min} đến ${max}.`);
   return result;
 }
-export const audit = (
-  tx: Prisma.TransactionClient | PrismaService,
-  actorId: string,
-  action: string,
-  recordId: string,
-  detail: unknown = {},
-) => tx.aiAuditEvent.create({ data: { actorId, action, recordId, detail: jsonValue(detail) } });
-
 @Injectable()
 export class AiGuard implements CanActivate {
   canActivate(context: ExecutionContext) {

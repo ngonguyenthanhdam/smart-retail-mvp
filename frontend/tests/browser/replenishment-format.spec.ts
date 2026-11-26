@@ -101,7 +101,7 @@ for (const locale of ['vi', 'en']) {
     await expect.poll(() => api.writes.length).toBe(1);
     expect(api.writes[0]).toEqual({
       path: '/replenishment/recommendation-1/decision',
-      body: { decision: 'ADJUSTED', reason: 'Test exact quantity', managerQuantity: '123.4567' },
+      body: { decision: 'ADJUSTED', reason: 'Test exact quantity', managerQuantity: '123.4567', confirmLoss: false },
     });
     await expect(dialog.locator('.planning-quantity strong')).toHaveText('≈ 123 kg');
     expect(sample.recommendedQuantity).toBe('108.4096');

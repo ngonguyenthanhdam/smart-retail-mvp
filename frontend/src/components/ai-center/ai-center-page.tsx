@@ -1,5 +1,5 @@
 'use client';
-import { useScreen } from '@/i18n/provider';
+import { useMessages, useScreen } from '@/i18n/provider';
 import { useEffect, useState } from 'react';
 import { BrainCircuit, Database, ChartNoAxesCombined, MessagesSquare } from 'lucide-react';
 import { useAuth } from '@/components/auth-provider';
@@ -12,6 +12,7 @@ import './ai-center.css';
 
 function Workspace({ user }: { user: NonNullable<ReturnType<typeof useAuth>['user']> }) {
   const { t } = usePageCopy();
+  const { vi } = useMessages();
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState('');
   const [showTraining, setShowTraining] = useState(false);
@@ -57,7 +58,7 @@ function Workspace({ user }: { user: NonNullable<ReturnType<typeof useAuth>['use
             <BrainCircuit size={25} />
           </span>
           <div>
-            <h1>AI Center</h1>
+            <h1>{vi.sections['ai-center'].label}</h1>
             <p>{t.dataForecastsAndAnswersForYourStore}</p>
           </div>
         </div>

@@ -25,6 +25,8 @@ import {
   writeActor,
 } from '../common/operations';
 import { businessDate } from '../inventory/expiry';
+import { checkPriceRisk, confirmLoss } from '../common/price-risk';
+import { evaluateStock } from '../replenishment/evaluate-stock';
 
 const summarySelect = {
   id: true,
@@ -52,6 +54,7 @@ const detailSelect = {
       purchaseQuantity: true,
       baseQuantity: true,
       unitCost: true,
+      costPending: true,
       lotNumber: true,
       expiryDate: true,
       lineTotal: true,
@@ -96,12 +99,14 @@ export class PurchasesService {
     if (!row) throw new NotFoundException('Purchase order not found.');
     return row;
   }
-  private async draftData(
+  async prepareDraft(
     tx: Prisma.TransactionClient,
     input: unknown,
     actor: Pick<AuthenticatedUser, 'role' | 'locationId'>,
+    allowUnknownCost = false,
   ) {
-    const body = bodyObject(input, ['locationId', 'orderedAt', 'note', 'items']);
+    const body = bodyObject(input, ['locationId', 'orderedAt', 'note', 'items', 'confirmLoss']);
+    const confirmed = confirmLoss(body);
     const locationId = await activeLocation(
       tx,
       actor,
@@ -133,12 +138,16 @@ export class PurchasesService {
         4,
         true,
       );
-      const unitCost = decimalValue(item.unitCost, 'Cost per purchase unit', 2);
+      const costPending = allowUnknownCost && item.unitCost == null;
+      const unitCost = costPending ? new Prisma.Decimal(0) : decimalValue(item.unitCost, 'Cost per purchase unit', 2);
+      const setting = await tx.storeProduct.findUnique({ where: { locationId_productId: { locationId, productId } } });
+      if (!costPending) checkPriceRisk(setting?.sellingPrice, unitCost.div(product.purchaseToBaseRatio), confirmed);
       items.push({
         productId,
         purchaseQuantity,
         baseQuantity,
         unitCost,
+        costPending,
         lotNumber: optionalText(item.lotNumber ?? null, 'Lot number', 100),
         expiryDate:
           item.expiryDate == null || item.expiryDate === ''
@@ -147,7 +156,7 @@ export class PurchasesService {
         lineTotal: money(purchaseQuantity.mul(unitCost), 'Line total'),
       });
     }
-    const totalCost = money(
+    const totalCost = items.some((i) => i.costPending) ? null : money(
       items.reduce((sum, item) => sum.add(item.lineTotal), new Prisma.Decimal(0)),
       'Total cost',
     );
@@ -170,19 +179,30 @@ export class PurchasesService {
     replenishmentRecommendationId?: string,
   ) {
     const actor = await writeActor(tx, user);
-    const { items, ...data } = await this.draftData(tx, input, actor);
-    return tx.purchaseOrder.create({
+    const draft = await this.prepareDraft(tx, input, actor, !!replenishmentRecommendationId);
+    return this.saveDraft(tx, draft, user.id, `PO-${randomUUID()}`, replenishmentRecommendationId);
+  }
+  async saveDraft(
+    tx: Prisma.TransactionClient,
+    { items, ...data }: Awaited<ReturnType<PurchasesService['prepareDraft']>>,
+    userId: string,
+    orderNumber: string,
+    replenishmentRecommendationId?: string,
+  ) {
+    const order = await tx.purchaseOrder.create({
       data: {
         ...data,
         replenishmentRecommendationId,
-        orderNumber: `PO-${randomUUID()}`,
+        orderNumber,
         status: 'DRAFT',
-        createdBy: user.id,
+        createdBy: userId,
         createdAt: new Date(),
         items: { create: items },
       },
       select: detailSelect,
     });
+    await evaluateStock(tx, data.locationId, items.map((i) => i.productId), `draft:${order.id}`);
+    return order;
   }
   async update(rawId: string, input: unknown, user: AuthenticatedUser) {
     const id = uuidValue(rawId);
@@ -193,10 +213,11 @@ export class PurchasesService {
           const locationId = resolveLocationScope(actor);
           const current = await tx.purchaseOrder.findFirst({
             where: { id, ...(locationId ? { locationId } : {}) },
+            include: { items: true },
           });
           if (!current) throw new NotFoundException('Purchase order not found.');
           this.requireDraft(current.status, current.importJobId);
-          const { items, ...data } = await this.draftData(tx, input, actor);
+          const { items, ...data } = await this.prepareDraft(tx, input, actor);
           if (current.replenishmentRecommendationId) {
             const recommendation = await tx.replenishmentRecommendation.findUniqueOrThrow({
               where: { id: current.replenishmentRecommendationId },
@@ -212,11 +233,14 @@ export class PurchasesService {
             }
           }
           await tx.purchaseOrderItem.deleteMany({ where: { purchaseOrderId: id } });
-          return tx.purchaseOrder.update({
+          const saved = await tx.purchaseOrder.update({
             where: { id },
             data: { ...data, items: { create: items } },
             select: detailSelect,
           });
+          await evaluateStock(tx, data.locationId, items.map((i) => i.productId), `draft:${id}:${saved.updatedAt.getTime()}`);
+          if (current.locationId) await evaluateStock(tx, current.locationId, current.items.flatMap((i) => i.productId ? [i.productId] : []), `draft-old:${id}:${saved.updatedAt.getTime()}`);
+          return saved;
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 },
       );
@@ -236,7 +260,8 @@ export class PurchasesService {
       });
   }
   async receive(rawId: string, input: unknown, user: AuthenticatedUser) {
-    bodyObject(input ?? {}, []);
+    const body = bodyObject(input ?? {}, ['confirmLoss']);
+    const confirmed = confirmLoss(body);
     const id = uuidValue(rawId);
     try {
       return await this.prisma.$transaction(
@@ -264,6 +289,7 @@ export class PurchasesService {
               message: 'This order changed. Refresh before receiving.',
             });
           for (const item of order.items) {
+            if (item.costPending) throw new BadRequestException('Nhập và lưu giá nhập thực tế trước khi nhận hàng.');
             const product =
               item.productId &&
               (await tx.product.findFirst({
@@ -272,6 +298,8 @@ export class PurchasesService {
               }));
             if (!product)
               throw new BadRequestException('All purchase items must reference existing products.');
+            const setting = await tx.storeProduct.findUnique({ where: { locationId_productId: { locationId, productId: product.id } } });
+            checkPriceRisk(setting?.sellingPrice, item.unitCost.mul(item.purchaseQuantity).div(item.baseQuantity), confirmed);
             if (
               (product.trackExpiry && !item.expiryDate) ||
               (item.expiryDate && item.expiryDate < today)
@@ -303,6 +331,7 @@ export class PurchasesService {
             if (!item.lotNumber)
               await tx.purchaseOrderItem.update({ where: { id: item.id }, data: { lotNumber } });
           }
+          await evaluateStock(tx, locationId, order.items.flatMap((i) => i.productId ? [i.productId] : []), `receive:${id}`);
           return tx.purchaseOrder.findUniqueOrThrow({ where: { id }, select: detailSelect });
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15000 },
@@ -324,11 +353,13 @@ export class PurchasesService {
           });
           if (!current) throw new NotFoundException('Purchase order not found.');
           this.requireDraft(current.status, current.importJobId);
-          return tx.purchaseOrder.update({
+          const cancelled = await tx.purchaseOrder.update({
             where: { id },
             data: { status: 'CANCELLED' },
             select: detailSelect,
           });
+          if (current.locationId) await evaluateStock(tx, current.locationId, cancelled.items.flatMap((i) => i.productId ? [i.productId] : []), `cancel:${id}`);
+          return cancelled;
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );

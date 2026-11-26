@@ -23,8 +23,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
   const activeSection = findSection(pathname.split('/')[1]);
-  const currentTitle = activeSection?.id === 'sales' && (user?.role !== 'STAFF' || pathname === '/sales/history')
-    ? vi.shell.salesHistory : activeSection ? vi.sections[activeSection.id].label : vi.notFound.title;
+  const pageTitles: Record<string, string> = {
+    '/products/units': vi.catalog.units,
+    '/products/store-settings': vi.catalog.storeProducts,
+  };
+  const currentTitle =
+    activeSection?.id === 'sales' && (user?.role !== 'STAFF' || pathname === '/sales/history')
+      ? vi.shell.salesHistory
+      : (pageTitles[pathname] ?? (activeSection ? vi.sections[activeSection.id].label : vi.notFound.title));
 
   if (!user) return null;
 
@@ -44,7 +50,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className={`app-shell${pathname === '/dashboard' ? ' dashboard-preview' : ['/products', '/products/categories', '/products/units', '/products/store-settings'].includes(pathname) ? ' catalog-design' : ' workspace-design'}`}>
+    <div className={`app-shell${pathname === '/dashboard' ? ' dashboard-preview' : ['/products', '/products/units', '/products/store-settings'].includes(pathname) ? ' catalog-design' : ' workspace-design'}`}>
       <a className="skip-link" href="#main-content">
         {vi.shell.skipToContent}
       </a>

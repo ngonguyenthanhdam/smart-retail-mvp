@@ -7,33 +7,25 @@ const { businessDate, addDays } = require('../dist/src/inventory/expiry.js');
 test('Purchase to receipt to sale to expense uses the same inventory and respects reassignment', async (t) => {
   const f = await catalogFixture(t);
   const { STORE_MANAGER: manager, STAFF: staff } = f.cookies;
-  const category = await f.fixture('category', {
-    code: f.code(),
-    name: 'Retail loop',
-    createdAt: new Date(),
-  });
   const unit = await f.fixture('unit', { code: f.code(), name: 'Piece' });
   const products = [];
   for (const [name, ratio, expiry, price] of [
     ['Milk', 12, true, '10.50'],
     ['Rice', 1, false, '5'],
   ]) {
-    const p = await f.fixture('product', {
+    const created = await f.create('/products', 'product', f.cookies.ADMIN, {
       sku: f.code(),
       name,
-      categoryId: category.id,
       baseUnitId: unit.id,
       purchaseUnitId: unit.id,
       purchaseToBaseRatio: ratio,
       trackExpiry: expiry,
-      createdAt: new Date(),
+      defaultSellingPrice: price,
+      storeIds: [f.storeA.id],
     });
-    await f.fixture('storeProduct', {
-      locationId: f.storeA.id,
-      productId: p.id,
-      sellingPrice: price,
-    });
-    products.push(p);
+    assert.equal(created.status, 201);
+    assert.equal(created.body.categoryId, null);
+    products.push(created.body);
   }
   const [milk, rice] = products;
   const purchase = await f.create('/purchases', 'purchaseOrder', manager, {

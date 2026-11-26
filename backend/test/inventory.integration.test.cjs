@@ -82,13 +82,13 @@ test('Inventory aggregation, expiry, lot ordering and scope', async (t) => {
     },
   );
   await t.test(
-    'Low stock is inclusive; location/product/category filters and pagination work',
+    'Low stock is inclusive; location/product filters and pagination work',
     async () => {
       const rows = await get(`/inventory?locationId=${f.storeA.id}&lowStock=true`);
       assert.equal(rows.total, 2);
       assert.ok(rows.items.some((r) => r.productId === rice.id));
       const filtered = await get(
-        `/inventory?productId=${milk.id}&categoryId=${category.id}&pageSize=1`,
+        `/inventory?productId=${milk.id}&pageSize=1`,
       );
       assert.equal(filtered.total, 3);
       assert.equal(filtered.items.length, 1);
@@ -176,6 +176,8 @@ test('Inventory aggregation, expiry, lot ordering and scope', async (t) => {
         'inventory_alerts',
         'inventory_lots',
         'locations',
+        'momo_payments',
+        'payment_reservations',
         'products',
         'purchase_order_items',
         'purchase_orders',

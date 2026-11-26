@@ -6,6 +6,7 @@ export const catalogError = (error: unknown) =>
 
 export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
 export type Unit = {
+  canDelete?: boolean;
   id: string;
   code: string;
   name: string;
@@ -13,11 +14,11 @@ export type Unit = {
   allowFraction?: boolean;
 };
 export type Product = {
+  canDelete?: boolean;
   id: string;
   sku: string;
   barcode: string | null;
   name: string;
-  categoryId: string | null;
   imageKey?: string | null;
   imagePath?: string | null;
   defaultSellingPrice?: string | null;
@@ -33,7 +34,6 @@ export type Product = {
   trackExpiry: boolean | null;
   shelfLifeDays: number | null;
   isActive: boolean | null;
-  category: { id: string; code: string; name: string } | null;
   baseUnit: Unit | null;
   purchaseUnit: Unit | null;
 };
@@ -60,8 +60,6 @@ export type InventoryRow = {
   sku: string;
   productName: string;
   imageKey?: string | null;
-  categoryId: string | null;
-  categoryName: string | null;
   baseUnitCode: string | null;
   currentQuantity: string;
   sellableQuantity: string;
@@ -90,14 +88,6 @@ export type LotPage = {
     expiryDate: string | null;
     expiryStatus: ExpiryStatus;
   }[];
-};
-export type Category = {
-  id: string;
-  code: string;
-  name: string;
-  parentId: string | null;
-  isActive: boolean | null;
-  parent: { id: string; name: string; code: string } | null;
 };
 export function saveRecord<T>(path: string, values: object, id?: string) {
   return apiRequest<T>(`${path}${id ? `/${id}` : ''}`, {

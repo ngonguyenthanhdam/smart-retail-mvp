@@ -14,7 +14,12 @@ test('Import metadata preview, cancellation, retry and role protection', async (
   assert.equal(result.body.invalidRows, 1);
   assert.equal(await f.prisma.product.count(), before);
   const { id } = result.body;
-  for (const cookie of [f.cookies.STAFF, f.cookies.STORE_MANAGER]) {
+  const manager = f.cookies.STORE_MANAGER;
+  assert.deepEqual(Object.keys((await (await f.request('/imports/templates', manager)).json()).types), ['EXPENSE']);
+  assert.equal((await f.request('/imports', manager)).status, 200);
+  assert.equal((await f.request('/imports/' + id, manager)).status, 404);
+  assert.equal((await f.upload('PRODUCT', bytes, 'a.csv', manager)).status, 403);
+  for (const cookie of [f.cookies.STAFF]) {
     for (const path of ['/imports', '/imports/templates', `/imports/${id}`])
       assert.equal((await f.request(path, cookie)).status, 403);
     for (const action of ['confirm', 'cancel'])
@@ -52,7 +57,7 @@ test('Recheck missing references, clear cancelled history, revive preview and pr
   assert.equal(first.body.validRows, 0);
   const id = first.body.id;
   assert.equal((await f.request(`/imports/${id}`, admin, 'DELETE')).status, 409);
-  for (const cookie of [f.cookies.STAFF, f.cookies.STORE_MANAGER]) {
+  for (const cookie of [f.cookies.STAFF]) {
     assert.equal((await f.request(`/imports/${id}`, cookie, 'DELETE')).status, 403);
     assert.equal((await f.request(`/imports/${id}/revalidate`, cookie, 'POST', {})).status, 403);
   }

@@ -6,20 +6,22 @@ import { choiceValue, optionalText, requiredText } from '../common/validation';
 import { businessDate } from '../inventory/expiry';
 import type { SourceFile } from './import-file';
 import type { ImportPlan, ImportWrite } from './import-plan';
+import type { PurchasesService } from '../purchases/purchases.service';
+import type { AuthenticatedUser } from '../auth/auth.types';
 import { documentGroups } from './document-import';
 import {
   errorRows,
   importTimestamp,
   sourceLocation,
   sourceProduct,
-  validationError,
+  validationError, DuplicateImportRow, checkUnitQuantity, checkHistoricalCutoff, sourceErrors,
 } from './import-validation';
 
 export async function preparePurchases(
   tx: Prisma.TransactionClient,
   source: SourceFile,
 ): Promise<ImportPlan> {
-  const errors = new Map<number, string>();
+  const errors = sourceErrors(source);
   const writes: ImportWrite[] = [];
   for (const group of documentGroups(source, 'purchase_reference')) {
     try {
@@ -28,7 +30,7 @@ export async function preparePurchases(
       const first = group[0]!.values;
       const orderNumber = requiredText(first.purchase_reference, 'Purchase reference', 50);
       if (await tx.purchaseOrder.findUnique({ where: { orderNumber } }))
-        throw new BadRequestException('Purchase reference already exists.');
+        throw new DuplicateImportRow('Purchase reference already exists.');
       const status = choiceValue(
         first.status,
         ['RECEIVED', 'CANCELLED'],
@@ -39,6 +41,8 @@ export async function preparePurchases(
       const receivedAt = first.received_at
         ? importTimestamp(first.received_at, 'Receipt date')
         : null;
+      if (orderedAt > new Date() || (receivedAt && receivedAt > new Date()))
+        throw new BadRequestException('Historical transactions cannot be in the future.');
       if (
         (status === 'RECEIVED' && !receivedAt) ||
         (status === 'CANCELLED' && receivedAt) ||
@@ -62,6 +66,7 @@ export async function preparePurchases(
             'All purchase lines must have the same location, status, order date and receipt date.',
           );
         const product = await sourceProduct(tx, v.product_sku);
+        if (receivedAt) await checkHistoricalCutoff(tx, location.id, product.id, receivedAt);
         const purchaseQuantity = decimalValue(v.purchase_quantity, 'Purchase quantity', 4, true);
         const baseQuantity = v.base_quantity
           ? decimalValue(v.base_quantity, 'Source base quantity', 4, true)
@@ -75,6 +80,8 @@ export async function preparePurchases(
             : null;
         if (!baseQuantity)
           throw new BadRequestException('RECEIVED requires base_quantity from the source file.');
+        checkUnitQuantity(baseQuantity, product.baseUnit);
+        checkUnitQuantity(purchaseQuantity, product.purchaseUnit);
         const unitCost = decimalValue(v.unit_cost, 'Cost per purchase unit', 2);
         const expiryDate = v.expiry_date ? dateValue(v.expiry_date, 'Expiry date') : null;
         if (status === 'RECEIVED' && product.trackExpiry && !expiryDate)
@@ -113,8 +120,49 @@ export async function preparePurchases(
         },
       });
     } catch (error) {
-      const message = `Entire purchase rejected: ${validationError(error)}`;
+      const issue = validationError(error);
+      const message = { ...issue, error: `Entire purchase rejected: ${issue.error}` };
       for (const row of group) errors.set(row.row, message);
+    }
+  }
+  return { writes, errors: errorRows(errors) };
+}
+
+export async function prepareCurrentDrafts(tx: Prisma.TransactionClient, source: SourceFile, actor: AuthenticatedUser, purchases: PurchasesService): Promise<ImportPlan> {
+  const errors = sourceErrors(source);
+  const writes: ImportWrite[] = [];
+  for (const group of documentGroups(source, 'purchase_reference')) {
+    try {
+      if (group.length > 100) throw new BadRequestException('Each purchase may contain at most 100 lines.');
+      const first = group[0]!.values;
+      const reference = requiredText(first.purchase_reference, 'Purchase reference', 50);
+      if (await tx.purchaseOrder.findUnique({ where: { orderNumber: reference } })) throw new DuplicateImportRow('Purchase reference already exists.');
+      const location = await sourceLocation(tx, first.location_code, true, true);
+      const date = importTimestamp(first.ordered_at, 'Order date');
+      if (businessDate(date) !== businessDate() || date > new Date())
+        throw new BadRequestException('Current purchase drafts require today’s order date.');
+      const items = [];
+      for (const row of group) {
+        const v = row.values;
+        if (row.error) throw new BadRequestException(row.error);
+        if (v.status !== 'DRAFT' || v.received_at || v.location_code !== first.location_code ||
+            importTimestamp(v.ordered_at, 'Order date').getTime() !== date.getTime())
+          throw new BadRequestException('A current draft requires DRAFT lines with one store, one order date and no receipt date.');
+        const product = await sourceProduct(tx, v.product_sku, true);
+        const quantity = decimalValue(v.purchase_quantity, 'Purchase quantity', 4, true);
+        checkUnitQuantity(quantity, product.purchaseUnit);
+        if (!product.purchaseToBaseRatio) throw new BadRequestException('Unknown purchase conversion ratio.');
+        const base = quantity.mul(product.purchaseToBaseRatio);
+        checkUnitQuantity(base, product.baseUnit);
+        if (v.base_quantity && !decimalValue(v.base_quantity, 'Base quantity', 4, true).eq(base))
+          throw new BadRequestException('Base quantity does not match the current purchase ratio.');
+        items.push({ productId: product.id, purchaseQuantity: v.purchase_quantity, unitCost: v.unit_cost, lotNumber: v.lot_number || null, expiryDate: v.expiry_date || null });
+      }
+      const data = await purchases.prepareDraft(tx, { locationId: location.id, orderedAt: date.toISOString(), items }, actor);
+      writes.push({ type: 'CURRENT_DRAFT', reference, rows: group.map(r => r.row), data });
+    } catch (error) {
+      const issue = validationError(error);
+      for (const row of group) errors.set(row.row, { ...issue, error: `Entire purchase rejected: ${issue.error}` });
     }
   }
   return { writes, errors: errorRows(errors) };

@@ -8,7 +8,7 @@ export class HealthController {
 
   @Get()
   @Public()
-  async check(): Promise<{ status: 'ok' }> {
+  async check(): Promise<{ status: 'ok'; environment?: 'sandbox' }> {
     try {
       await this.prisma.$queryRaw`SELECT 1`;
     } catch {
@@ -18,6 +18,6 @@ export class HealthController {
       });
     }
 
-    return { status: 'ok' };
+    return process.env.RETAILSENSE_SANDBOX === 'true' ? { status: 'ok', environment: 'sandbox' } : { status: 'ok' };
   }
 }

@@ -92,6 +92,8 @@ model StoreProduct {
 }
 
 model InventoryLot {
+  openingBalanceAt DateTime? @map("opening_balance_at") @db.Timestamptz(6)
+  reservations        PaymentReservation[]
   id                  String             @id @default(uuid()) @db.Uuid
   locationId          String?            @map("location_id") @db.Uuid
   productId           String?            @map("product_id") @db.Uuid
@@ -123,6 +125,8 @@ model Role {
 }
 
 model Location {
+  scopedImportJobs ImportJob[]
+  momoPayments   MomoPayment[]
   id             String          @id @default(uuid()) @db.Uuid
   code           String          @unique @db.VarChar(30)
   name           String          @db.VarChar(150)
@@ -154,6 +158,7 @@ model Location {
 }
 
 model User {
+  momoPayments   MomoPayment[]
   id                     String                        @id @default(uuid()) @db.Uuid
   roleId                 Int                           @map("role_id") @db.SmallInt
   locationId             String?                       @map("location_id") @db.Uuid
@@ -337,6 +342,7 @@ model PurchaseOrderItem {
   purchaseQuantity Decimal        @map("purchase_quantity") @db.Decimal(14, 4)
   baseQuantity     Decimal        @map("base_quantity") @db.Decimal(14, 4)
   unitCost         Decimal        @map("unit_cost") @db.Decimal(14, 2)
+  costPending      Boolean        @default(false) @map("cost_pending")
   lotNumber        String?        @map("lot_number") @db.VarChar(100)
   expiryDate       DateTime?      @map("expiry_date") @db.Date
   lineTotal        Decimal        @map("line_total") @db.Decimal(14, 2)
@@ -348,6 +354,8 @@ model PurchaseOrderItem {
 }
 
 model Sale {
+  paymentMethod   String?    @map("payment_method") @db.VarChar(10)
+  momoPayment     MomoPayment?
   id              String     @id @default(uuid()) @db.Uuid
   invoiceNumber   String     @unique @map("invoice_number") @db.VarChar(50)
   clientRequestId String?    @unique @map("client_request_id") @db.VarChar(100)
@@ -391,12 +399,15 @@ model SaleItem {
 }
 
 model Expense {
+  importReference String? @unique @map("import_reference") @db.VarChar(100)
   id          String    @id @default(uuid()) @db.Uuid
   locationId  String?   @map("location_id") @db.Uuid
   expenseType String    @map("expense_type") @db.VarChar(30)
   amount      Decimal   @db.Decimal(14, 2)
   expenseDate DateTime  @map("expense_date") @db.Date
   description String?   @db.Text
+  voidedAt    DateTime? @map("voided_at") @db.Timestamptz(6)
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz(6)
   createdBy   String?   @map("created_by") @db.Uuid
   createdAt   DateTime  @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -408,6 +419,9 @@ model Expense {
 }
 
 model ImportJob {
+  resultCounts Json? @map("result_counts")
+  scopeLocationId String? @map("scope_location_id") @db.Uuid
+  scopeLocation Location? @relation(fields: [scopeLocationId], references: [id], onDelete: Restrict)
   id             String          @id @default(uuid()) @db.Uuid
   importType     String          @map("import_type") @db.VarChar(30)
   fileName       String          @map("file_name") @db.VarChar(255)
@@ -463,7 +477,7 @@ model DemandForecast {
   run                ForecastRun                  @relation(fields: [forecastRunId], references: [id], onDelete: Restrict)
   location           Location                     @relation(fields: [locationId], references: [id], onDelete: Restrict)
   product            Product                      @relation(fields: [productId], references: [id], onDelete: Restrict)
-  recommendation     ReplenishmentRecommendation?
+  recommendations    ReplenishmentRecommendation[]
   alerts             InventoryAlert[]
 
   @@unique([forecastRunId, locationId, productId, periodStart, periodEnd], map: "demand_forecasts_grain_key")
@@ -474,7 +488,12 @@ model DemandForecast {
 
 model ReplenishmentRecommendation {
   id                     String         @id @default(uuid()) @db.Uuid
-  demandForecastId       String         @unique @map("demand_forecast_id") @db.Uuid
+  demandForecastId       String?        @map("demand_forecast_id") @db.Uuid
+  source                 String         @default("FORECAST") @db.VarChar(30)
+  pendingKey             String?        @unique @map("pending_key") @db.VarChar(100)
+  evaluationKey          String?        @unique @map("evaluation_key") @db.VarChar(150)
+  createdAt              DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  hiddenAt               DateTime?      @map("hidden_at") @db.Timestamptz(6)
   locationId             String         @map("location_id") @db.Uuid
   productId              String         @map("product_id") @db.Uuid
   currentStockSnapshot   Decimal        @map("current_stock_snapshot") @db.Decimal(14, 4)
@@ -489,13 +508,14 @@ model ReplenishmentRecommendation {
   decidedBy              String?        @map("decided_by") @db.Uuid
   decidedAt              DateTime?      @map("decided_at") @db.Timestamptz(6)
   decisionNote           String?        @map("decision_note") @db.Text
-  forecast               DemandForecast @relation(fields: [demandForecastId], references: [id], onDelete: Restrict)
+  forecast               DemandForecast? @relation(fields: [demandForecastId], references: [id], onDelete: Restrict)
   location               Location       @relation(fields: [locationId], references: [id], onDelete: Restrict)
   product                Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
   decider                User?          @relation(fields: [decidedBy], references: [id], onDelete: Restrict)
   purchaseOrder          PurchaseOrder?
 
   @@index([locationId, decisionStatus])
+  @@index([demandForecastId])
   @@map("replenishment_recommendations")
 }
 
@@ -535,4 +555,46 @@ model InventoryAlert {
   @@unique([locationId, productId, alertType])
   @@index([locationId, status, alertType])
   @@map("inventory_alerts")
+}
+
+model MomoPayment {
+  id          String   @id @default(uuid()) @db.Uuid
+  requestId   String   @unique @map("request_id") @db.Uuid
+  requestHash String   @map("request_hash") @db.Char(64)
+  partnerCode String   @map("partner_code")
+  locationId  String   @map("location_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  amount      Int
+  snapshot    Json
+  ipnUrl      String   @map("ipn_url")
+  redirectUrl String   @map("redirect_url")
+  qrData      String?  @map("qr_data")
+  status      String   @default("CREATING") @db.VarChar(20)
+  resultCode  Int?     @map("result_code")
+  transId     String?  @unique @map("trans_id")
+  paidAt      DateTime? @map("paid_at") @db.Timestamptz(6)
+  saleId      String?  @unique @map("sale_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  nextCheck   DateTime @default(now()) @map("next_check") @db.Timestamptz(6)
+  attempts    Int      @default(0)
+  location    Location @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  creator     User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  sale        Sale?    @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  reservations PaymentReservation[]
+
+  @@index([status, nextCheck])
+  @@map("momo_payments")
+}
+
+model PaymentReservation {
+  paymentId String @map("payment_id") @db.Uuid
+  lotId     String @map("lot_id") @db.Uuid
+  quantity  Decimal @db.Decimal(14, 4)
+  payment   MomoPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  lot       InventoryLot @relation(fields: [lotId], references: [id], onDelete: Restrict)
+
+  @@id([paymentId, lotId])
+  @@index([lotId])
+  @@map("payment_reservations")
 }

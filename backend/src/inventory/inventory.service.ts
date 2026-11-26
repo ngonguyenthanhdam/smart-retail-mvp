@@ -15,8 +15,6 @@ type BalanceRow = {
   productId: string;
   sku: string;
   productName: string;
-  categoryId: string | null;
-  categoryName: string | null;
   baseUnitCode: string | null;
   imageKey: string | null;
   imagePath: string | null;
@@ -40,7 +38,6 @@ export class InventoryService {
     const { query, search, page, pageSize } = listQuery(input, [
       'locationId',
       'productId',
-      'categoryId',
       'lowStock',
     ]);
     const locationId = resolveLocationScope(
@@ -48,13 +45,11 @@ export class InventoryService {
       query.locationId ? uuidValue(query.locationId) : undefined,
     );
     const productId = query.productId ? uuidValue(query.productId) : undefined;
-    const categoryId = query.categoryId ? uuidValue(query.categoryId) : undefined;
     if (query.lowStock !== undefined && !['true', 'false'].includes(String(query.lowStock)))
       throw new BadRequestException('Low stock must be true or false.');
     const conditions = [Prisma.sql`l.deleted_at IS NULL`, Prisma.sql`p.deleted_at IS NULL`];
     if (locationId) conditions.push(Prisma.sql`k.location_id = ${locationId}::uuid`);
     if (productId) conditions.push(Prisma.sql`k.product_id = ${productId}::uuid`);
-    if (categoryId) conditions.push(Prisma.sql`p.category_id = ${categoryId}::uuid`);
     if (search)
       conditions.push(
         Prisma.sql`(p.sku ILIKE ${'%' + search.replace(/[\\%_]/g, '\\$&') + '%'} OR p.name ILIKE ${'%' + search.replace(/[\\%_]/g, '\\$&') + '%'})`,
@@ -68,7 +63,7 @@ export class InventoryService {
     const from = Prisma.sql`
       FROM (SELECT location_id, product_id FROM v_inventory_balance UNION SELECT location_id, product_id FROM store_products) k
       JOIN locations l ON l.id = k.location_id JOIN products p ON p.id = k.product_id
-      LEFT JOIN categories c ON c.id = p.category_id LEFT JOIN units u ON u.id = p.base_unit_id
+      LEFT JOIN units u ON u.id = p.base_unit_id
       LEFT JOIN v_inventory_balance b ON b.location_id = k.location_id AND b.product_id = k.product_id
       LEFT JOIN store_products sp ON sp.location_id = k.location_id AND sp.product_id = k.product_id
       WHERE ${Prisma.join(conditions, ' AND ')}`;
@@ -78,9 +73,9 @@ export class InventoryService {
       async (tx) => {
         const rows = await tx.$queryRaw<BalanceRow[]>(Prisma.sql`SELECT
         l.id AS "locationId", l.code AS "locationCode", l.name AS "locationName", l.location_type AS "locationType",
-        p.id AS "productId", p.sku, p.name AS "productName", p.image_key AS "imageKey", p.image_path AS "imagePath", (COALESCE(sp.is_active,false) AND COALESCE(p.is_active,false)) AS "isActive", p.category_id AS "categoryId", c.name AS "categoryName", u.code AS "baseUnitCode",
+        p.id AS "productId", p.sku, p.name AS "productName", p.image_key AS "imageKey", p.image_path AS "imagePath", (COALESCE(sp.is_active,false) AND COALESCE(p.is_active,false)) AS "isActive", u.code AS "baseUnitCode",
         COALESCE(b.current_quantity,0)::text AS "currentQuantity", sp.selling_price::text AS "sellingPrice", sp.safety_stock::text AS "safetyStock", sp.min_stock_level::text AS "minStockLevel",
-        (SELECT COALESCE(SUM(il.quantity_on_hand),0)::text FROM inventory_lots il
+        (SELECT COALESCE(SUM(il.quantity_on_hand - COALESCE((SELECT SUM(r.quantity) FROM payment_reservations r WHERE r.lot_id = il.id), 0)),0)::text FROM inventory_lots il
          WHERE il.location_id=l.id AND il.product_id=p.id AND il.quantity_on_hand>0
            AND (il.expiry_date >= ${today}::date OR (il.expiry_date IS NULL AND COALESCE(p.track_expiry,false)=false))) AS "sellableQuantity",
         (sp.id IS NOT NULL AND COALESCE(b.current_quantity,0) <= COALESCE(sp.min_stock_level,0)) AS "lowStock", p.track_expiry AS "trackExpiry",

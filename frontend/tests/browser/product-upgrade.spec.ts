@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mockApi, product, store, category, unit, storeProduct } from './fixtures';
+import { mockApi, product, store, unit, storeProduct } from './fixtures';
 
 async function english(page: Page) {
   await page.getByRole('button', { name: 'English', exact: true }).first().click();
@@ -37,7 +37,7 @@ test('Manager form sends exactly price and thresholds with no assignment control
   const api = await mockApi(page, { role: 'STORE_MANAGER' });
   await page.goto('/products');
   await english(page);
-  await expect(page.getByRole('button', { name: 'Configure product', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add product to store', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: new RegExp(`Edit ${product.name}`) }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('[name="isActive"]')).toHaveCount(0);
@@ -56,7 +56,7 @@ test('Admin single-store configuration initializes the selected product defaults
   } }));
   await page.goto('/products/store-settings');
   await english(page);
-  await page.getByRole('button', { name: 'Configure product', exact: true }).click();
+  await page.getByRole('button', { name: 'Add product to store', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.locator('[name="productId"]').selectOption(product.id);
   await expect(dialog.locator('[name="sellingPrice"]')).toHaveValue('12500');
@@ -80,7 +80,7 @@ test('Admin selects stores and defaults, uploads a preview, and retains form val
   const dialog = page.getByRole('dialog');
   await dialog.locator('[name="sku"]').fill('NEW-SKU');
   await dialog.locator('[name="name"]').fill('Fish');
-  await dialog.locator('[name="categoryId"]').selectOption(category.id);
+  await expect(dialog.locator('[name="categoryId"]')).toHaveCount(0);
   await dialog.locator('[name="baseUnitId"]').selectOption(unit.id);
   await dialog.locator('[name="purchaseUnitId"]').selectOption(unit.id);
   await dialog.locator('[name="defaultSellingPrice"]').fill('12500');
@@ -96,6 +96,7 @@ test('Admin selects stores and defaults, uploads a preview, and retains form val
   await dialog.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
   await expect.poll(() => submitted).toContain('"storeIds":["store-1","store-2"]');
   expect(submitted).toContain('"defaultSellingPrice":"12500"');
+  expect(submitted).not.toContain('categoryId');
   expect(submitted).toContain('filename="image.png"');
   await expect(dialog).not.toBeVisible();
 });

@@ -151,15 +151,15 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
       const result = await request('/replenishment/generate', { forecastRunId: run.id }, manager);
       assert.equal(result.status, 201);
       assert.equal(result.body.created, 6);
-      recs = (await get('/replenishment', manager)).items;
+      recs = (await get('/replenishment?view=all', manager)).items;
       const r = recs.find((r) => r.productId === products[0].id);
       assert.equal(r.currentStockSnapshot, '250');
-      assert.equal(r.incomingStockSnapshot, '0');
+      assert.equal(r.incomingStockSnapshot, '50');
       assert.equal(r.safetyStockSnapshot, '100');
-      assert.equal(r.recommendedQuantity, '350');
-      assert.equal(r.expectedPurchaseQuantity, '15');
-      assert.equal(r.expectedBaseQuantity, '360');
-      assert.equal(r.incomingPolicy, 'DRAFT_EXCLUDED');
+      assert.equal(r.recommendedQuantity, '300');
+      assert.equal(r.expectedPurchaseQuantity, '13');
+      assert.equal(r.expectedBaseQuantity, '312');
+      assert.equal(r.incomingPolicy, 'DRAFT_INCLUDED');
       assert.equal(r.demandQuantitySnapshot, '500');
       assert.equal(recs.find((r) => r.productId === products[1].id).recommendedQuantity, '0');
       assert.equal(
@@ -172,14 +172,15 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
   );
   const rec = (i) => recs.find((r) => r.productId === products[i].id);
   await t.test(
-    'Generation retries preserve snapshots; a longer run supplies only the next 30 days',
+    'Generation retries and longer runs reuse the existing pending pair',
     async () => {
       const result = await request('/replenishment/generate', { forecastRunId: run.id });
       assert.equal(result.body.reused, 6);
       assert.equal(result.body.created, 0);
       const longer = await request('/replenishment/generate', { forecastRunId: planning.id });
       assert.equal(longer.status, 201);
-      assert.equal(longer.body.created, 2);
+      assert.equal(longer.body.created, 0);
+      assert.equal(longer.body.reused, 2);
       assert.equal(longer.body.operationalDays, 30);
     },
   );
@@ -218,7 +219,7 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
     'ACCEPT uses original recommendation; repeat is safe and different decision conflicts',
     async () => {
       assert.equal(
-        (await request(`/replenishment/${rec(0).id}/decision`, { decision: 'ACCEPTED' }, manager))
+        (await request(`/replenishment/${rec(0).id}/decision`, { decision: 'ACCEPTED', unitCost: '240.50', confirmLoss: true }, manager))
           .status,
         201,
       );
@@ -308,11 +309,11 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
         manager,
       );
       assert.equal(result.status, 201);
-      acceptedOrder = result.body;
+      acceptedOrder = await get(`/purchases/${result.body.id}`, manager);
       assert.equal(result.body.status, 'DRAFT');
-      assert.equal(result.body.items[0].purchaseQuantity, '15');
-      assert.equal(result.body.items[0].baseQuantity, '360');
-      assert.equal(result.body.totalCost, '3607.5');
+      assert.equal(acceptedOrder.items[0].purchaseQuantity, '13');
+      assert.equal(acceptedOrder.items[0].baseQuantity, '312');
+      assert.equal(acceptedOrder.totalCost, '3126.5');
       assert.equal(await f.prisma.inventoryLot.count(), before);
       assert.equal(
         (await request(`/replenishment/${rec(0).id}/purchase`, { unitCost: 1 }, manager)).body.id,
@@ -343,7 +344,6 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
     },
   );
   await t.test('Failed purchase transaction leaves neither an order nor a link', async () => {
-    await request(`/replenishment/${rec(4).id}/decision`, { decision: 'ACCEPTED' });
     const service = f.app.get(PurchasesService);
     const original = service.createDraft;
     service.createDraft = async function (...args) {
@@ -352,7 +352,7 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
     };
     try {
       assert.equal(
-        (await request(`/replenishment/${rec(4).id}/purchase`, { unitCost: 20 })).status,
+        (await request(`/replenishment/${rec(4).id}/decision`, { decision: 'ACCEPTED', unitCost: 20 })).status,
         500,
       );
     } finally {
@@ -362,12 +362,13 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
       await f.prisma.purchaseOrder.count({ where: { replenishmentRecommendationId: rec(4).id } }),
       0,
     );
+    assert.equal((await f.prisma.replenishmentRecommendation.findUnique({ where: { id: rec(4).id } })).decisionStatus, 'PENDING');
   });
   await t.test(
     'Foreign store and STAFF cannot read, decide or purchase a recommendation',
     async () => {
       await request('/replenishment/generate', { forecastRunId: foreignRun.id });
-      const foreign = (await get(`/replenishment?locationId=${f.storeB.id}`)).items[0];
+      const foreign = (await get(`/replenishment?view=all&locationId=${f.storeB.id}`)).items[0];
       for (const [suffix, body] of [
         ['', undefined],
         ['/decision', { decision: 'ACCEPTED' }],
@@ -460,6 +461,7 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
     async () => {
       const item = acceptedOrder.items[0];
       const payload = {
+        confirmLoss: true,
         locationId: f.storeB.id,
         orderedAt: new Date().toISOString(),
         items: [
@@ -481,7 +483,7 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
         200,
       );
       assert.equal(
-        (await request(`/purchases/${acceptedOrder.id}/receive`, {}, manager)).status,
+        (await request(`/purchases/${acceptedOrder.id}/receive`, { confirmLoss: true }, manager)).status,
         201,
       );
       const lots = await f.prisma.inventoryLot.findMany({
@@ -504,6 +506,7 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
   await t.test(
     'Cancelled linked order remains linked and does not permit duplicate creation',
     async () => {
+      assert.equal((await request(`/replenishment/${rec(4).id}/decision`, { decision: 'ACCEPTED', unitCost: 20 })).status, 201);
       const result = await request(`/replenishment/${rec(4).id}/purchase`, { unitCost: 20 });
       assert.equal(result.status, 201);
       await request(`/purchases/${result.body.id}/cancel`, {});
@@ -560,12 +563,15 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
     },
   );
   await t.test('Concurrent different decisions allow one final decision only', async () => {
+    // The earlier expiry test disabled this assignment. A valid purchase requires it active.
+    await f.prisma.storeProduct.updateMany({ where: { productId: products[5].id }, data: { isActive: true } });
     const responses = await Promise.all(
       ['ACCEPTED', 'REJECTED'].map((decision) =>
         request(`/replenishment/${rec(5).id}/decision`, { decision }),
       ),
     );
     assert.deepEqual(responses.map((r) => r.status).sort(), [201, 409]);
+    await f.prisma.storeProduct.updateMany({ where: { productId: products[5].id }, data: { isActive: false } });
   });
   await t.test(
     'Expired forecast and inactive configurations do not generate new operational recommendations',
@@ -707,7 +713,7 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
           (r) => ['ACCEPTED', 'ADJUSTED'].includes(r.decisionStatus) && !r.purchaseOrder,
         ).length,
       );
-      const skuResult = await get(`/replenishment?search=${products[0].sku}`, manager);
+      const skuResult = await get(`/replenishment?view=all&search=${products[0].sku}`, manager);
       assert.ok(skuResult.total > 0);
       assert.ok(
         skuResult.items.every(

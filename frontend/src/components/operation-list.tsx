@@ -1,4 +1,5 @@
 'use client';
+import { useSessionState } from '@/lib/use-session-state';
 import { Feedback } from '@/i18n/feedback';
 import { useMessages } from '@/i18n/provider';
 import type { vi } from '@/i18n/vi';
@@ -19,9 +20,11 @@ export function OperationList<T extends { id: string }>({
   onCreate,
   revision,
   statuses = [],
+  defaultStatusLabel,
   columns,
   row,
   embedded = false,
+  paymentFilter,
 }: {
   path: string;
   title: string;
@@ -30,6 +33,8 @@ export function OperationList<T extends { id: string }>({
   onCreate?: () => void;
   revision: number;
   embedded?: boolean;
+  paymentFilter?: { method: string; all: string; cash: string };
+  defaultStatusLabel?: string;
   statuses?: (keyof typeof vi.operations.status)[];
   columns: string[];
   row: (record: T) => ReactNode;
@@ -38,10 +43,11 @@ export function OperationList<T extends { id: string }>({
   const { user } = useAuth();
   const admin = user?.role === 'ADMIN';
   const [locations, setLocations] = useState<Location[]>([]);
-  const [query, setQuery] = useState({
+  const [query, setQuery] = useSessionState(`filters:${path}`, {
     search: '',
     status: 'all',
     locationId: '',
+    paymentMethod: '',
     from: '',
     to: '',
     page: 1,
@@ -58,6 +64,11 @@ export function OperationList<T extends { id: string }>({
     apiRequest<Page<T>>(`${path}?${params}`, { signal: abort.signal })
       .then((value) => {
         if (!abort.signal.aborted) {
+          const lastPage = Math.max(1, Math.ceil(value.total / value.pageSize));
+          if (query.page > lastPage) {
+            setQuery({ ...query, page: lastPage });
+            return;
+          }
           setData(value);
           setError('');
         }
@@ -66,7 +77,7 @@ export function OperationList<T extends { id: string }>({
         if (!abort.signal.aborted) setError(catalogError(e));
       });
     return () => abort.abort();
-  }, [path, query, retry, revision]);
+  }, [path, query, retry, revision, setQuery]);
   useEffect(() => {
     if (!admin) return;
     const abort = new AbortController();
@@ -123,6 +134,7 @@ export function OperationList<T extends { id: string }>({
                 search: v('search'),
                 status: v('status') || 'all',
                 locationId: v('locationId'),
+                paymentMethod: v('paymentMethod'),
                 from: v('from'),
                 to: v('to'),
                 page: 1,
@@ -131,12 +143,12 @@ export function OperationList<T extends { id: string }>({
           >
             <div className="form-field admin-search">
               <label htmlFor="operation-search">{a.search}</label>
-              <input id="operation-search" name="search" type="search" maxLength={150} />
+              <input id="operation-search" name="search" type="search" maxLength={150} defaultValue={query.search} />
             </div>
             {admin ? (
               <div className="form-field">
                 <label htmlFor="operation-location">{o.location}</label>
-                <select id="operation-location" name="locationId">
+                <select key={locations.length} id="operation-location" name="locationId" defaultValue={query.locationId}>
                   <option value="">{o.allLocations}</option>
                   {locations.map((l) => (
                     <option key={l.id} value={l.id}>
@@ -148,11 +160,18 @@ export function OperationList<T extends { id: string }>({
             ) : (
               <p>{user?.location?.name}</p>
             )}
+            {paymentFilter && <div className="form-field">
+              <label htmlFor="operation-method">{paymentFilter.method}</label>
+              <select id="operation-method" name="paymentMethod" defaultValue={query.paymentMethod ?? ''}>
+                <option value="">{paymentFilter.all}</option>
+                <option value="CASH">{paymentFilter.cash}</option><option value="MOMO">MoMo QR</option>
+              </select>
+            </div>}
             {!!statuses.length && (
               <div className="form-field">
                 <label htmlFor="operation-status">{a.status}</label>
-                <select id="operation-status" name="status">
-                  <option value="all">{a.allStatuses}</option>
+                <select id="operation-status" name="status" defaultValue={query.status}>
+                  <option value="all">{defaultStatusLabel ?? a.allStatuses}</option>
                   {statuses.map((s) => (
                     <option key={s} value={s}>
                       {o.status[s]}
@@ -163,11 +182,11 @@ export function OperationList<T extends { id: string }>({
             )}
             <div className="form-field">
               <label htmlFor="operation-from">{o.from}</label>
-              <input id="operation-from" name="from" type="date" />
+              <input id="operation-from" name="from" type="date" defaultValue={query.from} />
             </div>
             <div className="form-field">
               <label htmlFor="operation-to">{o.to}</label>
-              <input id="operation-to" name="to" type="date" />
+              <input id="operation-to" name="to" type="date" defaultValue={query.to} />
             </div>
             <button className="secondary-button">{a.applyFilters}</button>
           </form>

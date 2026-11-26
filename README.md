@@ -8,6 +8,10 @@ Forecast screens display approximate quantities (whole counted units, one decima
 
 ## Architecture
 
+### Chạy POS Sandbox trên Windows
+
+Trên Windows 10/11 x64 Intel/AMD, clone repository rồi chạy `Setup-SmartRetail.bat` trong thư mục gốc. Setup cài các runtime, áp dụng Prisma migrations và chuẩn bị hai database. `Start-SmartRetail.bat` mở môi trường thường. **`Start-SmartRetail-Sandbox.bat`** mở website thử nghiệm tại `http://127.0.0.1:3100` với database `retailsense_momo_sandbox`. Lần đầu, Sandbox lấy danh mục, giá, tồn và tài khoản từ snapshot demo đã làm sạch. Lấy tài khoản STAFF từ `.local/sandbox-accounts-*.json` của chính máy đó. Mở quầy bán hàng để thanh toán tiền mặt hoặc MoMo khi đã cấu hình khóa và IPN Sandbox. [Cài đặt, đăng nhập và xử lý lỗi](docs/PORTABLE_SETUP_GUIDE.md) · [Điều kiện sử dụng MoMo](docs/MOMO_PAYMENT_INTEGRATION.md)
+
 ```text
 Next.js frontend → NestJS backend → PostgreSQL
                          └───────→ FastAPI service
@@ -125,7 +129,7 @@ npm run demo:check
 
 Setup installs project-local Node.js 22 (including npm), Python 3.11, PostgreSQL 17 and Mailpit. It runs `npm ci` for both applications, creates the Python virtual environment, installs the pinned runtime and offline-training requirements, checks the included model artifacts, applies migrations and builds both applications. Tools and downloads live under ignored `.local/`; it does not require Node, Python, PostgreSQL, Docker, winget or Git to already be installed. Git is only needed if you choose to clone/update using Git commands. The download URLs and SHA-256 checksums are pinned in [the Windows tool manifest](scripts/windows-tools.json); downloads come from the [Node.js distribution](https://nodejs.org/dist/), [CPython's documented NuGet distribution](https://docs.python.org/3.11/using/windows.html#the-nuget-org-packages), [PostgreSQL's Windows binary distributor](https://www.postgresql.org/download/windows/) and [Mailpit releases](https://github.com/axllent/mailpit/releases/tag/v1.31.2). A missing Visual C++ runtime uses the signed [Microsoft installer](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist).
 
-The new application database contains **three roles and one ADMIN only**. No stores, products, inventory, sales or synthetic history are added. A separate empty `retailsense_test` database is created for developer tests; it is not the application database. Create stores, accounts, units, categories and products through the website, or import your own history. Forecasting will require sufficient confirmed sales history; an empty database cannot demonstrate forecasts immediately. Setup never trains or replaces the included models.
+The new application database contains **three roles and one ADMIN only**. No stores, products, inventory, sales or synthetic history are added. A separate empty `retailsense_test` database is created for developer tests; it is not the application database. Create stores, accounts, units and products through the website, or import your own history. Forecasting will require sufficient confirmed sales history; an empty database cannot demonstrate forecasts immediately. Setup never trains or replaces the included models.
 
 PostgreSQL listens on loopback only. Setup chooses an unused port between **5432 and 5442** and writes it into private `backend/.env`; daily startup uses that same port. Frontend, backend, model service and local mail retain ports **3000, 3001, 8000, 1025 and 8025**. An unrelated listener on those ports must be stopped by its owner before launching; no process is killed automatically. Mailpit keeps password-recovery emails on this machine, visible at [localhost:8025](http://localhost:8025).
 
@@ -202,7 +206,7 @@ The eighteen migrations maintain 19 business tables: `roles`, `locations`, `user
 
 ### Products and inventory demo
 
-ADMIN manages categories, units and the global product catalog under **Products**. The product form stores a positive default selling price, nonnegative stock thresholds, an optional shared image, and selected stores or **All Stores**. New assignments copy these defaults without creating inventory. All Stores also assigns active global products when a store is created or reactivated. Existing store prices and thresholds are preserved unless ADMIN explicitly chooses to apply the defaults to existing assignments.
+ADMIN manages units and the global product catalog under **Products**. The product form stores a positive default selling price, nonnegative stock thresholds, an optional shared image, and selected stores or **All Stores**. New assignments copy these defaults without creating inventory. All Stores also assigns active global products when a store is created or reactivated. Existing store prices and thresholds are preserved unless ADMIN explicitly chooses to apply the defaults to existing assignments.
 
 Use **Store settings** to configure assigned products. Only ADMIN can assign/discontinue products; STORE_MANAGER can edit only selling price, minimum stock and safety stock at their assigned store. STAFF can view sellable products and basic stock. Product/lot costs are visible to ADMIN and the manager of the relevant store, and omitted from staff responses. Discontinuing a product with remaining stock requires confirmation; inventory and transaction history remain intact. Existing products retain their original store settings; set a positive master default price before assigning a legacy product to another store or enabling All Stores.
 
@@ -216,11 +220,11 @@ npm run seed:demo
 
 This creates two sample stores, two categories, three units, three products, four store configurations and five lots with reserved `RETAIL-*` codes. The seed runs in one transaction and preserves existing records on rerun, including edited quantities and expiry dates. It creates no accounts, purchase documents or sales. Assign a manager/staff account to a sample store using **Người dùng** when testing those roles. The normal authentication seed remains separate. Sample dates are relative to the first run; rerunning does not refresh or replenish existing lots.
 
-Category deactivation is blocked while active child categories or products remain. Move or deactivate them first. Product base units cannot change after inventory or transaction references exist; purchase units cannot change after purchase references exist. Received lots link to their purchase item through a foreign key. Older/demo lots retain a nullable source reference.
+Product base units cannot change after inventory or transaction references exist; purchase units cannot change after purchase references exist. Received lots link to their purchase item through a foreign key. Older/demo lots retain a nullable source reference.
 
 ### Retail operations
 
-1. Create an active store, category, units and product. The product ratio is the number of base units in one purchase unit. Configure the store's selling price under **Products → Store settings**.
+1. Create an active store, units and product. The product ratio is the number of base units in one purchase unit. Configure the store's selling price under **Products → Store settings**.
 2. Open **Purchases**, create a draft for the location, enter quantities in purchase units and costs per purchase unit. Enter expiry dates for tracked products; lot numbers are optional and generated on receipt when omitted. Save the draft, review its details, then choose **Receive goods → Confirm**.
 3. Open **Inventory** to see the received base quantities and lots. For example, two boxes at 25.00 per box with a ratio of 12 add 24 base units at 2.08 cost each. Receipt uses the draft's stored conversion, even if the product ratio later changes. Costs are rounded HALF_UP to two decimals.
 4. Sign in as **STAFF** and open **Sales**, select products and base-unit quantities, and confirm. STAFF sells only at their assigned store and cannot apply manual invoice discounts. Prices come from current store settings. ADMIN and STORE_MANAGER use **Sales history** to review transactions; they cannot create invoices, including through `POST /sales`. Stock consumption and invoice creation either both commit or both roll back.
@@ -236,7 +240,9 @@ Purchase drafts may be edited or cancelled; received/cancelled orders are immuta
 | `POST /purchases`, `PATCH /purchases/:id` | Create or replace a draft; backend calculates conversions and totals |
 | `POST /purchases/:id/receive`, `POST /purchases/:id/cancel` | Receive atomically or cancel a draft |
 | `GET /sales`, `GET /sales/:id`, `POST /sales` | Scoped invoice history/details and atomic sale completion |
-| `GET /expenses`, `GET /expenses/:id`, `POST /expenses`, `PATCH /expenses/:id` | Scoped operating expense management |
+| `GET /expenses`, `GET /expenses/:id`, `POST /expenses`, `PATCH /expenses/:id` | Scoped operating expense management. The default list shows active expenses. Use `status=ARCHIVED` or `status=VOIDED` to review history. |
+| `POST /expenses/:id/archive` | Hide the expense from the active list and retain its accounting value. |
+| `DELETE /expenses/:id` | Void an incorrect expense in scope. Reports exclude it and its original record remains available for review. |
 
 Transaction lists support `search`, `locationId`, `from`, `to`, `page`, and `pageSize`; purchases/sales also accept their document `status`, and expenses accept `expenseType`. Date filters are inclusive Vietnam business dates in `YYYY-MM-DD` form. Purchase writes accept `locationId`, an ISO `orderedAt` timestamp, optional `note`, and 1–100 `items` containing `productId`, `purchaseQuantity`, `unitCost`, optional `lotNumber` and `expiryDate`. Sales accept `locationId`, optional `discountAmount`, and 1–100 distinct product lines with `productId` and `quantity`. Quantities allow four decimal places and money allows two; derived base quantities that need more than four decimal places are rejected. Do not supply prices, totals, COGS or status on sale creation.
 
@@ -258,13 +264,13 @@ The frontend defaults to `http://localhost:3001`. For another address, copy `fro
 
 ### Import existing data
 
-Only ADMIN can use **Import Data**. Create the referenced stores, categories and units first. Choose up to 20 CSV/XLSX files; the default AUTO mode detects each file's type from supported headers. Each file has an independent preview and result. Review recognized columns, row counts, sample data and errors before selecting **Confirm valid import** for that file. Import products before sales or opening inventory; opening a pending result rechecks its references, and **Recheck** updates validation without reuploading. Closing the review leaves it pending; **Cancel import** ends it without business writes. **Remove from list** hides only cancelled/failed imports with no committed rows; metadata is retained for review. Completed and partial imports cannot be hidden by this action.
+Only ADMIN can use **Import Data**. Create the referenced stores and units first. Choose up to 20 CSV/XLSX files; the default AUTO mode detects each file's type from supported headers. Each file has an independent preview and result. Review recognized columns, row counts, sample data and errors before selecting **Confirm valid import** for that file. Import products before sales or opening inventory; opening a pending result rechecks its references, and **Recheck** updates validation without reuploading. Closing the review leaves it pending; **Cancel import** ends it without business writes. **Remove from list** hides only cancelled/failed imports with no committed rows; metadata is retained for review. Completed and partial imports cannot be hidden by this action.
 
 Files are limited to 2 MB and 1,000 data rows, with at most 100 lines per sales/purchase document. CSV must be UTF-8 with comma separators; XLSX must contain one worksheet and literal cells, without formulas or rich-text cells. Use text cells for identifiers with leading zeros. Dates use `YYYY-MM-DD`; transaction timestamps can also use ISO format with an explicit timezone. An Excel date cell is interpreted as a calendar date. Quantities allow four decimal places and money two. Use `true`/`false` for booleans.
 
 | Type | Required columns | Behavior |
 | --- | --- | --- |
-| Products | `sku`, `name`, `category_code`, `base_unit_code`, `purchase_unit_code` | Create new products; reject existing SKU/barcode. Optional barcode, ratio, default cost, expiry tracking, shelf life and active status appear in the template. |
+| Products | `sku`, `name`, `base_unit_code`, `purchase_unit_code` | Create new products; reject existing SKU/barcode. Legacy files may include an existing `category_code`. Optional barcode, ratio, default cost, expiry tracking, shelf life and active status appear in the template. |
 | Historical sales | `sale_reference`, `store_code`, `sale_date`, `product_sku`, `quantity`, `unit_price`, `cost_of_goods_sold` | COGS is the **total cost of the line**, required even when zero. Optional `discount_amount` is one invoice discount, repeated consistently on every line and applied once. |
 | Opening inventory | `store_code`, `product_sku`, `lot_number`, `quantity_on_hand`, `unit_cost`, `received_date` | Base-unit quantities/costs; expiry-tracked products also require `expiry_date`. Reject any store/product pair with existing lots, even depleted lots. Multiple distinct lots for a new pair are allowed. |
 | Historical purchases | `purchase_reference`, `location_code`, `ordered_at`, `status`, `product_sku`, `purchase_quantity`, `unit_cost` | Only RECEIVED/CANCELLED. RECEIVED also requires source `base_quantity` and `received_at`. Cost is per purchase unit. CANCELLED may omit base quantity, using current conversion for the cancelled line only. Optional lot and expiry fields follow the template. |
@@ -370,7 +376,7 @@ Creation accepts `username`, `email`, `fullName`, `password`, `role`, `locationI
 
 When promoting a manager/staff account to ADMIN, omitting `locationId` clears its store assignment. Changing ADMIN to manager/staff requires a valid store. Roles themselves cannot be created or edited. An administrator cannot deactivate or demote their own account, and the last active administrator is protected. Deactivation preserves records and requires confirmation. Email changes and deactivation invalidate outstanding password-reset links.
 
-Username and email are unique, including cross-column collisions that would make username/email login ambiguous. Duplicates return HTTP 409; invalid fields or assignments return 400. Password/reset fields never appear in administration responses. There are no public registration or DELETE endpoints.
+Username and email are unique, including cross-column collisions that would make username/email login ambiguous. Duplicates return HTTP 409; invalid fields or assignments return 400. Password/reset fields never appear in administration responses. ADMIN can delete an unused account other than their own. Accounts referenced by operational history are retained. Public registration is unavailable.
 
 ### 4. Model service
 
@@ -437,7 +443,7 @@ Alerts evaluate when explicitly refreshed, after forecast completion or recommen
 
 ### Vietnamese sales counter and illustrations
 
-STAFF uses an individual account assigned to one store to view products, prices, stock and sales history. The counter offers product pictures, name/SKU/barcode search, category filters, quantity controls, a cart and confirmation before saving. Whole-unit settings reject fractions; weight-based units can accept them. The backend fixes selling prices, checks price changes at checkout and prevents STAFF from applying manual invoice discounts. Saving an invoice and consuming eligible stock is atomic; a repeated checkout reference returns the saved invoice without consuming stock again.
+STAFF uses an individual account assigned to one store to view products, prices, stock and sales history. The counter offers product pictures, name/SKU/barcode search, quantity controls, a cart and confirmation before saving. Whole-unit settings reject fractions; weight-based units can accept them. The backend fixes selling prices, checks price changes at checkout and prevents STAFF from applying manual invoice discounts. Saving an invoice and consuming eligible stock is atomic; a repeated checkout reference returns the saved invoice without consuming stock again.
 
 The existing `frontend/public/assets/` contains the retail hero and 12 category illustrations in `assets/products/`; these files are preserved. All product screens use the same explicit `imageKey`/`imagePath` resolver. The ADMIN form can reuse these illustrations or upload and preview a PNG, JPEG or WebP (5 MB / 16 megapixels maximum). Files are decoded and validated; original bytes are stored under backend `.local/product-images` by default, served through an authenticated API and shared by the product's stores. Optional `PRODUCT_UPLOAD_DIR` selects another persistent directory; back it up together with the database. Missing/unavailable images leave the image area blank, without a placeholder icon. No extra frontend image directories or user-supplied image collection are required.
 
@@ -637,7 +643,7 @@ Prepare the authentication seed, optionally `npm run seed:demo` for the small in
 | --- | --- | --- |
 | 1. Sign in and recovery | Try an incorrect password, then ADMIN login; use Forgot Password for a disposable demo account and open the local inbox | Generic login error; reset email remains local; new password works and a used token cannot be reused |
 | 2. Administration | Create/edit a store and assign manager/staff accounts; try deactivating a store with active assigned users | Store and account changes appear; deactivation is blocked until accounts are reassigned/deactivated; current/last ADMIN protections remain |
-| 3. Catalog and pricing | Create a product with 12 base units per purchase unit and a store price of 10.00 | Store-specific price is visible; STAFF does not see purchase/lot cost; invalid category deactivation is blocked |
+| 3. Catalog and pricing | Create a product with 12 base units per purchase unit and a store price of 10.00 | Store-specific price is visible; STAFF does not see purchase/lot cost |
 | 4. Purchase and inventory | Manager creates a draft for two purchase units at 25.00 each; review, then receive | Draft does not change stock; receipt adds 24 base units at 2.08 per base unit, with linked lots; repeat receipt cannot add stock twice |
 | 5. Sale and reporting | STAFF sells two base units at 10.00 each | Total is 20.00, stock becomes 22; stored COGS is 4.16; manager dashboard for today shows revenue 20.00 and gross profit 15.84 if no other transactions exist |
 | 6. Errors and expenses | Try a sale above available stock; manager records an expense of 3.00 | Failed sale leaves stock/invoices unchanged; estimated operating profit becomes 12.84 for the example; STAFF cannot access expenses |

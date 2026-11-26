@@ -17,12 +17,14 @@ import {
 } from '../common/validation';
 import { decimalValue } from '../common/decimal';
 import { activeLocation, operationQuery, locationSelect, writeActor } from '../common/operations';
-import { databaseError } from '../common/database-errors';
+import { databaseError, serializable } from '../common/database-errors';
+import { purchaseReference } from '../common/price-risk';
 import { businessDate } from '../inventory/expiry';
 import { AlertsService } from '../alerts/alerts.service';
 import { PurchasesService } from '../purchases/purchases.service';
 import { recommendedQuantity, stockSnapshot } from './stock-snapshot';
 import { demandWindow } from '../forecasts/forecast-period';
+import { currentRecommendation, recommendationOrder } from './current-recommendation';
 
 const include = {
   location: { select: locationSelect },
@@ -55,20 +57,21 @@ function present(row: Row) {
     row.decisionStatus === 'ADJUSTED' ? row.managerQuantity : row.recommendedQuantity;
   const ratio = row.product.purchaseToBaseRatio;
   const purchaseQuantity = approved && ratio?.gt(0) ? approved.div(ratio).ceil() : null;
-  const metrics = row.forecast.run.metrics as { usageMode?: string; dataSource?: string } | null;
+  const metrics = row.forecast?.run.metrics as { usageMode?: string; dataSource?: string } | null;
   return {
     ...row,
     usageMode: metrics?.usageMode ?? 'SYNTHETIC_DEMO',
-    dataSource: metrics?.dataSource ?? 'SYNTHETIC',
+    dataSource: row.source === 'STOCK_THRESHOLD' ? 'CURRENT_STOCK' : metrics?.dataSource ?? 'SYNTHETIC',
     realWorldAccuracyVerified: false,
     forecast: {
       ...row.forecast,
-      run: { modelVersion: row.forecast.run.modelVersion },
-      predictedQuantity: row.demandQuantitySnapshot ?? row.forecast.predictedQuantity,
-      periodStart: row.demandPeriodStart ?? row.forecast.periodStart,
-      periodEnd: row.demandPeriodEnd ?? row.forecast.periodEnd,
+      run: { modelVersion: row.forecast?.run.modelVersion ?? 'Ngưỡng tồn kho (không chạy dự báo mới)' },
+      createdAt: row.forecast?.createdAt ?? row.createdAt,
+      predictedQuantity: row.demandQuantitySnapshot ?? row.forecast?.predictedQuantity ?? null,
+      periodStart: row.demandPeriodStart ?? row.forecast?.periodStart ?? row.createdAt,
+      periodEnd: row.demandPeriodEnd ?? row.forecast?.periodEnd ?? row.createdAt,
     },
-    incomingPolicy: 'DRAFT_EXCLUDED',
+    incomingPolicy: 'DRAFT_INCLUDED',
     expectedPurchaseQuantity: purchaseQuantity?.toFixed() ?? null,
     expectedBaseQuantity: purchaseQuantity && ratio ? purchaseQuantity.mul(ratio).toFixed() : null,
   };
@@ -80,10 +83,40 @@ export class ReplenishmentService {
     private readonly alerts: AlertsService,
     private readonly purchases: PurchasesService,
   ) {}
+  private async presentPrice(tx: Prisma.TransactionClient, row: Row) {
+    const result = present(row);
+    const config = await tx.storeProduct.findUnique({ where: { locationId_productId: { locationId: row.locationId, productId: row.productId } } });
+    const reference = await purchaseReference(tx, row.productId, row.locationId);
+    const cost = reference && row.product.purchaseToBaseRatio?.gt(0)
+      ? reference.baseCost.mul(row.product.purchaseToBaseRatio).toDecimalPlaces(2) : null;
+    return { ...result, sellingPrice: config?.sellingPrice ?? null,
+      suggestedUnitCost: cost, referenceBaseCost: reference?.baseCost ?? null,
+      priceSource: reference ? { scope: reference.scope, location: reference.location, date: reference.date } : null,
+      estimatedTotalCost: cost && result.expectedPurchaseQuantity ? cost.mul(result.expectedPurchaseQuantity).toDecimalPlaces(2) : null,
+      grossDifference: reference && config ? config.sellingPrice.sub(reference.baseCost) : null,
+    };
+  }
   async list(input: unknown, user: AuthenticatedUser) {
-    const q = operationQuery(input, ['PENDING', 'ACCEPTED', 'ADJUSTED', 'REJECTED']);
+    const q = operationQuery(input, ['PENDING', 'ACCEPTED', 'ADJUSTED', 'REJECTED'], ['view']);
+    const view = q.query.view === undefined ? 'pending' : choiceValue(q.query.view, ['pending', 'history', 'all'], 'View');
     const locationId = resolveLocationScope(user, q.requestedLocation);
+    return this.prisma.$transaction(async (tx) => {
+    const active = await tx.storeProduct.findMany({ where: {
+      ...(locationId ? { locationId } : {}), isActive: true,
+      product: { isActive: true, deletedAt: null }, location: { isActive: true, deletedAt: null, locationType: 'STORE' },
+    }, select: { locationId: true, productId: true } });
+    const current = await tx.replenishmentRecommendation.findMany({
+      where: locationId ? { locationId } : {},
+      distinct: ['locationId', 'productId'], orderBy: recommendationOrder,
+      select: { id: true, decisionStatus: true },
+    });
     const where: Prisma.ReplenishmentRecommendationWhereInput = {
+      hiddenAt: null,
+      AND: [
+        { OR: [{ decisionStatus: { not: 'PENDING' } }, { id: { in: current.filter((r) => r.decisionStatus === 'PENDING').map((r) => r.id) } }] },
+        ...(view === 'pending' ? [{ decisionStatus: 'PENDING', recommendedQuantity: { gt: 0 } }] : view === 'history' ? [{ decisionStatus: { not: 'PENDING' } }] : []),
+        { OR: [{ decisionStatus: { not: 'PENDING' } }, { OR: active.map((p) => ({ locationId: p.locationId!, productId: p.productId! })) }] },
+      ],
       ...(locationId ? { locationId } : {}),
       ...(q.status ? { decisionStatus: q.status } : {}),
       ...(q.search
@@ -97,17 +130,16 @@ export class ReplenishmentService {
           }
         : {}),
     };
-    return this.prisma.$transaction(
-      async (tx) => ({
-        items: (
-          await tx.replenishmentRecommendation.findMany({
+    const items: Awaited<ReturnType<ReplenishmentService['presentPrice']>>[] = [];
+    for (const row of await tx.replenishmentRecommendation.findMany({
             where,
             include,
-            orderBy: [{ forecast: { createdAt: 'desc' } }, { id: 'asc' }],
+            orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
             skip: (q.page - 1) * q.pageSize,
             take: q.pageSize,
-          })
-        ).map(present),
+          })) items.push(await this.presentPrice(tx, row));
+    return {
+        items,
         total: await tx.replenishmentRecommendation.count({ where }),
         page: q.page,
         pageSize: q.pageSize,
@@ -130,7 +162,8 @@ export class ReplenishmentService {
             where: { AND: [where, { decisionStatus: 'REJECTED' }] },
           }),
         },
-      }),
+      };
+      },
       { isolationLevel: 'RepeatableRead' },
     );
   }
@@ -141,13 +174,13 @@ export class ReplenishmentService {
       include,
     });
     if (!row) throw new NotFoundException('Recommendation not found.');
-    return present(row);
+    return this.prisma.$transaction((tx) => this.presentPrice(tx, row));
   }
   async generate(input: unknown, user: AuthenticatedUser) {
     const body = bodyObject(input, ['forecastRunId', 'locationId']);
     const forecastRunId = uuidValue(body.forecastRunId);
     try {
-      return await this.prisma.$transaction(
+      return await serializable(this.prisma,
         async (tx) => {
           const actor = await writeActor(tx, user);
           const scope = resolveLocationScope(
@@ -172,11 +205,9 @@ export class ReplenishmentService {
           let reused = 0;
           let skipped = 0;
           for (const forecast of forecasts) {
-            if (
-              await tx.replenishmentRecommendation.findUnique({
-                where: { demandForecastId: forecast.id },
-              })
-            ) {
+            const usedForecast = await tx.replenishmentRecommendation.findFirst({ where: { demandForecastId: forecast.id } });
+            const current = await currentRecommendation(tx, forecast.locationId, forecast.productId);
+            if (usedForecast || current?.decisionStatus === 'PENDING') {
               reused++;
               continue;
             }
@@ -212,7 +243,7 @@ export class ReplenishmentService {
               demand.quantity,
               safety,
               stock.current,
-              stock.incoming,
+              stock.provisionalIncoming,
             );
             const recommendation =
               config.product.baseUnit?.allowFraction === false
@@ -221,10 +252,11 @@ export class ReplenishmentService {
             await tx.replenishmentRecommendation.create({
               data: {
                 demandForecastId: forecast.id,
+                pendingKey: `${forecast.locationId}/${forecast.productId}`,
                 locationId: forecast.locationId,
                 productId: forecast.productId,
                 currentStockSnapshot: stock.current,
-                incomingStockSnapshot: stock.incoming,
+                incomingStockSnapshot: stock.provisionalIncoming,
                 safetyStockSnapshot: safety,
                 demandQuantitySnapshot: demand.quantity,
                 demandPeriodStart: new Date(demand.start),
@@ -241,10 +273,9 @@ export class ReplenishmentService {
             reused,
             skipped,
             operationalDays: 30,
-            incomingPolicy: 'DRAFT_EXCLUDED',
+            incomingPolicy: 'DRAFT_INCLUDED',
           };
         },
-        { isolationLevel: 'Serializable', timeout: 30000 },
       );
     } catch (e) {
       databaseError(e, 'Recommendations changed. Refresh before trying again.');
@@ -252,7 +283,7 @@ export class ReplenishmentService {
   }
   async decide(rawId: string, input: unknown, user: AuthenticatedUser) {
     const id = uuidValue(rawId);
-    const body = bodyObject(input, ['decision', 'managerQuantity', 'reason']);
+    const body = bodyObject(input, ['decision', 'managerQuantity', 'reason', 'unitCost', 'confirmLoss']);
     const decisionStatus = choiceValue(
       body.decision,
       ['ACCEPTED', 'ADJUSTED', 'REJECTED'],
@@ -269,7 +300,7 @@ export class ReplenishmentService {
         ? requiredText(body.reason, 'Adjustment reason', 4000)
         : optionalText(body.reason ?? null, 'Reason', 4000);
     try {
-      return await this.prisma.$transaction(
+      return await serializable(this.prisma,
         async (tx) => {
           const actor = await writeActor(tx, user);
           const scope = resolveLocationScope(actor);
@@ -297,21 +328,25 @@ export class ReplenishmentService {
               'This recommendation already has a decision. Refresh to review it.',
             );
           }
-          return present(
-            await tx.replenishmentRecommendation.update({
+          const current = await currentRecommendation(tx, row.locationId, row.productId);
+          if (current?.id !== row.id)
+            throw new ConflictException('A newer recommendation supersedes this record. Refresh the pending list.');
+          await tx.replenishmentRecommendation.update({
               where: { id },
               data: {
                 decisionStatus,
+                pendingKey: null,
                 managerQuantity,
                 decisionNote,
                 decidedBy: user.id,
                 decidedAt: new Date(),
               },
               include,
-            }),
-          );
+            });
+          if (decisionStatus !== 'REJECTED' && !(decisionStatus === 'ADJUSTED' && managerQuantity?.isZero()))
+            await this.draft(tx, { ...row, decisionStatus, managerQuantity }, body, user);
+          return this.presentPrice(tx, await tx.replenishmentRecommendation.findUniqueOrThrow({ where: { id }, include }));
         },
-        { isolationLevel: 'Serializable' },
       );
     } catch (e) {
       databaseError(e);
@@ -319,7 +354,7 @@ export class ReplenishmentService {
   }
   async purchase(rawId: string, input: unknown, user: AuthenticatedUser) {
     const id = uuidValue(rawId);
-    const body = bodyObject(input, ['unitCost']);
+    const body = bodyObject(input, ['unitCost', 'confirmLoss']);
     try {
       return await this.prisma.$transaction(
         async (tx) => {
@@ -336,6 +371,15 @@ export class ReplenishmentService {
               'Accept or adjust this recommendation before creating a purchase draft.',
             );
           await activeLocation(tx, actor, row.locationId, true);
+          return this.draft(tx, row, body, user);
+        },
+        { isolationLevel: 'Serializable', timeout: 15000 },
+      );
+    } catch (e) {
+      databaseError(e, 'A purchase already exists or the recommendation changed. Refresh to open the linked order.');
+    }
+  }
+  private async draft(tx: Prisma.TransactionClient, row: Row, body: Record<string, unknown>, user: AuthenticatedUser) {
           const config = await tx.storeProduct.findFirst({
             where: {
               locationId: row.locationId,
@@ -359,31 +403,43 @@ export class ReplenishmentService {
             4,
             true,
           );
+          const reference = await purchaseReference(tx, row.productId, row.locationId);
+          const unitCost = body.unitCost ?? (reference ? reference.baseCost.mul(ratio).toDecimalPlaces(2).toFixed() : null);
           return this.purchases.createDraft(
             tx,
             {
               locationId: row.locationId,
               orderedAt: new Date().toISOString(),
-              note: `Đề xuất nhập đã được người quản lý xem xét. Phiên bản ${row.forecast.run.modelVersion}. Dự báo hỗ trợ quyết định; không bảo đảm lượng bán thực tế.`,
+              note: `Đề xuất đã được xem xét. ${row.source === 'STOCK_THRESHOLD' ? 'Dựa trên ngưỡng tồn kho hiện hành; không chạy lại mô hình.' : `Phiên bản ${row.forecast?.run.modelVersion}.`} Giá tham khảo cần kiểm tra khi nhận hàng.`,
+              confirmLoss: body.confirmLoss,
               items: [
                 {
                   productId: row.productId,
                   purchaseQuantity: quantity.toFixed(),
-                  unitCost: body.unitCost,
+                  unitCost,
                 },
               ],
             },
             user,
-            id,
+            row.id,
           );
-        },
-        { isolationLevel: 'Serializable', timeout: 15000 },
-      );
-    } catch (e) {
-      databaseError(
-        e,
-        'A purchase already exists or the recommendation changed. Refresh to open the linked order.',
-      );
-    }
+  }
+  async hideHistory(input: unknown, user: AuthenticatedUser) {
+    const body = bodyObject(input, ['ids', 'all', 'expectedCount']);
+    if (body.all !== true && (!Array.isArray(body.ids) || !body.ids.length || body.ids.length > 1000))
+      throw new BadRequestException('Select between 1 and 1000 history records.');
+    if (body.all === true && (!Number.isInteger(body.expectedCount) || Number(body.expectedCount) < 0))
+      throw new BadRequestException('Confirm the current history count.');
+    const ids = body.all === true ? undefined : [...new Set((body.ids as unknown[]).map(uuidValue))];
+    return serializable(this.prisma, async (tx) => {
+      const actor = await writeActor(tx, user);
+      const locationId = resolveLocationScope(actor);
+      const where: Prisma.ReplenishmentRecommendationWhereInput = { hiddenAt: null,
+        decisionStatus: { not: 'PENDING' }, ...(locationId ? { locationId } : {}), ...(ids ? { id: { in: ids } } : {}) };
+      const count = await tx.replenishmentRecommendation.count({ where });
+      if ((ids && count !== ids.length) || (body.all === true && count !== body.expectedCount))
+        throw new ConflictException('History changed or contains records outside your store. Refresh and confirm again.');
+      return tx.replenishmentRecommendation.updateMany({ where, data: { hiddenAt: new Date() } });
+    });
   }
 }

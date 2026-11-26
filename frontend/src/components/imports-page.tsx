@@ -1,4 +1,5 @@
 'use client';
+import { useSessionState } from '@/lib/use-session-state';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback } from '@/i18n/feedback';
 import { useDynamic } from '@/i18n/dynamic';
@@ -10,7 +11,8 @@ import { FileUp, CheckCircle2, Trash2 } from 'lucide-react';
 import { AdminDialog } from './admin-dialog';
 import { apiRequest } from '@/lib/api';
 import Link from 'next/link';
-import { translateMessage } from '@/lib/error-copy';
+import { localizeImportIssue } from '@/i18n/import-validation';
+import { useLocale } from '@/i18n/provider';
 import type { Page } from '@/lib/catalog';
 
 import { StatusValue } from './status-value';
@@ -19,7 +21,14 @@ type ImportType = keyof typeof c.types;
 type Definitions = {
   types: Record<ImportType, { columns: string[]; required: string[]; instructions: string }>;
 };
+type Counts = { created: number; updated: number; skipped: number };
+type Inspection = { headers: string[]; totalRows: number; samples: string[][]; mapping: string[] };
 type Job = {
+  purchaseMode?: string;
+  resultCounts?: Counts & { purchaseMode?: string };
+  plannedCounts?: Counts;
+  duplicateRows?: number;
+  conflictRows?: number;
   id: string;
   importType: ImportType;
   fileName: string;
@@ -36,15 +45,31 @@ type Job = {
   previewToken?: string;
   sampleRows?: { row: number; values: Record<string, string>; valid: boolean }[];
 };
-type Pick = { key: string; file: File; type: ImportType | 'AUTO'; job?: Job; error?: string };
+type Pick = { key: string; file: File; type: ImportType | 'AUTO'; job?: Job; error?: string; inspect?: Inspection; duplicateMode?: string; purchaseMode?: string };
+
+function downloadCsv(filename: string, rows: (string | number)[][]) {
+  const cell = (value: string | number) => {
+    const raw = String(value);
+    const safe = /^[\s\u0000-\u001f]*[=+@-]|^[\t\r\n]/u.test(raw) ? "'" + raw : raw;
+    return '"' + safe.replaceAll('"', '""') + '"';
+  };
+  const url = URL.createObjectURL(new Blob(['\ufeff', rows.map(r => r.map(cell).join(',')).join('\r\n'), '\r\n'], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function Errors({ errors }: { errors: NonNullable<Job['errorReport']> }) {
-  const { t, errorText } = usePageCopy();
+  const { c, t, errorText } = usePageCopy();
   const [page, setPage] = useState(0);
   const count = Math.ceil(errors.length / 10);
   const current = Math.min(page, count - 1);
   return (
     <div className="import-errors">
+      <button className="secondary-button" onClick={() => downloadCsv('import-errors.csv',
+        [[c.row, c.error], ...errors.map(e => [e.row, errorText(e.error)])])}>{c.exportErrors}</button>
       <div className="admin-table-scroll">
         <table className="admin-table">
           <thead>
@@ -57,7 +82,7 @@ function Errors({ errors }: { errors: NonNullable<Job['errorReport']> }) {
             {errors.slice(current * 10, current * 10 + 10).map((e, i) => (
               <tr key={i}>
                 <td>{e.row || '—'}</td>
-                <td>{errorText(e.error)}</td>
+                <td><Feedback text={errorText(e.error)} /></td>
               </tr>
             ))}
           </tbody>
@@ -91,10 +116,10 @@ export function ImportsPage() {
   const { displayDate } = useFormatters();
   const dynamic = useDynamic();
   const { vi, c, t, statusText, help } = usePageCopy();
-  const [type, setType] = useState<ImportType | 'AUTO'>('AUTO');
+  const [type, setType] = useSessionState<ImportType | 'AUTO'>('type', 'AUTO');
   const [definitions, setDefinitions] = useState<Definitions | null>(null);
   const [history, setHistory] = useState<Page<Job> | null>(null);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useSessionState('history-page', 1);
   const [revision, setRevision] = useState(0);
   const [detail, setDetail] = useState<Job | null>(null);
   const [busy, setBusy] = useState(false);
@@ -159,13 +184,28 @@ export function ImportsPage() {
     }
     setPicks((previous) => [
       ...previous,
-      ...incoming.map((file) => ({ key: crypto.randomUUID(), file, type })),
+      ...incoming.map((file) => ({ key: crypto.randomUUID(), file, type: allowedType })),
     ]);
+  }
+  function patchPick(key: string, patch: Partial<Pick>) {
+    setPicks(items => items.map(p => p.key === key ? { ...p, ...patch } : p));
+  }
+  async function inspect(pick: Pick) {
+    await act(async () => {
+      const form = new FormData();
+      form.set('importType', pick.type);
+      form.set('file', pick.file);
+      const result = await apiRequest<Inspection>('/imports/inspect', { method: 'POST', body: form });
+      patchPick(pick.key, { inspect: { ...result, mapping: result.mapping.map(k => k || '__unmapped') }, error: undefined });
+    });
   }
   async function preview(pick: Pick) {
     const form = new FormData();
     form.set('importType', pick.type);
     form.set('file', pick.file);
+    if (pick.inspect) form.set('mapping', JSON.stringify(pick.inspect.mapping));
+    if (pick.purchaseMode) form.set('purchaseMode', pick.purchaseMode);
+    if (pick.duplicateMode) form.set('duplicateMode', pick.duplicateMode);
     const job = await apiRequest<Job>('/imports/preview', { method: 'POST', body: form }, 45000);
     setPicks((items) =>
       items.map((p) => (p.key === pick.key ? { ...p, job, error: undefined } : p)),
@@ -206,6 +246,7 @@ export function ImportsPage() {
   }
   async function transition(action: 'confirm' | 'cancel' | 'revalidate') {
     if (!detail) return;
+    if (action === 'cancel' && !window.confirm(`${detail.fileName}\n\n${t.cancelPreviewPrompt}`)) return;
     await act(async () => {
       try {
         const job = await apiRequest<Job>(
@@ -235,6 +276,7 @@ export function ImportsPage() {
     });
   }
   async function dismiss(job: Job) {
+    if (!window.confirm(`${job.fileName}\n\n${t.hideJobPrompt}`)) return;
     await act(async () => {
       await apiRequest(`/imports/${job.id}`, { method: 'DELETE' });
       setDetail(null);
@@ -244,18 +286,14 @@ export function ImportsPage() {
     });
   }
   function download() {
-    if (!definitions || type === 'AUTO') return;
-    const url = URL.createObjectURL(
-      new Blob(['\ufeff' + definitions.types[type].columns.join(',') + '\r\n'], {
-        type: 'text/csv;charset=utf-8',
-      }),
-    );
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${type.toLowerCase()}-template.csv`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!definitions || allowedType === 'AUTO') return;
+    const filenames = { PRODUCT: 'products', STORE: 'stores', STORE_PRODUCT: 'store_products', INVENTORY: 'opening_inventory',
+      PURCHASE: 'purchase_orders', SALE: 'historical_sales', EXPENSE: 'costs' };
+    downloadCsv(filenames[allowedType] + '.csv', [definitions.types[allowedType].columns]);
   }
+  const availableTypes = Object.entries(c.types).filter(([key]) => !definitions || key in definitions.types);
+  const expenseOnly = !!definitions && availableTypes.length === 1 && availableTypes[0]?.[0] === 'EXPENSE';
+  const allowedType = expenseOnly ? 'EXPENSE' : availableTypes.some(([key]) => key === type) ? type : 'AUTO';
   const pages = Math.max(1, Math.ceil((history?.total ?? 0) / 20));
   const blocked =
     detail?.status === 'PENDING'
@@ -292,21 +330,22 @@ export function ImportsPage() {
           {t.businessCsvFilesIn} <strong>datasets/chatbot-business</strong>{' '}
           {t.areUsedOnThisPageCsvFiles} <strong>datasets/ai-center</strong> {t.areUsedIn}{' '}
           <Link className="text-button" href="/ai-center">
-            AI Center
+            {vi.sections['ai-center'].label}
           </Link>
           .
         </p>
+        {expenseOnly ? <p>{c.managerScope}</p> : <p>{c.modes} <Link className="text-button" href="/purchases">{c.livePurchases}</Link></p>}
         <div className="admin-filters">
           <div className="form-field">
             <label htmlFor="import-type">{t.detectDataType}</label>
             <select
               id="import-type"
-              value={type}
+              value={allowedType}
               disabled={busy}
               onChange={(e) => setType(e.target.value as ImportType | 'AUTO')}
             >
-              <option value="AUTO">{t.automaticallyDetectFromColumnsRecommended}</option>
-              {Object.entries(c.types).map(([value, label]) => (
+              {!expenseOnly && <option value="AUTO">{t.automaticallyDetectFromColumnsRecommended}</option>}
+              {availableTypes.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
@@ -331,30 +370,26 @@ export function ImportsPage() {
         <p>{t.upTo20FilesPerSelection2}</p>
         <details className="import-help">
           <summary>{t.csvTemplatesAndPrerequisites}</summary>
-          <p>
+          {!expenseOnly && <p>
             {t.createStoresIn}{' '}
             <Link className="text-button" href="/stores">
               {t.store}
-            </Link>
-            {t.categoriesIn}{' '}
-            <Link className="text-button" href="/products/categories">
-              {t.categories}
             </Link>{' '}
             {t.andUnitsIn}{' '}
             <Link className="text-button" href="/products/units">
               {t.unit}
             </Link>
             {t.thenImportProductsBeforeSalesInventoryHistory}
-          </p>
-          {Object.entries(help).map(([key, text]) => (
+          </p>}
+          {Object.entries(help).filter(([key]) => availableTypes.some(([k]) => k === key)).map(([key, text]) => (
             <p key={key}>
-              <strong>{c.types[key as ImportType]}:</strong> {text}
+              <strong>{c.types[key as ImportType]}:</strong> {expenseOnly ? c.managerScope : text}
             </p>
           ))}
-          {type !== 'AUTO' && definitions ? (
+          {allowedType !== 'AUTO' && definitions?.types[allowedType] ? (
             <>
               <p>
-                {t.requiredColumns} {definitions.types[type].required.join(', ')}
+                {t.requiredColumns} {definitions.types[allowedType].required.join(', ')}
               </p>
               <button type="button" className="secondary-button" onClick={download}>
                 {t.downloadCsvTemplate}
@@ -381,6 +416,33 @@ export function ImportsPage() {
                       ? ` · ${dynamic.validationCounts(p.job.validRows ?? 0, p.job.invalidRows ?? 0)}`
                       : ''}
                   </p>
+                  {!p.job && p.inspect && p.type !== 'AUTO' && definitions?.types[p.type] && (
+                    <fieldset className="import-mapping" disabled={busy}>
+                      <legend>{c.mapping}</legend>
+                      <details open>
+                        <summary>{c.rawPreview} · {c.total} {p.inspect.totalRows}</summary>
+                        <div className="admin-table-scroll"><table className="admin-table">
+                          <thead><tr>{p.inspect.headers.map(h => <th key={h}>{h}</th>)}</tr></thead>
+                          <tbody>{p.inspect.samples.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{v}</td>)}</tr>)}</tbody>
+                        </table></div>
+                      </details>
+                      <div className="admin-filters">
+                        {p.inspect.headers.map((header, index) => {
+                          const def = definitions.types[p.type as ImportType];
+                          const options = [...def.columns, ...(p.type === 'PRODUCT' && header === 'category_code' ? ['category_code'] : [])];
+                          return <label className="form-field" key={header}>{header}
+                            <select value={p.inspect!.mapping[index]} onChange={e => {
+                              const mapping = [...p.inspect!.mapping];
+                              mapping[index] = e.target.value;
+                              patchPick(p.key, { inspect: { ...p.inspect!, mapping } });
+                            }}><option value="__unmapped" disabled>{c.chooseField}</option><option value="">{c.ignore}</option>
+                              {options.map(k => <option key={k} value={k}>{c.fields[k as keyof typeof c.fields] ?? k}{def.required.includes(k) ? ' *' : ''}</option>)}
+                            </select>
+                          </label>;
+                        })}
+                      </div>
+                    </fieldset>
+                  )}
                   {p.error && (
                     <p className="form-error">
                       <Feedback text={p.error} />
@@ -390,6 +452,17 @@ export function ImportsPage() {
                 <div className="import-pick-actions">
                   {!p.job && (
                     <>
+                      {p.type !== 'AUTO' && !p.inspect && <button className="secondary-button" disabled={busy} onClick={() => void inspect(p)}>{c.map}</button>}
+                      {p.type === 'PURCHASE' && <label className="form-field">{c.purchaseMode}
+                        <select value={p.purchaseMode ?? 'HISTORICAL'} disabled={busy} onChange={e => patchPick(p.key, { purchaseMode: e.target.value })}>
+                          <option value="HISTORICAL">{c.historicalPurchase}</option><option value="CURRENT_DRAFT">{c.currentDraft}</option>
+                        </select>
+                      </label>}
+                      {['PRODUCT', 'STORE', 'STORE_PRODUCT'].includes(p.type) && <label className="form-field">{c.policy}
+                        <select disabled={busy} value={p.duplicateMode ?? 'CREATE'} onChange={e => patchPick(p.key, { duplicateMode: e.target.value })}>
+                          <option value="CREATE">{c.createOnly}</option><option value="SKIP">{c.skipExisting}</option><option value="UPDATE">{c.updateExisting}</option>
+                        </select>
+                      </label>}
                       <select
                         aria-label={dynamic.fileType(p.file.name)}
                         disabled={busy}
@@ -401,15 +474,15 @@ export function ImportsPage() {
                                 ? {
                                     ...item,
                                     type: e.target.value as Pick['type'],
-                                    error: undefined,
+                                    error: undefined, inspect: undefined, duplicateMode: undefined, purchaseMode: undefined,
                                   }
                                 : item,
                             ),
                           )
                         }
                       >
-                        <option value="AUTO">{t.autoDetect}</option>
-                        {Object.entries(c.types).map(([value, label]) => (
+                        {!expenseOnly && <option value="AUTO">{t.autoDetect}</option>}
+                        {availableTypes.map(([value, label]) => (
                           <option key={value} value={value}>
                             {label}
                           </option>
@@ -441,7 +514,7 @@ export function ImportsPage() {
             <div className="import-toolbar">
               <button
                 className="primary-button"
-                disabled={busy || !definitions || !picks.some((p) => !p.job)}
+                disabled={busy || !definitions || !picks.some((p) => !p.job) || picks.some(p => !p.job && p.type !== 'AUTO' && (!p.inspect || p.inspect.mapping.includes('__unmapped')))}
                 onClick={() => void validatePicks()}
               >
                 <FileUp size={17} />
@@ -593,6 +666,14 @@ export function ImportsPage() {
                 </>
               )}
             </div>
+            {(detail.plannedCounts || (detail.resultCounts?.created != null)) && (() => {
+              const counts = detail.plannedCounts ?? detail.resultCounts!;
+              return <p>{detail.plannedCounts && <strong>{c.planned} · </strong>}
+                {c.createdRecords} {counts.created} · {c.updatedRecords} {counts.updated} · {c.skipped} {counts.skipped}
+                {detail.plannedCounts && <> · {c.duplicates} {detail.duplicateRows} · {c.conflicts} {detail.conflictRows}</>}
+              </p>;
+            })()}
+            {detail.resultCounts?.purchaseMode === 'CURRENT_DRAFT' && <p>{c.currentDraft} · <Link href="/purchases">{c.livePurchases}</Link></p>}
             {blocked && (
               <p className="import-blocked" role="status">
                 {blocked}
@@ -600,18 +681,14 @@ export function ImportsPage() {
             )}
             {detail.status === 'PENDING' && (
               <p>
-                {help[detail.importType]} {c.confirmHint}
+                {detail.purchaseMode === 'CURRENT_DRAFT' ? c.draftHelp : expenseOnly ? c.managerScope : help[detail.importType]} {c.confirmHint}
               </p>
             )}
-            {detail.status === 'PENDING' && !detail.validRows && (
+            {detail.status === 'PENDING' && !detail.validRows && !expenseOnly && (
               <p className="import-reference-links">
                 {t.addMissingRecordsIn}{' '}
                 <Link href="/stores" target="_blank" rel="noreferrer">
                   {t.store}
-                </Link>{' '}
-                ·{' '}
-                <Link href="/products/categories" target="_blank" rel="noreferrer">
-                  {t.categories}
                 </Link>{' '}
                 ·{' '}
                 <Link href="/products/units" target="_blank" rel="noreferrer">
@@ -730,9 +807,11 @@ function usePageCopy() {
           PARTIAL: t.partiallyImported,
           FAILED: t.failed,
         }[job.status] ?? job.status);
-  const errorText = (message: string) => translateMessage(message);
+  const { locale } = useLocale();
+  const errorText = (message: string) => localizeImportIssue(message, locale);
   const help: Record<ImportType, string> = {
-    PRODUCT: t.categoriesAndUnitsMustExistFirstOnly,
+    STORE: c.storeHelp, STORE_PRODUCT: c.assignmentHelp,
+    PRODUCT: t.productImportHelp,
     SALE: t.storesAndProductsMustExistFirstCost,
     INVENTORY: t.activeStoresAndProductsMustExistOnly,
     PURCHASE: t.locationsAndProductsMustExistFirstOnly,

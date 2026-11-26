@@ -1,4 +1,6 @@
 'use client';
+import { useFunctionalCopy } from '@/i18n/functional';
+import { RecordAction } from './record-action';
 import { useFormatters } from '@/i18n/formatters';
 import { useMessages } from '@/i18n/provider';
 import { useState } from 'react';
@@ -9,16 +11,21 @@ import { type Expense } from '@/lib/operations';
 import { formatMoney } from '@/lib/format';
 
 export function ExpensesPage() {
+  const f = useFunctionalCopy();
   const { displayDate } = useFormatters();
   const { o, a } = usePageCopy();
   const [editing, setEditing] = useState<Expense | 'new' | null>(null);
   const [revision, setRevision] = useState(0);
-  const [success, setSuccess] = useState(false);
+  const [success, setSuccess] = useState<'' | 'saved' | 'expenseVoided' | 'expenseArchived'>('');
+  function saved(message: 'saved' | 'expenseVoided' | 'expenseArchived') {
+    setSuccess(message);
+    setRevision((value) => value + 1);
+  }
   return (
     <div className="page-content">
       {success && (
         <p className="form-success" role="status">
-          {o.saved}
+          {success === 'saved' ? o.saved : f[success]}
         </p>
       )}
       <OperationList<Expense>
@@ -26,32 +33,35 @@ export function ExpensesPage() {
         title={o.expenses}
         description={o.expenseDescription}
         revision={revision}
+        defaultStatusLabel={f.activeExpenses}
+        statuses={['ARCHIVED', 'VOIDED']}
         createLabel={o.newExpense}
         onCreate={() => {
-          setSuccess(false);
+          setSuccess('');
           setEditing('new');
         }}
         columns={[o.expenseDate, o.location, o.expenseType, o.amount, o.description, a.actions]}
-        row={(r) => (
-          <>
+        row={(r) => {
+          const name = `${o.expenseTypes[r.expenseType]} · ${displayDate(r.expenseDate)} · ${formatMoney(r.amount)}`;
+          return <>
             <th scope="row">{displayDate(r.expenseDate)}</th>
             <td>{r.location?.name ?? o.company}</td>
             <td>{o.expenseTypes[r.expenseType]}</td>
             <td className="numeric-cell">{formatMoney(r.amount)}</td>
             <td className="operation-description">{r.description ?? a.noValue}</td>
             <td>
-              <button
-                className="text-button"
-                onClick={() => {
-                  setSuccess(false);
-                  setEditing(r);
-                }}
-              >
-                {a.edit}
-              </button>
+              {r.voidedAt ? o.status.VOIDED : <div className="admin-row-actions">
+                <button className="text-button" onClick={() => { setSuccess(''); setEditing(r); }}>
+                  {a.edit}
+                </button>
+                {!r.archivedAt && <RecordAction name={name} path={`/expenses/${r.id}/archive`}
+                  method="POST" action="archive" onSaved={() => saved('expenseArchived')} />}
+                <RecordAction name={name} path={`/expenses/${r.id}`}
+                  method="DELETE" action="voidExpense" onSaved={() => saved('expenseVoided')} />
+              </div>}
             </td>
-          </>
-        )}
+          </>;
+        }}
       />
       {editing && (
         <ExpenseForm
@@ -59,8 +69,7 @@ export function ExpensesPage() {
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
-            setSuccess(true);
-            setRevision(revision + 1);
+            saved('saved');
           }}
         />
       )}

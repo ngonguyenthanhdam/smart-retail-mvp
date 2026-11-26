@@ -40,7 +40,6 @@ Phần này dùng [Nhập dữ liệu](http://localhost:3000/imports). **Sau khi
 | --- | --- |
 | [Cửa hàng](http://localhost:3000/stores) | Tạo 3 cửa hàng đang hoạt động, loại STORE, mã `SYN_STORE_01`, `SYN_STORE_02`, `SYN_STORE_03`; tên lần lượt `Cửa hàng mô phỏng 01`, `Cửa hàng mô phỏng 02`, `Cửa hàng mô phỏng 03` |
 | [Đơn vị](http://localhost:3000/products/units) | Kiểm tra các mã `CAN` (Lon), `KG` (Kilogram), `PCS` (Cái); chỉ tạo mã còn thiếu |
-| [Danh mục](http://localhost:3000/products/categories) | Tạo danh mục đang hoạt động mã `SYN_DEMO`, tên `Sản phẩm mô phỏng` |
 
 Không cần gán nhân viên cho các cửa hàng để ADMIN import và hỏi chatbot. Các mã phải khớp chính xác với CSV. Nếu chúng đã có từ lần thử trước, kiểm tra nội dung cũ trước khi tiếp tục.
 
@@ -48,7 +47,7 @@ Không cần gán nhân viên cho các cửa hàng để ADMIN import và hỏi 
 
 Trang `/imports` cho chọn nhiều file cùng lúc, tối đa 20 file, mỗi file 2 MB/1.000 dòng. Giữ **Tự nhận diện theo cột**, chọn 4 file trong `chatbot-business/` rồi bấm **Kiểm tra và xem trước**. Mỗi file có kết quả riêng; bấm **Xem kết quả / nhập** và xác nhận lần lượt theo thứ tự dưới đây. Việc chọn hoặc kiểm tra file chưa ghi dữ liệu nghiệp vụ.
 
-Nếu nút **Nhập các dòng hợp lệ** bị khóa, thông báo sẽ nêu nguyên nhân: không có dòng hợp lệ, xem trước hết hạn hoặc kết quả chưa rõ. Với lỗi thiếu danh mục/đơn vị/cửa hàng, mở đường dẫn gợi ý, bổ sung cấu hình rồi bấm **Kiểm tra lại**. Sau khi nhập sản phẩm, mở lại kết quả bán hàng/tồn kho để hệ thống kiểm tra lại tham chiếu; không cần chọn lại toàn bộ batch. File sai định dạng có thể bỏ riêng. Sau khi **Hủy nhập**, dùng **Xóa khỏi danh sách** để dọn lịch sử; metadata vẫn được lưu, các lần nhập thành công không bị xóa.
+Nếu nút **Nhập các dòng hợp lệ** bị khóa, thông báo sẽ nêu nguyên nhân: không có dòng hợp lệ, xem trước hết hạn hoặc kết quả chưa rõ. Với lỗi thiếu đơn vị tính, cửa hàng hoặc sản phẩm, mở đường dẫn gợi ý, bổ sung cấu hình rồi bấm **Kiểm tra lại**. Sau khi nhập sản phẩm, mở lại kết quả bán hàng/tồn kho để hệ thống kiểm tra lại tham chiếu; không cần chọn lại toàn bộ batch. File sai định dạng có thể bỏ riêng. Sau khi **Hủy nhập**, dùng **Xóa khỏi danh sách** để dọn lịch sử; metadata vẫn được lưu, các lần nhập thành công không bị xóa.
 
 | Thứ tự | File | Loại import | Kết quả khi nhập đủ |
 | --- | --- | --- | --- |

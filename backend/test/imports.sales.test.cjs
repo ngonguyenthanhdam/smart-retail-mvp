@@ -48,6 +48,8 @@ test('Historical sales preserve stock and source COGS with whole-document reject
     where: { invoiceNumber: validRef },
     include: { items: true },
   });
+  assert.equal(sale.paymentMethod, null);
+  assert.equal(sale.items.length, 2);
   assert.equal(sale.importJobId, preview.body.id);
   assert.equal(sale.subtotal.toString(), '30');
   assert.equal(sale.discountAmount.toString(), '3');

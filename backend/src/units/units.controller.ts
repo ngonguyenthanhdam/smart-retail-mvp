@@ -1,10 +1,13 @@
-import { Body, Controller, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
-import { Roles } from '../auth/auth.decorators';
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
+import type { AuthenticatedUser } from '../auth/auth.types';
+import { CurrentUser, Roles } from '../auth/auth.decorators';
 import { UnitsService } from './units.service';
 @Controller('units')
 @Roles('ADMIN')
 export class UnitsController {
   constructor(private readonly units: UnitsService) {}
+  @Delete(':id')
+  remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) { return this.units.remove(id, user.id); }
   @Get()
   @Header('Cache-Control', 'no-store')
   list(@Query() query: unknown) {

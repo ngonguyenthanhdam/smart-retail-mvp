@@ -1,11 +1,13 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma, type Product } from '../../generated/prisma/client';
 import { booleanValue, uuidValue } from '../common/validation';
+import { confirmLoss, storePriceRisk } from '../common/price-risk';
 
 export function assignmentOptions(body: Record<string, unknown>) {
   if (body.storeIds !== undefined && (!Array.isArray(body.storeIds) || body.storeIds.length > 10000))
     throw new BadRequestException('Store IDs must be an array of at most 10000 stores.');
   return {
+    confirmLoss: confirmLoss(body),
     storeIds: body.storeIds === undefined ? undefined : [...new Set((body.storeIds as unknown[]).map(uuidValue))],
     confirmDiscontinue: body.confirmDiscontinue === undefined ? false : booleanValue(body.confirmDiscontinue),
     applyDefaultsToExisting: body.applyDefaultsToExisting === undefined ? false : booleanValue(body.applyDefaultsToExisting),
@@ -76,7 +78,11 @@ export async function syncAssignments(tx: Prisma.TransactionClient, product: Pro
   });
   await confirmRemainingStock(tx, product.id, removed.flatMap((s) => s.locationId ? [s.locationId] : []), options.confirmDiscontinue);
   await tx.storeProduct.updateMany({ where: { id: { in: removed.map((s) => s.id) } }, data: { isActive: false } });
-  for (const store of stores) await assignAtStore(tx, product, store.id, options.applyDefaultsToExisting);
+  for (const store of stores) {
+    const existing = await tx.storeProduct.findUnique({ where: { locationId_productId: { locationId: store.id, productId: product.id } } });
+    if (!existing || options.applyDefaultsToExisting) await storePriceRisk(tx, product.id, store.id, productDefaults(product).sellingPrice, options.confirmLoss);
+    await assignAtStore(tx, product, store.id, options.applyDefaultsToExisting);
+  }
 }
 
 export async function assignGlobalProducts(tx: Prisma.TransactionClient, locationId: string) {

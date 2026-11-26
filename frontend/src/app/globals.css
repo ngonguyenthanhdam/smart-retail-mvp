@@ -2224,31 +2224,6 @@ h1 {
   font-size: 11px;
   color: #a3ad97;
 }
-.category-chips {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 17px 0 20px;
-  scrollbar-width: thin;
-}
-.category-chips button {
-  flex-shrink: 0;
-  padding: 9px 13px;
-  border: 1px solid #e0e4d7;
-  border-radius: 20px;
-  background: #fffefa;
-  color: #7d8a6d;
-  font-size: 11px;
-}
-.category-chips button.is-active {
-  border-color: #245b43;
-  background: #245b43;
-  color: #fff;
-}
-.category-chips span {
-  margin-left: 5px;
-  color: #bfd1b6;
-}
 .pos-product-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));

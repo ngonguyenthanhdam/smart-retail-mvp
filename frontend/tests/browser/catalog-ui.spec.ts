@@ -1,9 +1,32 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mockApi, product, category, unit, storeProduct } from './fixtures';
+import { mockApi, product, unit, storeProduct } from './fixtures';
+
+test('Only unused units offer deletion and a new reference is explained in the confirmation dialog', async ({ page }) => {
+  await mockApi(page);
+  const used = { ...unit, name: 'Referenced unit', canDelete: false };
+  const unused = { ...unit, id: 'new-unit', name: 'Spare unit', canDelete: true };
+  await page.route(url => url.port === '3001' && url.pathname === '/units', route =>
+    route.fulfill({ json: { items: [used, unused], page: 1, pageSize: 20, total: 2 } }));
+  await page.route(url => url.port === '3001' && url.pathname === '/units/new-unit', route => {
+    if (route.request().method() !== 'DELETE') return route.fallback();
+    return route.fulfill({ status: 409, json: { code: 'RECORD_IN_USE', message: 'This record must be retained for reference.' } });
+  });
+  await page.goto('/products/units');
+  await english(page);
+  const linkedRow = page.getByRole('row').filter({ hasText: used.name });
+  await expect(linkedRow.getByRole('button', { name: 'Delete' })).toHaveCount(0);
+  await expect(linkedRow).toContainText('Used by a product.');
+  await page.getByRole('row').filter({ hasText: unused.name }).getByRole('button', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading')).toContainText(unused.name);
+  await dialog.getByRole('button', { name: 'Confirm delete' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('This record is in use and must be retained for reference.');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('row').filter({ hasText: unused.name })).toBeVisible();
+});
 
 const screens = [
   { route: '/products', endpoint: '/products', record: product },
-  { route: '/products/categories', endpoint: '/categories', record: category },
   { route: '/products/units', endpoint: '/units', record: unit },
   { route: '/products/store-settings', endpoint: '/store-products', record: storeProduct },
 ];
@@ -77,13 +100,13 @@ test('Catalog mobile filters preserve query and pagination; grid preserves produ
   const toggle = page.getByRole('button', { name: 'Filters', exact: true });
   await toggle.click();
   await page.locator('#products-search').fill('coffee');
-  await page.locator('#products-category').selectOption(category.id);
+  await expect(page.locator('#products-category')).toHaveCount(0);
   await page.locator('#products-status').selectOption('inactive');
   await page.getByRole('button', { name: 'Apply filters', exact: true }).click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await expect(toggle).toBeFocused();
   await expect.poll(() => requests.at(-1)?.searchParams.get('search')).toBe('coffee');
-  expect(requests.at(-1)?.searchParams.get('categoryId')).toBe(category.id);
+  expect(requests.at(-1)?.searchParams.has('categoryId')).toBe(false);
   expect(requests.at(-1)?.searchParams.get('status')).toBe('inactive');
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expect.poll(() => requests.at(-1)?.searchParams.get('page')).toBe('2');
@@ -125,35 +148,6 @@ for (const { route, endpoint, record } of screens) {
   });
 }
 
-test('Category create validation and deactivate confirmation keep payloads and focus', async ({ page }) => {
-  const api = await mockApi(page);
-  await page.goto('/products/categories');
-  await english(page);
-  await page.getByRole('button', { name: 'Add category', exact: true }).click();
-  let dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
-  expect(api.writes).toHaveLength(0);
-  await expect(dialog.locator('#category-code')).toBeFocused();
-  await dialog.locator('#category-code').fill('NEW');
-  await dialog.locator('#category-name').fill('New category');
-  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  expect(api.writes[0]).toEqual({ path: '/categories', body: { code: 'NEW', name: 'New category', parentId: null, isActive: true } });
-  await expect(page.getByRole('status')).toContainText('Changes saved.');
-  await page.getByRole('button', { name: `Edit ${category.name}`, exact: true }).click();
-  dialog = page.getByRole('dialog');
-  await dialog.locator('#category-status').selectOption('false');
-  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
-  await expect(dialog.getByRole('heading', { name: 'Deactivate category?' })).toBeVisible();
-  expect(api.writes).toHaveLength(1);
-  await dialog.getByRole('button', { name: 'Back', exact: true }).click();
-  await expect(dialog.locator('#category-status')).toHaveValue('false');
-  await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Deactivate', exact: true }).click();
-  await expect(dialog).toHaveCount(0);
-  expect(api.writes[1]).toEqual({ path: `/categories/${category.id}`, body: { code: category.code, name: category.name, parentId: null, isActive: false } });
-});
-
 test('Unit edit retains symbol, fraction flag and draft across VI/EN', async ({ page }) => {
   const api = await mockApi(page);
   await page.goto('/products/units');
@@ -178,10 +172,8 @@ for (const role of ['STORE_MANAGER', 'STAFF']) {
     await expect(page.locator('.catalog-nav a')).toHaveCount(1);
     await expect(page.locator('.page-heading > button')).toHaveCount(0);
     await expect(page.getByRole('button', { name: `Edit ${product.name}`, exact: true })).toHaveCount(role === 'STAFF' ? 0 : 1);
-    for (const denied of ['/products/categories', '/products/units']) {
-      await page.goto(denied);
-      await expect(page).toHaveURL(new RegExp(`${role === 'STAFF' ? '/sales' : '/dashboard'}$`));
-    }
+    await page.goto('/products/units');
+    await expect(page).toHaveURL(new RegExp(`${role === 'STAFF' ? '/sales' : '/dashboard'}$`));
     expect(api.writes).toEqual([]);
   });
 }

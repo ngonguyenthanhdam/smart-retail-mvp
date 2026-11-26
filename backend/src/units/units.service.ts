@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
+import { deletionOptions, removeUnused } from '../common/unused-master';
 import { PrismaService } from '../database/prisma.service';
 import { databaseError } from '../common/database-errors';
 import {
@@ -27,6 +28,8 @@ function parse(input: unknown, partial: boolean) {
 @Injectable()
 export class UnitsService {
   constructor(private readonly prisma: PrismaService) {}
+  remove(id: string, actorId: string) { return removeUnused(this.prisma, 'units', id, actorId); }
+
   async list(input: unknown) {
     const { search, page, pageSize } = listQuery(input);
     const where: Prisma.UnitWhereInput = search
@@ -48,7 +51,7 @@ export class UnitsService {
       ],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
-    return { items, total, page, pageSize };
+    return { items: await deletionOptions(this.prisma, 'units', items), total, page, pageSize };
   }
   async create(input: unknown) {
     const data = parse(input, false);

@@ -1,15 +1,15 @@
 import type { DictionaryShape } from '../types';
 export const vi = {
   'ai-center': {
-    label: 'AI Center',
+    label: 'Trung tâm AI',
     description: 'Dữ liệu, huấn luyện và trợ lý kinh doanh.',
   },
   dashboard: {
     label: 'Tổng quan',
-    description: 'Bức tranh kinh doanh của cửa hàng.',
+    description: 'Theo dõi doanh thu, chi phí và tồn kho.',
   },
   stores: {
-    label: 'Cửa hàng & kho',
+    label: 'Cửa hàng và kho',
     description: 'Quản lý địa điểm kinh doanh.',
   },
   users: {
@@ -38,7 +38,7 @@ export const vi = {
   },
   imports: {
     label: 'Nhập dữ liệu',
-    description: 'Nhập lịch sử từ tệp CSV hoặc Excel.',
+    description: 'Nhập dữ liệu từ tệp CSV hoặc Excel.',
   },
   forecasts: {
     label: 'Dự báo bán hàng',
@@ -63,11 +63,11 @@ export const en = {
     description: 'A shared view of your stores, stock, and performance.',
   },
   stores: {
-    label: 'Stores',
+    label: 'Stores & warehouse',
     description: 'One place for your central warehouse and store locations.',
   },
   users: {
-    label: 'Users',
+    label: 'Staff',
     description: 'Manage accounts and store access.',
   },
   products: {
@@ -95,7 +95,7 @@ export const en = {
     description: 'Bring existing retail records into your workspace.',
   },
   forecasts: {
-    label: 'AI Forecast',
+    label: 'Sales forecasts',
     description: 'Plan ahead with demand forecasts for each store and product.',
   },
   replenishment: {
@@ -103,7 +103,7 @@ export const en = {
     description: 'Review stock recommendations and plan the next purchase.',
   },
   alerts: {
-    label: 'Alerts',
+    label: 'Inventory alerts',
     description: 'Keep inventory risks visible across your stores.',
   },
 } satisfies DictionaryShape<typeof vi>;

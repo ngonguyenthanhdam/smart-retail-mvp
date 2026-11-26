@@ -72,7 +72,6 @@
 .retail-ui .workspace-design .pos-product.is-selected { border-color: var(--ds-primary); }
 .retail-ui .workspace-design .pos-product-info > strong { font-size: var(--rs-text-section); font-weight: var(--ds-label-strong-weight); }
 .retail-ui .workspace-design :is(.pos-product-info small, .product-sku, .stock-label, .cart-line-content > p, .checkout-note) { font-size: var(--rs-text-sm); }
-.retail-ui .workspace-design .category-chips button { min-height: var(--rs-control-height); border-radius: var(--rs-radius-sm); font-size: var(--rs-text-control); }
 .retail-ui .workspace-design .product-add { background: var(--ds-accent-surface); }
 .retail-ui .workspace-design .pos-cart-heading { padding: var(--ds-card-padding); }
 .retail-ui .workspace-design .cart-line h3 { font-size: var(--rs-text-control); font-weight: var(--ds-label-strong-weight); }
@@ -148,7 +147,7 @@
   .retail-ui .workspace-design :is(.ai-section, .planning-card, .decision-summary-item, .report-section-heading, .page-stat-strip, .forecast-steps) { padding: var(--rs-space-4); }
   .retail-ui .workspace-design :is(.operation-line, .ai-result-filters, .ai-fields) { grid-template-columns: minmax(0, 1fr); }
   .retail-ui .workspace-design :is(.ai-icon-button, .ai-chat-actions .ai-icon-button, .ai-send, .cart-line-end .icon-button) { width: var(--rs-touch-height); height: var(--rs-touch-height); }
-  .retail-ui .workspace-design :is(.category-chips button, .ai-tools-button, .ai-tools-menu button, .ai-suggestions button, .ai-workspace-nav a) { min-height: var(--rs-touch-height); }
+  .retail-ui .workspace-design :is(.ai-tools-button, .ai-tools-menu button, .ai-suggestions button, .ai-workspace-nav a) { min-height: var(--rs-touch-height); }
   .retail-ui .workspace-design :is(.forecast-run-picker select, .chart-product-picker select, .pos-store-select select, .cart-discount, .pos-search input, .ai-section select, .ai-section input:not([type='checkbox']):not([type='radio']), .ai-section textarea) { min-height: var(--rs-touch-height); font-size: 16px; }
   .retail-ui .workspace-design .quantity-control { height: var(--rs-touch-height); }
   .retail-ui .workspace-design .quantity-control :is(input, button) { height: 42px; }

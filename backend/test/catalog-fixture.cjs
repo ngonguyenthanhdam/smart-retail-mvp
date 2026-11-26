@@ -33,6 +33,9 @@ async function catalogFixture(t) {
   };
   t.after(async () => {
     try {
+      const payments = await prisma.momoPayment.findMany({ where: { userId: { in: ids.user } }, select: { saleId: true } });
+      ids.sale.push(...payments.flatMap(p => p.saleId ? [p.saleId] : []));
+      await prisma.momoPayment.deleteMany({ where: { userId: { in: ids.user } } });
       await prisma.aiChatMessage.deleteMany({ where: { session: { ownerId: { in: ids.user } } } });
       await prisma.aiChatSession.deleteMany({ where: { ownerId: { in: ids.user } } });
       await prisma.aiAuditEvent.deleteMany({ where: { actorId: { in: ids.user } } });
@@ -213,17 +216,18 @@ async function catalogFixture(t) {
     if (response.status !== 200) throw new Error('Fixture login failed.');
     cookies[role] = response.headers.get('set-cookie').split(';')[0];
   }
-  const upload = async (type, data, name = 'data.csv', cookie = cookies.ADMIN) => {
+  const upload = async (type, data, name = 'data.csv', cookie = cookies.ADMIN, options = {}, endpoint = 'preview') => {
     const form = new FormData();
     form.set('importType', type);
+    for (const [key, value] of Object.entries(options)) form.set(key, typeof value === 'string' ? value : JSON.stringify(value));
     form.set('file', new Blob([data]), name);
-    const response = await fetch(`${base}/imports/preview`, {
+    const response = await fetch(`${base}/imports/${endpoint}`, {
       method: 'POST',
       headers: { Origin: process.env.FRONTEND_ORIGIN, Cookie: cookie },
       body: form,
     });
     const body = await response.json();
-    if (response.status === 201 && !ids.importJob.includes(body.id)) ids.importJob.push(body.id);
+    if (response.status === 201 && body.id && !ids.importJob.includes(body.id)) ids.importJob.push(body.id);
     return { status: response.status, body };
   };
   return { prisma, request, fixture, create, code, ids, cookies, storeA, storeB, upload, app };

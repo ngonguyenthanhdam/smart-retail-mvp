@@ -5,7 +5,6 @@ import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
 import { LocationsModule } from './locations/locations.module';
 import { UsersModule } from './users/users.module';
-import { CategoriesModule } from './categories/categories.module';
 import { UnitsModule } from './units/units.module';
 import { ProductsModule } from './products/products.module';
 import { StoreProductsModule } from './store-products/store-products.module';
@@ -31,7 +30,6 @@ import { AiCenterModule } from './ai-center/ai-center.module';
     AuthModule,
     LocationsModule,
     UsersModule,
-    CategoriesModule,
     UnitsModule,
     ProductsModule,
     StoreProductsModule,

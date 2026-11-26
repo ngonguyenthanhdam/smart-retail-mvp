@@ -1,4 +1,5 @@
 'use client';
+import { useSessionState } from '@/lib/use-session-state';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback } from '@/i18n/feedback';
 import { useMessages } from '@/i18n/provider';
@@ -75,9 +76,9 @@ export function DashboardPage() {
     const today = localDate();
     return { from: shiftDate(today, -29), to: today, locationId: '' };
   });
-  const [draft, setDraft] = useState(initial);
-  const [filters, setFilters] = useState(initial);
-  const [preset, setPreset] = useState('30');
+  const [draft, setDraft] = useSessionState('draft-filters', initial);
+  const [filters, setFilters] = useSessionState('filters', initial);
+  const [preset, setPreset] = useSessionState('date-preset', '30');
   const [data, setData] = useState<Dashboard | null>(null);
   const [stores, setStores] = useState<Location[]>([]);
   const [error, setError] = useState('');
@@ -263,7 +264,7 @@ export function DashboardPage() {
             </div>
             {admin ? (
               <div className={`${styles.field} ${styles.storeField}`}>
-                <label htmlFor="report-store">{vi.operations.location}</label>
+                <label htmlFor="report-store">{vi.catalog.store}</label>
                 <select
                   id="report-store"
                   value={draft.locationId}
@@ -545,7 +546,7 @@ export function DashboardPage() {
                       <table className={`${styles.table} ${styles.storesTable}`}>
                         <thead>
                           <tr>
-                            {[vi.operations.location, c.revenue, c.quantity, c.grossProfit].map(
+                            {[vi.catalog.store, c.revenue, c.quantity, c.grossProfit].map(
                               (label) => (
                                 <th key={label} scope="col">
                                   {label}

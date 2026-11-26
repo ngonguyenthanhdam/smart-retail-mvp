@@ -1,5 +1,6 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
+import { deletionOptions, removeUnused } from '../common/unused-master';
 import { PrismaService } from '../database/prisma.service';
 import { databaseError, serializable } from '../common/database-errors';
 import { assignGlobalProducts } from '../store-products/assignment';
@@ -22,6 +23,8 @@ const locationSelect = {
 @Injectable()
 export class LocationsService {
   constructor(private readonly prisma: PrismaService) {}
+
+  remove(id: string, actorId: string) { return removeUnused(this.prisma, 'locations', id, actorId); }
 
   async list(input: unknown) {
     const { search, status, type, page, pageSize } = locationQuery(input);
@@ -58,7 +61,7 @@ export class LocationsService {
       ],
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
-    return { items, total, page, pageSize };
+    return { items: await deletionOptions(this.prisma, 'locations', items), total, page, pageSize };
   }
 
   async detail(rawId: string) {
@@ -98,7 +101,6 @@ export class LocationsService {
     try {
       return await serializable(this.prisma,
         async (tx) => {
-          await this.requireSingleWarehouse(tx, data.locationType, data.isActive);
           const location = await tx.location.create({
             data: { ...data, createdAt: new Date() },
             select: locationSelect,

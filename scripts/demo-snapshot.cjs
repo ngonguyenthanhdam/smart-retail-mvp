@@ -26,8 +26,15 @@ const columns = Object.fromEntries(Object.entries({
   sales_history_coverage: 'id location_id product_id period_start period_end source note confirmed_by created_at',
   inventory_alerts: 'id location_id product_id demand_forecast_id inventory_lot_id alert_type severity message status detected_at resolved_at',
 }).map(([table, names]) => [table, names.split(' ')]));
+const functionalDefaults = {
+  inventory_lots: { opening_balance_at: null },
+  replenishment_recommendations: { source: 'FORECAST', pending_key: null, evaluation_key: null, created_at: null, hidden_at: null },
+  purchase_order_items: { cost_pending: false },
+  expenses: { archived_at: null, voided_at: null, import_reference: null },
+};
+for (const [table, defaults] of Object.entries(functionalDefaults)) columns[table].push(...Object.keys(defaults));
 const excluded = ['ai_datasets', 'ai_dataset_files', 'ai_training_jobs', 'ai_deployments',
-  'ai_chat_sessions', 'ai_chat_messages', 'ai_audit_events'];
+  'ai_chat_sessions', 'ai_chat_messages', 'ai_audit_events', 'momo_payments', 'payment_reservations'];
 const userReferences = ['created_by', 'requested_by', 'decided_by', 'confirmed_by'];
 const jsonColumns = new Set(['metrics', 'daily_predictions', 'error_report']);
 const snapshotFile = path.join(root, 'datasets/demo/snapshot.json');
@@ -136,7 +143,7 @@ function sanitize(data, accounts) {
     r.lot_number = lots.get(key);
   }
   copy.sales.forEach((r, i) => { r.invoice_number = `DEMO-SALE-${String(i + 1).padStart(5, '0')}`; r.client_request_id = null; r.request_hash = null; });
-  copy.expenses.forEach((r) => { r.description = null; });
+  copy.expenses.forEach((r) => { r.description = null; r.import_reference = null; });
   copy.sales_history_coverage.forEach((r) => { r.note = 'Lịch sử giả lập đã ẩn danh để khôi phục demo.'; });
   copy.inventory_alerts.forEach((r) => { r.message = 'Cảnh báo tồn kho từ dữ liệu demo.'; });
   return { version: 1, accounts: users, tables: copy };
@@ -171,13 +178,35 @@ function validate(snapshot) {
 function load() {
   const bytes = fs.readFileSync(snapshotFile), manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
   assert.equal(sha(bytes), manifest.sha256, 'Snapshot checksum mismatch.');
-  assert.equal(textHash(path.join(backend, 'prisma/schema.prisma')), manifest.schemaSha256, 'Schema changed; review and regenerate the snapshot package.');
-  assert.deepEqual(migrations(), manifest.migrations, 'Migration package differs from this snapshot.');
+  const schemaHash = textHash(path.join(backend, 'prisma/schema.prisma'));
+  let missingDefaults = {};
+  if (schemaHash !== manifest.schemaSha256) {
+    const compatibility = JSON.parse(fs.readFileSync(path.join(root, 'datasets/demo/functional-compatibility.json'), 'utf8'));
+    const beforeVoid = manifest.schemaSha256 === compatibility.beforeExpenseVoidSha256;
+    const beforeCsv = manifest.schemaSha256 === compatibility.beforeCsvSha256;
+    assert.ok(beforeCsv || beforeVoid || manifest.schemaSha256 === compatibility.fromSchemaSha256, 'Unreviewed legacy snapshot schema.');
+    assert.equal(schemaHash, compatibility.toSchemaSha256, 'Schema changed; review snapshot compatibility.');
+    const pending = compatibility.additionalMigrations.filter(m => beforeCsv ? m.name >= '20261124010000' : !beforeVoid || m.name >= '20261123010000');
+    assert.deepEqual(migrations(), [...manifest.migrations, ...pending], 'Migration package differs from reviewed compatibility.');
+    missingDefaults = beforeCsv ? { inventory_lots: { opening_balance_at: null }, expenses: { import_reference: null } } : beforeVoid ? { inventory_lots: { opening_balance_at: null }, expenses: { voided_at: null, import_reference: null } } : functionalDefaults;
+  } else assert.deepEqual(migrations(), manifest.migrations, 'Migration package differs from this snapshot.');
   for (const asset of manifest.assets) {
     assert.ok(/^frontend\/public\/assets\/[a-zA-Z0-9_./-]+$/.test(asset.path) && !asset.path.includes('..'));
     assert.equal(sha(fs.readFileSync(path.join(root, asset.path))), asset.sha256, `Missing or changed asset: ${asset.path}`);
   }
-  const snapshot = validate(JSON.parse(bytes));
+  const snapshot = JSON.parse(bytes);
+  for (const [table, defaults] of Object.entries(missingDefaults)) {
+    for (const row of snapshot.tables[table]) {
+      // Bundled data remains unchanged on disk. Only reviewed migration defaults are supplied.
+      for (const [key, value] of Object.entries(defaults)) {
+        assert.ok(!Object.hasOwn(row, key), 'Unexpected legacy column.');
+        row[key] = key === 'created_at'
+          ? (snapshot.tables.demand_forecasts.find((forecast) => forecast.id === row.demand_forecast_id)?.created_at ?? manifest.createdAt)
+          : value;
+      }
+    }
+  }
+  validate(snapshot);
   assert.deepEqual(Object.fromEntries(Object.entries(snapshot.tables).map(([table, rows]) => [table, rows.length])), manifest.counts);
   return snapshot;
 }
@@ -213,12 +242,12 @@ async function emptyTarget(db) {
   const tables = (await db.query("SELECT tablename FROM pg_tables WHERE schemaname='public'")).rows.map((r) => r.tablename);
   for (const table of tables.filter((name) => !['_prisma_migrations','roles','users'].includes(name))) {
     if (Number((await db.query(`SELECT COUNT(*) FROM ${quote(table)}`)).rows[0].count))
-      throw new Error(`Target contains ${table} data. Restore refused; use a new database. No records were changed.`);
+      throw Object.assign(new Error(`Target contains ${table} data. Restore refused; use a new database. No records were changed.`), { code: 'NONEMPTY_DEMO_TARGET' });
   }
   if (tables.includes('users')) {
     const accounts = (await db.query('SELECT r.code,u.is_active,u.deleted_at FROM users u JOIN roles r ON r.id=u.role_id')).rows;
     if (accounts.length > 1 || accounts.some((u) => u.code !== 'ADMIN' || !u.is_active || u.deleted_at))
-      throw new Error('Restore requires an empty database or one active bootstrap ADMIN only. Existing users were preserved.');
+      throw Object.assign(new Error('Restore requires an empty database or one active bootstrap ADMIN only. Existing users were preserved.'), { code: 'NONEMPTY_DEMO_TARGET' });
   }
 }
 async function insertRows(db, table, rows, names) {
@@ -284,7 +313,8 @@ async function restoreSnapshot() {
     await verify(db, snapshot, admin.id);
     for (const table of excluded) assert.equal(Number((await db.query(`SELECT COUNT(*) FROM ${quote(table)}`)).rows[0].count), 0);
     const directory = path.join(root, '.local'); fs.mkdirSync(directory, { recursive: true });
-    const credentialFile = path.join(directory, `demo-accounts-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+    const prefix = config.RETAILSENSE_SANDBOX === 'true' ? 'sandbox-accounts-' : 'demo-accounts-';
+    const credentialFile = path.join(directory, prefix + new Date().toISOString().replace(/[:.]/g, '-') + '.json');
     // Prepare the private credential file before commit; no password is printed or published.
     fs.writeFileSync(credentialFile, JSON.stringify({ note: 'Only valid after a successful demo restore.', accounts: credentials }, null, 2), { flag: 'wx', mode: 0o600 });
     await db.query('COMMIT'); committed = true;

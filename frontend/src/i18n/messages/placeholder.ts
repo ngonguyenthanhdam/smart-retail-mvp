@@ -1,6 +1,6 @@
 import type { DictionaryShape } from '../types';
 export const vi = {
-  status: 'Đang chuẩn bị',
+  status: 'Chưa khả dụng',
   plannedTitle: 'Chức năng dự kiến',
   exploreTitle: 'Khám phá cửa hàng',
   exploreDescription: 'Mở chức năng bạn cần cho công việc hằng ngày.',
@@ -12,8 +12,8 @@ export const vi = {
   note: 'Chức năng này chưa sẵn sàng.',
 } as const;
 export const en = {
-  status: 'Coming soon',
-  plannedTitle: 'Planned for this space',
+  status: 'Unavailable',
+  plannedTitle: 'Planned features',
   exploreTitle: 'Explore the workspace',
   exploreDescription: 'Find the areas that support your day-to-day operations.',
   links: {

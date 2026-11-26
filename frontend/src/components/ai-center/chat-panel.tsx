@@ -77,7 +77,7 @@ function SourceCard({ source }: { source: Source }) {
   const amount = key ? source.rows[0]?.[key] : undefined;
   const monetary = typeof amount === 'string' || typeof amount === 'number' ? Number(amount) : NaN;
   return (
-    <details className={`ai-source ${empty ? 'is-empty' : ''}`}>
+    <details open className={`ai-source ${empty ? 'is-empty' : ''}`}>
       <summary>
         <Database size={13} />
         {sourceTitles[source.tool]?.[locale] ?? source.label}

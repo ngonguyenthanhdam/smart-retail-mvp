@@ -2,9 +2,16 @@ import type { DisplayUnit } from './format';
 export type DecisionStatus = 'PENDING' | 'ACCEPTED' | 'ADJUSTED' | 'REJECTED';
 export type Recommendation = {
   id: string;
+  source?: 'FORECAST' | 'STOCK_THRESHOLD';
+  sellingPrice?: string | null;
+  suggestedUnitCost?: string | null;
+  referenceBaseCost?: string | null;
+  estimatedTotalCost?: string | null;
+  grossDifference?: string | null;
+  priceSource?: { scope: string; location: { name: string } | null; date: string } | null;
   locationId: string;
   productId: string;
-  demandForecastId: string;
+  demandForecastId: string | null;
   currentStockSnapshot: string;
   incomingStockSnapshot: string;
   safetyStockSnapshot: string;
@@ -28,7 +35,7 @@ export type Recommendation = {
     purchaseUnit: DisplayUnit | null;
   };
   forecast: {
-    predictedQuantity: string;
+    predictedQuantity: string | null;
     periodStart: string;
     periodEnd: string;
     createdAt: string;

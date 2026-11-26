@@ -42,7 +42,6 @@ export function LocaleProvider({
       '/login': vi.auth.signIn,
       '/forgot-password': vi.auth.forgotTitle,
       '/reset-password': vi.auth.resetTitle,
-      '/products/categories': vi.catalog.categories,
       '/products/units': vi.catalog.units,
       '/products/store-settings': vi.catalog.storeProducts,
       '/sales/history': vi.shell.salesHistory,

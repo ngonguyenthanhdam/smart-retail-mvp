@@ -1,4 +1,5 @@
 'use client';
+import { useSessionState } from '@/lib/use-session-state';
 import { ProductImage } from './product-image';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback } from '@/i18n/feedback';
@@ -24,11 +25,11 @@ export function StoreProductsPage() {
   const { user } = useAuth();
   const admin = user?.role === 'ADMIN';
   const canEdit = user?.role !== 'STAFF';
-  const [view, setView] = useState<'grid' | 'table'>('table');
+  const [view, setView] = useSessionState<'grid' | 'table'>('view', 'table');
   const [stores, setStores] = useState<Location[] | null>(null);
-  const [store, setStore] = useState('');
+  const [store, setStore] = useSessionState('store', '');
   const locationId = admin ? store : (user?.locationId ?? '');
-  const [query, setQuery] = useState({ search: '', status: 'all', page: 1 });
+  const [query, setQuery] = useSessionState(`filters:${store}`, { search: '', status: 'all', page: 1 });
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<Page<StoreProduct> | null>(null);
   const [error, setError] = useState('');
@@ -48,7 +49,7 @@ export function StoreProductsPage() {
         if (!abort.signal.aborted) setError(catalogError(e));
       });
     return () => abort.abort();
-  }, [admin, revision]);
+  }, [admin, revision, setStore]);
   useEffect(() => {
     if (!locationId) return;
     const abort = new AbortController();
@@ -107,6 +108,7 @@ export function StoreProductsPage() {
       <section className="admin-card" aria-label={c.storeProducts}>
         <FilterPanel>
           <form
+            key={store}
             className="admin-filters"
             onSubmit={(e) => {
               e.preventDefault();
@@ -131,7 +133,6 @@ export function StoreProductsPage() {
                     setData(null);
                     setError('');
                     setSuccess(false);
-                    setQuery({ ...query, page: 1 });
                   }}
                 >
                   <option value="">{c.selectStore}</option>
@@ -153,12 +154,12 @@ export function StoreProductsPage() {
                 type="search"
                 maxLength={150}
                 placeholder={c.productSearch}
-              />
+               defaultValue={query.search} />
             </div>
             {canEdit && (
               <div className="form-field">
                 <label htmlFor="store-product-filter">{a.status}</label>
-                <select id="store-product-filter" name="status">
+                <select id="store-product-filter" name="status" defaultValue={query.status} >
                   <option value="all">{a.allStatuses}</option>
                   <option value="active">{a.active}</option>
                   <option value="inactive">{a.inactive}</option>
@@ -224,7 +225,6 @@ export function StoreProductsPage() {
                     <thead>
                       <tr>
                         <th>{c.product}</th>
-                        <th>{c.category}</th>
                         <th className="numeric-cell">{c.sellingPrice}</th>
                         <th className="numeric-cell">{c.safetyStock}</th>
                         <th className="numeric-cell">{c.minStock}</th>
@@ -243,7 +243,6 @@ export function StoreProductsPage() {
                               {row.product.baseUnit?.symbol ?? row.product.baseUnit?.code}
                             </span>
                           </th>
-                          <td>{row.product.category?.name ?? a.noValue}</td>
                           <td className="numeric-cell">{formatMoney(row.sellingPrice)}</td>
                           <td className="numeric-cell">
                             {formatQuantityWithUnit(row.safetyStock, row.product.baseUnit)}

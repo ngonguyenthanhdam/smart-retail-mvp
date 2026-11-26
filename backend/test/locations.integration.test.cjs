@@ -231,7 +231,7 @@ test('Location administration and store access boundaries', { timeout: 90_000 },
         first.total,
         await prisma.location.count({ where: { id: { in: locationIds }, deletedAt: null } }),
       );
-      for (const item of first.items) assert.deepEqual(Object.keys(item).sort(), safeKeys);
+      for (const item of first.items) assert.deepEqual(Object.keys(item).sort(), [...safeKeys, 'canDelete'].sort());
       const secondResponse = await request(`/locations?search=${namespace}&page=2&pageSize=2`, {
         cookie: adminCookie,
       });
@@ -388,7 +388,7 @@ test('Location administration and store access boundaries', { timeout: 90_000 },
   });
 
   await t.test(
-    'Missing or soft-deleted locations cannot be read or updated, and no delete endpoint exists',
+    'Missing or soft-deleted locations cannot be read or updated, and a referenced store cannot be deleted',
     async () => {
       for (const id of [randomUUID(), deletedStore.id]) {
         assert.equal((await request(`/locations/${id}`, { cookie: adminCookie })).status, 404);
@@ -397,7 +397,7 @@ test('Location administration and store access boundaries', { timeout: 90_000 },
       assert.equal(
         (await request(`/locations/${storeA.id}`, { method: 'DELETE', cookie: adminCookie }))
           .status,
-        404,
+        409,
       );
       assert.equal(
         (await prisma.location.findUniqueOrThrow({ where: { id: deletedStore.id } })).name,
@@ -452,7 +452,23 @@ test('Location administration and store access boundaries', { timeout: 90_000 },
   );
 
   await t.test(
-    'Only one active central warehouse can be created or activated while inactive warehouses are allowed',
+    'New locations default to STORE and cannot be created as a central warehouse',
+    async () => {
+      const body = validLocation();
+      delete body.locationType;
+      const created = await createLocation(body);
+      assert.equal(created.response.status, 201);
+      assert.equal(created.result.locationType, 'STORE');
+      for (const isActive of [true, false]) {
+        const input = validLocation({ locationType: 'CENTRAL_WAREHOUSE', isActive });
+        assert.equal((await createLocation(input)).response.status, 400);
+        assert.equal(await prisma.location.count({ where: { code: input.code } }), 0);
+      }
+    },
+  );
+
+  await t.test(
+    'Existing central warehouses remain readable and editable with the same activation rules',
     async () => {
       assert.equal(
         await prisma.location.count({
@@ -461,45 +477,42 @@ test('Location administration and store access boundaries', { timeout: 90_000 },
         0,
         'The isolated test database must have no leftover active warehouse before this scenario.',
       );
-      const first = await createLocation(validLocation({ locationType: 'CENTRAL_WAREHOUSE' }));
-      assert.equal(first.response.status, 201);
-      assert.equal(first.result.locationType, 'CENTRAL_WAREHOUSE');
-      const second = await createLocation(validLocation({ locationType: 'CENTRAL_WAREHOUSE' }));
-      assert.equal(second.response.status, 409);
-      const inactive = await createLocation(
-        validLocation({ locationType: 'CENTRAL_WAREHOUSE', isActive: false }),
-      );
-      assert.equal(inactive.response.status, 201);
-      assert.equal((await updateLocation(inactive.result.id, { isActive: true })).status, 409);
+      const first = await createFixtureLocation({ locationType: 'CENTRAL_WAREHOUSE', isActive: true });
+      const inactive = await createFixtureLocation({ locationType: 'CENTRAL_WAREHOUSE', isActive: false });
+      const detail = await request(`/locations/${first.id}`, { cookie: adminCookie });
+      assert.equal(detail.status, 200);
+      assert.equal((await detail.json()).locationType, 'CENTRAL_WAREHOUSE');
+      assert.equal((await updateLocation(inactive.id, { isActive: true })).status, 409);
       assert.equal(
         (await updateLocation(storeB.id, { locationType: 'CENTRAL_WAREHOUSE' })).status,
         409,
       );
-      assert.equal(
-        (await updateLocation(first.result.id, { name: 'Central Warehouse Updated' })).status,
-        200,
-      );
-      assert.equal((await updateLocation(first.result.id, { isActive: false })).status, 200);
-      assert.equal((await updateLocation(inactive.result.id, { isActive: true })).status, 200);
-      assert.equal((await updateLocation(inactive.result.id, { isActive: false })).status, 200);
+      const updated = await updateLocation(first.id, { name: 'Central Warehouse Updated' });
+      assert.equal(updated.status, 200);
+      assert.equal((await updated.json()).locationType, 'CENTRAL_WAREHOUSE');
+      assert.equal((await updateLocation(first.id, { isActive: false })).status, 200);
+      assert.equal((await updateLocation(inactive.id, { isActive: true })).status, 200);
+      assert.equal((await updateLocation(inactive.id, { isActive: false })).status, 200);
     },
   );
 
   await t.test(
-    'Concurrent central warehouse creation preserves the single active warehouse invariant',
+    'Concurrent activation of existing warehouses preserves the single active warehouse invariant',
     async () => {
+      const first = await createFixtureLocation({ locationType: 'CENTRAL_WAREHOUSE', isActive: false });
+      const second = await createFixtureLocation({ locationType: 'CENTRAL_WAREHOUSE', isActive: false });
       const results = await Promise.all([
-        createLocation(validLocation({ locationType: 'CENTRAL_WAREHOUSE' })),
-        createLocation(validLocation({ locationType: 'CENTRAL_WAREHOUSE' })),
+        updateLocation(first.id, { isActive: true }),
+        updateLocation(second.id, { isActive: true }),
       ]);
-      assert.deepEqual(results.map(({ response }) => response.status).sort(), [201, 409]);
+      assert.deepEqual(results.map(({ status }) => status).sort(), [200, 409]);
       assert.equal(
         await prisma.location.count({
           where: { locationType: 'CENTRAL_WAREHOUSE', isActive: true, deletedAt: null },
         }),
         1,
       );
-      const winner = results.find(({ response }) => response.status === 201).result;
+      const winner = await results.find(({ status }) => status === 200).json();
       assert.equal((await updateLocation(winner.id, { isActive: false })).status, 200);
     },
   );

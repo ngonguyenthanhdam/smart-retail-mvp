@@ -19,25 +19,25 @@ export const vi = {
     v2: string | number | null | undefined,
   ) => `Đang tải ${v0}/${v1}: ${v2}`,
   uploadValidated: (v0: string | number | null | undefined) =>
-    `Đã tải lên ${v0} file · Kiểm tra đạt. Xác nhận để chuyển sang huấn luyện.`,
+    `Đã tải lên ${v0} tệp · Kiểm tra đạt. Xác nhận để chuyển sang huấn luyện.`,
   uploadReview: (v0: string | number | null | undefined, v1: string | number | null | undefined) =>
-    `Đã tải lên ${v0} file · ${v1}. Mở quản lý file bên dưới.`,
-  manageFiles: (v0: string | number | null | undefined) => `Quản lý ${v0} file & kiểm tra dữ liệu`,
+    `Đã tải lên ${v0} tệp · ${v1}. Mở quản lý tệp bên dưới.`,
+  manageFiles: (v0: string | number | null | undefined) => `Quản lý ${v0} tệp & kiểm tra dữ liệu`,
   calendarNote: (
     v0: string | number | null | undefined,
     v1: string | number | null | undefined,
     v2: string | number | null | undefined,
   ) =>
-    `Toàn bộ dataset ${v0} (không lọc theo chuỗi/mô hình/test) · ${v1} → ${v2}. Màu đậm: bán nhiều; ô nhạt: lượng bằng 0.`,
+    `Bộ dữ liệu ${v0} trước khi lọc theo chuỗi, mô hình hoặc kỳ kiểm tra · ${v1} → ${v2}. Ô đậm biểu thị lượng bán cao. Ô nhạt biểu thị lượng bán bằng 0.`,
   calendarLabel: (v0: string | number | null | undefined) => `Lịch bán hàng ${v0}`,
   salesQuantity: (v0: string | number | null | undefined) => `Lượng bán (${v0})`,
   densityNote: (v0: string | number | null | undefined, v1: string | number | null | undefined) =>
-    `Histogram hai chiều · ${v0} điểm test mẫu · ${v1}. Ô đậm chứa nhiều điểm; gần đường chéo là dự báo sát thực tế.`,
+    `Biểu đồ mật độ hai chiều · ${v0} điểm mẫu trong tập kiểm tra · ${v1}. Ô đậm chứa nhiều điểm; gần đường chéo là dự báo sát thực tế.`,
   maeHelp: (v0: string | number | null | undefined) => `Sai lệch trung bình, đơn vị ${v0}.`,
   rmseHelp: (v0: string | number | null | undefined) => `Nhạy với sai lệch lớn, đơn vị ${v0}.`,
   actualForecast: (v0: string | number | null | undefined) => `Thực tế và dự báo · ${v0}`,
   wapeHelp: (v0: string | number | null | undefined, v1: string | number | null | undefined) =>
-    `WAPE · test ${v0} ngày · toàn bộ chuỗi ${v1}. Thấp hơn tốt hơn.`,
+    `WAPE · kỳ kiểm tra ${v0} ngày · toàn bộ chuỗi ${v1}. Thấp hơn tốt hơn.`,
   lowerBetter: (v0: string | number | null | undefined, v1: string | number | null | undefined) =>
     `${v0}: ${v1} — thấp hơn tốt hơn`,
   errorNote: (
@@ -50,14 +50,14 @@ export const vi = {
     v1: string | number | null | undefined,
     v2: string | number | null | undefined,
   ) =>
-    `Pearson · toàn bộ ${v0} dòng train đủ lịch sử ${v1} · đến ${v2}. Không phụ thuộc mô hình/cửa sổ test; không chứng minh quan hệ nhân quả.`,
+    `Pearson · toàn bộ ${v0} dòng huấn luyện đủ lịch sử ${v1} · đến ${v2}. Không phụ thuộc mô hình hoặc kỳ kiểm tra; không chứng minh quan hệ nhân quả.`,
   missingHelp: (v0: string | number | null | undefined) =>
-    `Toàn bộ tập train ${v0}. Lag/rolling thiếu ở đầu chuỗi do chưa đủ lịch sử, không phải lỗi CSV. Không tự điền 0; không áp dụng bộ lọc mô hình/cửa sổ test.`,
+    `Toàn bộ tập huấn luyện ${v0}. Lag/rolling thiếu ở đầu chuỗi do chưa đủ lịch sử, không phải lỗi CSV. Không tự điền 0; không áp dụng bộ lọc mô hình hoặc kỳ kiểm tra.`,
   requiredHistory: (
     v0: string | number | null | undefined,
     v1: string | number | null | undefined,
     v2: string | number | null | undefined,
-  ) => `Dataset có ${v0} ngày cho chuỗi ngắn nhất; chế độ này cần ${v1} ngày. ${v2}`,
+  ) => `Bộ dữ liệu có ${v0} ngày cho chuỗi ngắn nhất; chế độ này cần ${v1} ngày. ${v2}`,
   dailyHistory: (v0: string | number | null | undefined) =>
     `Lịch sử và lượng bán dự kiến mỗi ngày của ${v0}`,
   eligibleHistory: (

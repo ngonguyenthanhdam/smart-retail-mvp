@@ -179,10 +179,9 @@ test(
         }
       },
     );
-    await t.test('Manager and staff require a single active nondeleted STORE', async () => {
+    await t.test('Manager and staff may have no store or one active nondeleted STORE', async () => {
       for (const role of ['STORE_MANAGER', 'STAFF']) {
         for (const locationId of [
-          null,
           warehouse.id,
           inactiveStore.id,
           deletedStore.id,
@@ -190,16 +189,42 @@ test(
         ]) {
           assert.equal((await create(values({ role, locationId }))).response.status, 400);
         }
+        assert.equal((await create(values({ role, locationId: null }))).response.status, 201);
       }
       assert.equal(
         (await create(values({ role: 'STAFF', locationId: null, isActive: false }))).response
           .status,
-        400,
+        201,
       );
-      assert.equal(
-        (await create(values({ role: 'ADMIN', locationId: inactiveStore.id }))).response.status,
-        400,
-      );
+    });
+    await t.test('ADMIN scope has no store and role changes do not inherit an old ADMIN store', async () => {
+      for (const locationId of [storeA.id, warehouse.id]) {
+        const created = await create(values({ role: 'ADMIN', locationId }));
+        assert.equal(created.response.status, 400);
+        assert.equal(created.result.code, 'ADMIN_STORE_ASSIGNMENT');
+        assert.equal((await patch(newAdmin.id, { locationId })).status, 400);
+        assert.equal((await patch(newStaff.id, { role: 'ADMIN', locationId })).status, 400);
+      }
+      const legacy = await fixtureUser('ADMIN', storeA.id);
+      const edited = await patch(legacy.id, { fullName: 'Legacy administrator' });
+      assert.equal(edited.status, 200);
+      assert.equal((await edited.json()).locationId, storeA.id);
+      const demoted = await patch(legacy.id, { role: 'STORE_MANAGER' });
+      assert.equal(demoted.status, 200);
+      assert.equal((await demoted.json()).locationId, null);
+      assert.equal((await login(legacy)).status, 401);
+    });
+    await t.test('Manager and staff creation and editing only accept a single locationId', async () => {
+      for (const [role, id] of [['STORE_MANAGER', newManager.id], ['STAFF', newStaff.id]]) {
+        for (const assignment of [
+          { locationId: [storeA.id, storeB.id] },
+          { locationIds: [storeA.id, storeB.id] },
+        ]) {
+          assert.equal((await create(values({ role, ...assignment }))).response.status, 400);
+          assert.equal((await patch(id, assignment)).status, 400);
+        }
+        assert.equal((await prisma.user.findUniqueOrThrow({ where: { id } })).locationId, storeA.id);
+      }
     });
     await t.test(
       'Duplicate identifiers and cross-column login collisions return conflict',
@@ -270,8 +295,10 @@ test(
         assert.equal(res.status, 200);
         const first = await res.json();
         assert.equal(first.items.length, 1);
-        assert.equal(first.total, 2);
-        assertSafe(first.items[0]);
+        assert.equal(first.total, 3);
+        const { canDelete, ...accountFields } = first.items[0];
+        assert.equal(typeof canDelete, 'boolean');
+        assertSafe(accountFields);
         const second = await (
           await request(
             `/users?search=${prefix}&role=STAFF&status=active&pageSize=1&page=2`,
@@ -344,8 +371,8 @@ test(
         assert.equal(list.total, 0);
         assert.equal((await patch(randomUUID(), { fullName: 'Missing' })).status, 404);
         assert.equal(
-          (await request(`/users/${staff.id}`, 'DELETE', undefined, adminCookie)).status,
-          404,
+          (await request(`/users/${admin.id}`, 'DELETE', undefined, adminCookie)).status,
+          409,
         );
       },
     );
@@ -380,7 +407,7 @@ test(
       'Invalid role/location changes cannot be saved and role promotion may clear the store',
       async () => {
         for (const role of ['STORE_MANAGER', 'STAFF']) {
-          assert.equal((await patch(newAdmin.id, { role })).status, 400);
+          assert.equal((await patch(newAdmin.id, { role })).status, 200);
           assert.equal((await patch(newAdmin.id, { role, locationId: warehouse.id })).status, 400);
         }
         assert.equal(
@@ -394,7 +421,7 @@ test(
           (await patch(newAdmin.id, { role: 'STAFF', locationId: storeA.id })).status,
           200,
         );
-        assert.equal((await patch(newAdmin.id, { locationId: null })).status, 400);
+        assert.equal((await patch(newAdmin.id, { locationId: null })).status, 200);
       },
     );
     await t.test(
