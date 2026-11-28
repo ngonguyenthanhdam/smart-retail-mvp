@@ -1,4 +1,24 @@
-# RetailSense — Báo cáo nghiệm thu hồi quy Task 01–05
+# RetailSense — Nghiệm thu bán hàng và thanh toán
+
+## ZaloPay Sandbox ngày 28/11/2026
+
+Bản ứng dụng `5b697b8` đã chạy bằng `Start-SmartRetail.bat`. Chrome mở được POS, chuyển qua đăng nhập khi chưa xác thực. API quầy ZaloPay trả HTTP 401 cho phiên chưa đăng nhập. Hai đường dẫn MoMo cũ cho register và IPN trả HTTP 404.
+
+| Ca kiểm tra | Môi trường và kết quả |
+| --- | --- |
+| Tạo QR và hủy | Chrome, PostgreSQL demo và ZaloPay Sandbox thật. Quầy giữ một đơn vị hàng cho đơn 7.500 ₫. Đóng popup có xác nhận. Sau khi mở lại và chọn Hủy, lịch sử báo Đã hủy, hết giữ hàng, giỏ còn nguyên, số hóa đơn và doanh thu giữ nguyên. |
+| Mất mạng, reload, hết hạn | Ngắt mạng trong Chrome lúc đang chờ. Sau khi nối mạng và reload, mã đơn giữ nguyên. Bộ đếm giảm và giao dịch chuyển sang Hết hạn sau 5 phút. Database giữ nguyên 441 hóa đơn, tổng tồn 885, doanh thu 958.509.850 ₫. |
+| Tiền mặt | Bán một đơn vị giá 7.500 ₫ trên cùng bản demo. Số hóa đơn tăng một, tồn giảm một và doanh thu tăng 7.500 ₫. |
+| Xác nhận thành công sát hạn | Kiểm thử tích hợp dùng Query Order mô phỏng trả kết quả thành công sau hạn cục bộ. Xử lý lặp vẫn chỉ trừ tồn một lần, hóa đơn có cờ Sandbox, doanh thu báo cáo giữ nguyên. Chrome đã kiểm tra màn hình tự mở hóa đơn sau khi đóng popup. |
+| Android | Hai lần xác nhận bằng ví Sandbox trên điện thoại, gồm thanh toán ngay và thanh toán sát hạn, dành cho người vận hành thực hiện sau. [Các bước và tiêu chí nghiệm thu](PORTABLE_SETUP_GUIDE.md#nghiệm-thu-bằng-điện-thoại) |
+
+**Hồi quy tự động.** 277 kiểm thử backend, 17 kiểm thử đơn vị frontend, 168 kiểm thử trình duyệt và 43 kiểm thử ML đạt. Bộ backend dùng PostgreSQL QA riêng. Các bài Playwright hồi quy dùng API fixture. Phiên POS nghiệm thu hủy và hết hạn dùng API ZaloPay thật.
+
+**Đóng gói và cấu hình.** Git chỉ chứa các mẫu `.env.example`. Đã quét các file ứng viên và đối chiếu 41 file JavaScript, CSS và tài nguyên khác trong build frontend với khóa ký và JWT secret của máy nghiệm thu. Các chỗ còn nhắc MoMo thuộc migration, tương thích dữ liệu bán cũ, nhập/lọc phương thức lịch sử, tên database demo của máy cài cũ, tài liệu và kiểm thử.
+
+**Cài từ checkout mới.** Đã clone commit local vào thư mục trống trên cùng máy Windows. Setup tải và kiểm tra các runtime, cài phụ thuộc từ lockfile, tạo PostgreSQL riêng trên cổng 5433, áp dụng 25 migration và build ứng dụng. Restore Demo xác minh 17 bảng nghiệp vụ. Sau một lần điền cấu hình trong backend/.env, Chrome đăng nhập bằng STAFF mới, tạo QR 7.500 ₫ từ Sandbox thật và hủy đơn thành công. Hai dịch vụ web của checkout kiểm thử dùng cổng riêng để website thường tiếp tục phục vụ tại localhost:3000.
+
+## Báo cáo Task 01–05 ngày 25/11/2026
 
 **Kết luận ngày 25/11/2026.** Báo cáo này ghi nhận phiên bản trước khi gỡ cổng MoMo. Phiên bản được kiểm tra ngày đó đạt **509/509 bài kiểm thử** trên môi trường QA. Có một lỗi hồi quy giữa lịch sử nhập CSV và điều kiện xóa cửa hàng. Bản sửa đã vượt qua ca tái hiện và toàn bộ bộ kiểm thử backend. Dữ liệu của 29 bảng ứng dụng trùng khớp trước và sau QA.
 
