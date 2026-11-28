@@ -8,18 +8,19 @@ export async function consumeStock(
   product: { id: string; name: string; trackExpiry: boolean | null },
   quantity: Prisma.Decimal,
   today: Date,
-  reserveFor?: string,
+  hold?: { reserveFor: string; captureFor?: never } | { captureFor: string; reserveFor?: never },
 ) {
   const lots = await tx.inventoryLot.findMany({
     where: {
       locationId,
       productId: product.id,
+      ...(hold?.captureFor ? { reservations: { some: { paymentId: hold.captureFor } } } : {}),
       quantityOnHand: { gt: 0 },
       ...(product.trackExpiry
         ? { expiryDate: { gte: today } }
         : { OR: [{ expiryDate: null }, { expiryDate: { gte: today } }] }),
     },
-    include: { reservations: { select: { quantity: true } } },
+    include: { reservations: { select: { quantity: true, paymentId: true } } },
     orderBy: [
       ...(product.trackExpiry ? [{ expiryDate: 'asc' as const }] : []),
       { receivedDate: 'asc' },
@@ -28,9 +29,13 @@ export async function consumeStock(
   });
   const freeLots = lots.map((lot) => ({
     ...lot,
-    free: lot.reservations.reduce((n, hold) => n.sub(hold.quantity), lot.quantityOnHand),
+    free: hold?.captureFor
+      ? lot.reservations.find(r => r.paymentId === hold.captureFor)!.quantity
+      : lot.reservations.reduce((n, hold) => n.sub(hold.quantity), lot.quantityOnHand),
   }));
   const available = freeLots.reduce((sum, lot) => sum.add(lot.free), new Prisma.Decimal(0));
+  if (hold?.captureFor && !available.equals(quantity))
+    throw new ConflictException('Stock hold requires review.');
   if (available.lessThan(quantity))
     throw new ConflictException({
       code: 'INSUFFICIENT_STOCK',
@@ -42,9 +47,9 @@ export async function consumeStock(
     if (remaining.isZero()) break;
     if (lot.free.lte(0)) continue;
     const consumed = Prisma.Decimal.min(remaining, lot.free);
-    if (reserveFor) {
+    if (hold?.reserveFor) {
       await tx.paymentReservation.create({
-        data: { paymentId: reserveFor, lotId: lot.id, quantity: consumed },
+        data: { paymentId: hold.reserveFor, lotId: lot.id, quantity: consumed },
       });
       remaining = remaining.sub(consumed);
       continue;

@@ -305,7 +305,7 @@ try {
     if ($ProjectRoot.StartsWith('\\')) {
         throw 'Extract the project to a local disk before running setup.'
     }
-    foreach ($required in @('backend/package-lock.json', 'frontend/package-lock.json', 'ml-service/requirements-training.txt', '.env.example','backend/.env.momo-sandbox.example','datasets/demo/manifest.json')) {
+    foreach ($required in @('backend/package-lock.json', 'frontend/package-lock.json', 'ml-service/requirements-training.txt', '.env.example','datasets/demo/manifest.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot $required))) {
             throw "Missing $required. Download/extract the complete repository."
         }

@@ -14,7 +14,7 @@ async function setupSandbox() {
   try {
     await db.query("SELECT pg_advisory_lock(hashtext('retailsense-sandbox-setup'))");
     const state = (await db.query("SELECT current_database() AS name, to_regclass('public._prisma_migrations') IS NOT NULL AS initialized")).rows[0];
-    if (state.name !== 'retailsense_momo_sandbox') throw new Error('Unexpected database target.');
+    if (state.name !== new URL(config.DATABASE_URL).pathname.slice(1)) throw new Error('Unexpected database target.');
     let seed = true;
     try { await emptyTarget(db); } catch (error) {
       if (error.code !== 'NONEMPTY_DEMO_TARGET') throw error;

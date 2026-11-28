@@ -10,7 +10,17 @@ Forecast screens display approximate quantities (whole counted units, one decima
 
 ### Chạy POS Sandbox trên Windows
 
-Trên Windows 10/11 x64 Intel/AMD, clone repository rồi chạy `Setup-SmartRetail.bat` trong thư mục gốc. Setup cài các runtime, áp dụng Prisma migrations và chuẩn bị hai database. `Start-SmartRetail.bat` mở môi trường thường. **`Start-SmartRetail-Sandbox.bat`** mở website thử nghiệm tại `http://127.0.0.1:3100` với database `retailsense_momo_sandbox`. Lần đầu, Sandbox lấy danh mục, giá, tồn và tài khoản từ snapshot demo đã làm sạch. Lấy tài khoản STAFF từ `.local/sandbox-accounts-*.json` của chính máy đó. Mở quầy bán hàng để thanh toán tiền mặt hoặc MoMo khi đã cấu hình khóa và IPN Sandbox. [Cài đặt, đăng nhập và xử lý lỗi](docs/PORTABLE_SETUP_GUIDE.md) · [Điều kiện sử dụng MoMo](docs/MOMO_PAYMENT_INTEGRATION.md)
+Trên Windows 10/11 x64 Intel/AMD, clone repository rồi chạy `Setup-SmartRetail.bat` trong thư mục gốc. Setup cài các runtime, áp dụng Prisma migrations và chuẩn bị hai database. `Start-SmartRetail.bat` mở môi trường thường. **`Start-SmartRetail-Sandbox.bat`** mở website thử nghiệm tại `http://127.0.0.1:3100` với database `retailsense_sandbox`. Lần đầu, Sandbox lấy danh mục, giá, tồn và tài khoản từ snapshot demo đã làm sạch. Lấy tài khoản STAFF từ `.local/sandbox-accounts-*.json` của chính máy đó. Mở quầy bán hàng để thanh toán tiền mặt. [Cài đặt, đăng nhập và xử lý lỗi](docs/PORTABLE_SETUP_GUIDE.md)
+
+### Thanh toán ZaloPay Sandbox tại quầy
+
+Trên máy mới, chạy `Setup-SmartRetail.bat` rồi `Restore-Demo.bat` để có tài khoản STAFF và hàng mẫu trên database đồ án. [Cài đặt và nghiệm thu bằng điện thoại](docs/PORTABLE_SETUP_GUIDE.md#zalopay-sandbox-trên-website-thường)
+
+Trên máy đã cấu hình, chạy `Start-SmartRetail.bat`, đăng nhập bằng tài khoản **STAFF**, mở **Bán hàng**, thêm sản phẩm còn tồn, chọn **ZaloPay Sandbox** rồi bấm **Hoàn tất bán hàng**. Quét QR trong popup bằng ví thử nghiệm Android có số dư Sandbox. QR có hiệu lực 5 phút. [Cài đặt và nạp số dư cho ví thử nghiệm](https://docs.zalopay.vn/vi/docs/developer-tools/test-instructions/test-wallets/)
+
+Khi cài trên máy khác, điền `ZALOPAY_APP_ID` và `ZALOPAY_KEY1` vào `backend/.env` từ bộ khóa mẫu của ZaloPay. Đặt `ZALOPAY_SANDBOX_DATABASE` bằng đúng tên PostgreSQL phục vụ đồ án (ví dụ `retailsense`), chạy `npm run prisma:migrate` trong `backend` rồi khởi động lại RetailSense. Backend ký yêu cầu và gọi Create, Query và Cancel tại Sandbox. [Cấu hình dùng thử chính thức](https://github.com/zalopay-samples/quickstart-payment-gateway/blob/main/next.config.js)
+
+POS giữ hàng khi tạo QR. Nếu đóng popup, quầy yêu cầu xác nhận và backend tiếp tục kiểm tra. Nếu hủy hoặc hết hạn, backend xác minh với ZaloPay rồi giải phóng hàng và giữ giỏ. Khi có kết quả thành công khớp số tiền, POS tạo một hóa đơn thử nghiệm và trừ tồn một lần. Lịch sử bán hàng hiển thị hóa đơn và các lần giao dịch ZaloPay. Báo cáo doanh thu và dữ liệu bán dùng cho dự báo loại trừ hóa đơn Sandbox.
 
 ```text
 Next.js frontend → NestJS backend → PostgreSQL
@@ -47,7 +57,7 @@ start-dev.ps1       Launcher checks and service consoles
 
 ### Clone và khôi phục đầy đủ bản demo trên máy khác
 
-Repository chứa source, Prisma schema, **18 migrations**, model suy luận đã đóng gói, toàn bộ `frontend/public/assets/` và [snapshot demo đã ẩn danh](datasets/demo/README.md). Snapshot giữ số liệu và quan hệ của **4 cửa hàng, 20 sản phẩm, 441 hóa đơn/3.287 dòng bán hàng, 3 phiếu nhập/3 lô tồn kho, 5 lần dự báo/143 kết quả, 66 đề xuất và 36 cảnh báo**. Ngày giao dịch và số liệu được giữ nguyên; đây là dữ liệu giả lập đã được chủ dự án xác nhận.
+Repository chứa source, Prisma schema, **25 migrations**, model suy luận đã đóng gói, toàn bộ `frontend/public/assets/` và [snapshot demo đã ẩn danh](datasets/demo/README.md). Snapshot giữ số liệu và quan hệ của **4 cửa hàng, 20 sản phẩm, 441 hóa đơn/3.287 dòng bán hàng, 3 phiếu nhập/3 lô tồn kho, 5 lần dự báo/143 kết quả, 66 đề xuất và 36 cảnh báo**. Ngày giao dịch và số liệu được giữ nguyên; đây là dữ liệu giả lập đã được chủ dự án xác nhận.
 
 ```sh
 git clone --branch smart-retail-mvp --single-branch https://github.com/ngonguyenthanhdam/smart-retail-mvp.git
@@ -232,7 +242,7 @@ Product base units cannot change after inventory or transaction references exist
 
 Tracked products consume non-expired lots by earliest expiry, then receipt date and ID (FEFO). Other products consume non-expired lots by oldest receipt date and ID (FIFO). A sale may consume multiple lots. COGS is the sum of consumed base quantities multiplied by lot costs, rounded to two decimals per sale line. Historical sale prices and COGS remain fixed. STAFF responses omit costs. An insufficient-stock or concurrent-update response leaves no partial invoice or stock change; refresh before trying again. If a connection fails during completion, check Sales history before retrying.
 
-Purchase drafts may be edited or cancelled; received/cancelled orders are immutable. Receipt rejects already-expired goods and requires dates for tracked products. Completed sales cannot be edited, cancelled or restored to inventory in this release. `VOIDED` is retained only as a database status. No manual stock adjustment, returns, payments, customer management or accounting ledger is included.
+Purchase drafts may be edited or cancelled; received/cancelled orders are immutable. Receipt rejects already-expired goods and requires dates for tracked products. Completed sales cannot be edited, cancelled or restored to inventory in this release. `VOIDED` is retained only as a database status. No manual stock adjustment, returns, customer management or accounting ledger is included.
 
 | Endpoint | Behavior |
 | --- | --- |
@@ -447,7 +457,7 @@ STAFF uses an individual account assigned to one store to view products, prices,
 
 The existing `frontend/public/assets/` contains the retail hero and 12 category illustrations in `assets/products/`; these files are preserved. All product screens use the same explicit `imageKey`/`imagePath` resolver. The ADMIN form can reuse these illustrations or upload and preview a PNG, JPEG or WebP (5 MB / 16 megapixels maximum). Files are decoded and validated; original bytes are stored under backend `.local/product-images` by default, served through an authenticated API and shared by the product's stores. Optional `PRODUCT_UPLOAD_DIR` selects another persistent directory; back it up together with the database. Missing/unavailable images leave the image area blank, without a placeholder icon. No extra frontend image directories or user-supplied image collection are required.
 
-Promotion campaigns, payment-provider integration, receipt printing and returns/void-with-restock are not part of this upgrade. The existing AI Center chatbot remains available.
+Promotion campaigns, receipt printing and returns/void-with-restock are not part of this upgrade. The existing AI Center chatbot remains available.
 
 ### Offline data preparation and EDA
 

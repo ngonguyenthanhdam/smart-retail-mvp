@@ -295,13 +295,12 @@ export async function mockApi(
         });
       return reply(route, { id: 'saved', ...route.request().postDataJSON() });
     }
+    if (endpoint === '/payments/zalopay/register') return reply(route, { enabled: false, active: null });
     if (endpoint === '/locations') return reply(route, list([store]));
     if (endpoint === '/locations/' + store.id) return reply(route, store);
     if (endpoint === '/products') return reply(route, list([product]));
     if (endpoint === '/products/' + product.id) return reply(route, product);
     if (endpoint === '/units') return reply(route, list([unit]));
-    if (endpoint === '/payments/momo/register') return reply(route, { enabled: false, active: null });
-    if (endpoint === '/payments/momo/review') return reply(route, []);
     if (endpoint === '/store-products') return reply(route, list([storeProduct]));
     if (endpoint === '/inventory')
       return reply(route, {

@@ -9,10 +9,10 @@ export const vi = {
     DEFAULT_PRICE_REQUIRED: 'Bổ sung giá bán mặc định lớn hơn 0 trước khi gán sản phẩm cho cửa hàng.',
     STOCK_REMAINS_CONFIRMATION_REQUIRED: 'Sản phẩm còn tồn kho. Xác nhận ngừng bán để tiếp tục; tồn kho và lịch sử được giữ nguyên.',
     ...forecastsVi.errors,
+    OPEN_PAYMENT: 'Quầy có giao dịch đang chờ xử lý.',
     INSUFFICIENT_STOCK:
       'Không đủ hàng còn hạn để bán. Kiểm tra tồn khả dụng và điều chỉnh số lượng.',
     STOCK_CHANGED: 'Tồn kho vừa thay đổi. Kiểm tra lại giỏ hàng rồi thử lại.',
-    OPEN_MOMO_PAYMENT: 'Hãy mở lại giao dịch MoMo đang chờ tại quầy bán hàng.',
     INVALID_DISCOUNT: 'Giảm giá phải từ 0 đến tổng tiền hàng.',
     STAFF_DISCOUNT_FORBIDDEN: 'Nhân viên không có quyền tự giảm giá. Liên hệ quản lý cửa hàng.',
     DISCOUNT_NOT_ALLOWED: 'Nhân viên không có quyền tự giảm giá. Liên hệ quản lý cửa hàng.',
@@ -40,13 +40,13 @@ export const en = {
     INVALID_STAFF_STORE: 'Select a valid store for this account.',
     INACTIVE_STAFF_STORE: 'Select an active store for this assignment.',
     ...forecastsEn.errors,
+    OPEN_PAYMENT: 'This register already has an open payment.',
     DEFAULT_PRICE_REQUIRED: 'Set a positive default selling price before assigning the product to a store.',
     STOCK_REMAINS_CONFIRMATION_REQUIRED: 'Stock remains. Confirm discontinuation to continue; inventory and history are preserved.',
     ...{
       INSUFFICIENT_STOCK:
         'There is not enough unexpired stock. Check available stock and adjust the quantity.',
       STOCK_CHANGED: 'Inventory has changed. Review the cart and try again.',
-      OPEN_MOMO_PAYMENT: 'Reopen the pending MoMo transaction at this register.',
       INVALID_DISCOUNT: 'The discount must be between zero and the subtotal.',
       STAFF_DISCOUNT_FORBIDDEN: 'Staff cannot apply discounts. Contact a store manager.',
       DISCOUNT_NOT_ALLOWED: 'Staff cannot apply discounts. Contact a store manager.',

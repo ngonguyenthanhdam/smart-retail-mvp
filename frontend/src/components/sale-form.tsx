@@ -20,11 +20,11 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { usePaymentCopy } from '@/i18n/payments';
-import { MomoDialog, useMomoCheckout, type CheckoutPayload } from './momo-checkout';
 import { AdminDialog } from './admin-dialog';
 import { useAuth } from './auth-provider';
 import { ProductImage } from './product-image';
-import { ApiRequestError } from '@/lib/api';
+import { WalletCheckout, walletPath, type CheckoutPayload, type WalletOrder, type WalletRegister } from './zalopay-checkout';
+import { apiRequest, ApiRequestError } from '@/lib/api';
 import {
   catalogError,
   allOptions,
@@ -72,13 +72,35 @@ export function SaleForm({
   const sending = useRef(false);
   const storageKey = user ? `retailsense:pending-sale:${user.id}` : '';
   const pay = usePaymentCopy();
-  const [method, setMethod] = useState<'CASH' | 'MOMO'>('CASH');
-  const momo = useMomoCheckout(user?.id, (items, value) => {
-    setMethod('MOMO');
-    setLines(items);
-    setDiscount(value);
-  }, onSaved, () => setRevision(value => value + 1));
-  const locked = busy || uncertain || !!momo.intent;
+  const [walletEnabled, setWalletEnabled] = useState(false);
+  const [method, setMethod] = useState('CASH');
+  const [wallet, setWallet] = useState<Payload | null>(null);
+  const [initialOrder, setInitialOrder] = useState<WalletOrder | null>(null);
+  const [walletVisible, setWalletVisible] = useState(true);
+  const walletKey = storageKey + ':zalopay:' + locationId;
+  const locked = busy || uncertain || !!wallet;
+  useEffect(() => {
+    if (!locationId || user?.role !== 'STAFF') return;
+    const abort = new AbortController();
+    async function restore() {
+      try {
+        const state = await apiRequest<WalletRegister>(walletPath+'/register', {signal:abort.signal});
+        if (abort.signal.aborted) return;
+        setWalletEnabled(state.enabled);
+        const raw = sessionStorage.getItem(walletKey);
+        const draft: Payload | null = state.active && state.items ? {
+          locationId, clientRequestId:state.active.id, discountAmount:state.discount ?? '0',
+          expectedTotal:String(state.active.amount), items:state.items,
+        } : raw ? JSON.parse(raw) : null;
+        if (draft && draft.locationId === locationId && Array.isArray(draft.items)) {
+          setInitialOrder(state.active); setWallet(draft); setMethod('ZALOPAY');
+          setLines(draft.items); setDiscount(draft.discountAmount);
+        }
+      } catch { /* Cash is independently available. */ }
+    }
+    void restore();
+    return () => abort.abort();
+  }, [walletKey, locationId, user?.role]);
   useEffect(() => {
     if (!storageKey) return;
 
@@ -205,19 +227,17 @@ export function SaleForm({
         : [...previous, { productId, quantity: String(amount) }],
     );
   }
-  function startMomo() {
-    if (momo.enabled && !locked && ready && validLines && validDiscount)
-      momo.start({ locationId, items: lines, discountAmount: discountValue, expectedTotal: formatCents(total),
-        clientRequestId: crypto.randomUUID() });
-  }
   function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!validLines || !validDiscount) return;
     setError('');
-    if (momo.intent) return momo.show();
-    if (method === 'MOMO') {
-      startMomo();
-      return;
+    if (wallet) { setWalletVisible(true); return; }
+    if (method === 'ZALOPAY' && walletEnabled) {
+      const payload = {locationId, discountAmount:discountValue, items:lines.map(l=>({...l})),
+        clientRequestId:crypto.randomUUID(), expectedTotal:formatCents(total)};
+      try { sessionStorage.setItem(walletKey, JSON.stringify(payload)); }
+      catch {setError(t.theBrowserCannotSaveThePendingTransaction); return;}
+      setWalletVisible(true); setWallet(payload); return;
     }
     setConfirm(true);
   }
@@ -254,7 +274,7 @@ export function SaleForm({
         !(e instanceof ApiRequestError) ||
         e.status >= 500 ||
         (e.status === 409 &&
-          !['PRICE_CHANGED', 'SALE_REQUEST_CONFLICT', 'INSUFFICIENT_STOCK', 'OPEN_MOMO_PAYMENT'].includes(e.code ?? ''));
+          !['PRICE_CHANGED', 'SALE_REQUEST_CONFLICT', 'INSUFFICIENT_STOCK', 'OPEN_PAYMENT'].includes(e.code ?? ''));
       setUncertain(unknown);
       setConfirm(false);
       setError(unknown ? vi.operations.uncertainSale : catalogError(e));
@@ -439,14 +459,6 @@ export function SaleForm({
         )}
         <div className="cart-lines">
           {lines.map((line) => {
-            const frozen = momo.payment?.prices?.find(p => p.productId === line.productId);
-            if (frozen) return <article className="cart-line" key={line.productId}>
-              <div className="cart-line-content">
-                <h3>{frozen.name}</h3>
-                <p>{formatQuantity(line.quantity)} × {formatMoney(frozen.unitPrice)}</p>
-              </div>
-              <strong className="cart-line-end">{formatMoney(frozen.lineTotal)}</strong>
-            </article>;
             const row = setting(line.productId);
             if (!row)
               return (
@@ -465,8 +477,8 @@ export function SaleForm({
                   </button>
                 </p>
               );
-            const invalid = !momo.intent && (Number(line.quantity) > stock(line.productId) ||
-              (!fractional(line.productId) && !Number.isInteger(Number(line.quantity))));
+            const invalid = Number(line.quantity) > stock(line.productId) ||
+              (!fractional(line.productId) && !Number.isInteger(Number(line.quantity)));
             return (
               <article className="cart-line" key={line.productId}>
                 <ProductImage
@@ -548,7 +560,7 @@ export function SaleForm({
           <dl>
             <div>
               <dt>{t.subtotal}</dt>
-              <dd>{formatMoney(momo.payment?.subtotal ?? formatCents(subtotal))}</dd>
+              <dd>{formatMoney(formatCents(subtotal))}</dd>
             </div>
             <div>
               <dt>{t.discount}</dt>
@@ -579,24 +591,18 @@ export function SaleForm({
             </div>
             <div className="cart-grand-total">
               <dt>{t.totalPayment}</dt>
-              <dd>{momo.intent ? formatMoney(momo.intent.expectedTotal) : validDiscount ? formatMoney(formatCents(total)) : '—'}</dd>
+              <dd>{validDiscount ? formatMoney(formatCents(total)) : '—'}</dd>
             </div>
           </dl>
           {!validDiscount && <p className="field-error">{vi.operations.discountInvalid}</p>}
-          <div className="form-field">
-            <label htmlFor="pos-payment-method">{pay.method}</label>
-            <select id="pos-payment-method" value={method} disabled={locked}
-              onChange={e => {
-                const selected = e.target.value as 'CASH' | 'MOMO';
-                setMethod(selected);
-              }}>
+          <label className="form-field">{pay.method}
+            <select value={method} disabled={locked} onChange={e=>setMethod(e.target.value)}>
               <option value="CASH">{pay.cash}</option>
-              <option value="MOMO" disabled={!momo.enabled}>MoMo QR</option>
+              {(walletEnabled || wallet) && <option value="ZALOPAY">ZaloPay Sandbox</option>}
             </select>
-          </div>
-          {method === 'MOMO' && momo.issue && <p className="form-error" role="alert">{momo.issue}</p>}
-          {momo.intent ? (
-            <button type="button" className="primary-button checkout-button" onClick={momo.show}>{pay.resume}</button>
+          </label>
+          {wallet ? (
+            <button className="primary-button checkout-button" type="button" onClick={()=>setWalletVisible(true)}>ZaloPay Sandbox</button>
           ) : uncertain ? (
             <>
               <button
@@ -615,7 +621,7 @@ export function SaleForm({
               className="primary-button checkout-button"
               disabled={busy || !ready || !validLines || !validDiscount}
             >
-              {method === 'MOMO' ? pay.title : t.completeSale} <ArrowRight size={19} />
+              {t.completeSale} <ArrowRight size={19} />
             </button>
           )}
           <p className="checkout-note">
@@ -626,7 +632,10 @@ export function SaleForm({
           </button>
         </div>
       </form>
-      <MomoDialog checkout={momo} store={user?.location?.name} />
+      {wallet && <WalletCheckout payload={wallet} initial={initialOrder} visible={walletVisible}
+        onHide={()=>setWalletVisible(false)}
+        onEnd={()=>{sessionStorage.removeItem(walletKey);setWallet(null);setInitialOrder(null);setRevision(n=>n+1);}}
+        onPaid={sale=>{sessionStorage.removeItem(walletKey);setWallet(null);onSaved(sale);}} />}
       {confirm && (
         <AdminDialog titleId="sale-confirm-title" busy={busy} onClose={() => setConfirm(false)}>
           <div className="confirm-icon">

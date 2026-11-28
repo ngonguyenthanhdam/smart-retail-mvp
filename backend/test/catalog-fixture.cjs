@@ -33,9 +33,9 @@ async function catalogFixture(t) {
   };
   t.after(async () => {
     try {
-      const payments = await prisma.momoPayment.findMany({ where: { userId: { in: ids.user } }, select: { saleId: true } });
+      const payments = await prisma.payment.findMany({ where: { userId: { in: ids.user } }, select: { saleId: true } });
       ids.sale.push(...payments.flatMap(p => p.saleId ? [p.saleId] : []));
-      await prisma.momoPayment.deleteMany({ where: { userId: { in: ids.user } } });
+      await prisma.payment.deleteMany({ where: { userId: { in: ids.user } } });
       await prisma.aiChatMessage.deleteMany({ where: { session: { ownerId: { in: ids.user } } } });
       await prisma.aiChatSession.deleteMany({ where: { ownerId: { in: ids.user } } });
       await prisma.aiAuditEvent.deleteMany({ where: { actorId: { in: ids.user } } });

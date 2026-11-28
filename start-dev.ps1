@@ -117,11 +117,11 @@ function Test-ServiceHealth($Entry) {
 
 function Start-ServiceConsole($Entry) {
     if (Test-Listening $Entry.Port) {
-        if ($Sandbox) {
+        if ($Entry.Name -ne 'Mailpit' -or $Sandbox) {
             $lock = Open-LaunchLock $Entry.Name
             if ($null -ne $lock) {
                 $lock.Dispose()
-                throw "Sandbox port $($Entry.Port) belongs to another process or checkout."
+                throw "Port $($Entry.Port) is in use outside this launcher. Close that service or use its checkout."
             }
         }
         Write-Host "[SKIP] $($Entry.Title) already has a listener on port $($Entry.Port); checking health."
@@ -176,7 +176,7 @@ if ($Service) {
         else {
             Use-ProjectNode $ProjectRoot
             if ($Sandbox -and $Service -eq 'Backend') {
-                & node.exe (Join-Path $ProjectRoot 'scripts/start-momo-sandbox.cjs')
+                & node.exe (Join-Path $ProjectRoot 'scripts/start-sandbox.cjs')
                 exit $LASTEXITCODE
             }
             if ($Sandbox -and $Service -eq 'Frontend') {
@@ -190,7 +190,6 @@ if ($Service) {
                 foreach ($key in $configuration.Keys) {
                     [Environment]::SetEnvironmentVariable($key, $configuration[$key], 'Process')
                 }
-                $env:RETAILSENSE_POS_DEMO = 'true'
             }
             else {
                 $env:NODE_ENV = $null

@@ -202,7 +202,7 @@ export class BusinessTools {
           lastDate = range._max.expenseDate?.toISOString().slice(0, 10) ?? null;
         } else {
           const range = await this.db.sale.aggregate({
-            where: { ...scopeQuery, status: 'COMPLETED' },
+            where: { ...scopeQuery, status: 'COMPLETED', isSandbox: false },
             _min: { soldAt: true },
             _max: { soldAt: true },
           });

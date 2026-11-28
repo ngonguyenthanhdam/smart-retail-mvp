@@ -48,7 +48,7 @@ export class ReportsService {
       throw new BadRequestException('Select an existing store.');
     const start = new Date(from.getTime() - 7 * 3600000);
     const end = new Date(to.getTime() + 17 * 3600000);
-    const sales = Prisma.sql`s.status = 'COMPLETED' AND s.sold_at >= ${start} AND s.sold_at < ${end} ${locationId ? Prisma.sql`AND s.location_id = ${locationId}::uuid` : Prisma.empty}`;
+    const sales = Prisma.sql`s.status = 'COMPLETED' AND NOT s.is_sandbox AND s.sold_at >= ${start} AND s.sold_at < ${end} ${locationId ? Prisma.sql`AND s.location_id = ${locationId}::uuid` : Prisma.empty}`;
     const expenses = Prisma.sql`e.voided_at IS NULL AND e.expense_date >= ${from}::date AND e.expense_date <= ${to}::date ${locationId ? Prisma.sql`AND e.location_id = ${locationId}::uuid` : Prisma.empty}`;
     const lotScope = locationId
       ? Prisma.sql`AND l.location_id = ${locationId}::uuid`
@@ -112,10 +112,10 @@ export class ReportsService {
         if (user.role === 'ADMIN') {
           const stores = await tx.$queryRaw<StoreRow[]>(Prisma.sql`
           WITH totals AS (SELECT s.location_id, SUM(s.total_amount) AS revenue FROM sales s
-            WHERE s.status = 'COMPLETED' AND s.sold_at >= ${start} AND s.sold_at < ${end} GROUP BY s.location_id),
+            WHERE s.status = 'COMPLETED' AND NOT s.is_sandbox AND s.sold_at >= ${start} AND s.sold_at < ${end} GROUP BY s.location_id),
           lines AS (SELECT s.location_id, SUM(i.quantity) AS quantity, SUM(i.cost_of_goods_sold) AS cogs
             FROM sales s JOIN sale_items i ON i.sale_id = s.id
-            WHERE s.status = 'COMPLETED' AND s.sold_at >= ${start} AND s.sold_at < ${end} GROUP BY s.location_id)
+            WHERE s.status = 'COMPLETED' AND NOT s.is_sandbox AND s.sold_at >= ${start} AND s.sold_at < ${end} GROUP BY s.location_id)
           SELECT loc.id, loc.code, loc.name, COALESCE(t.revenue,0)::text AS revenue, COALESCE(l.cogs,0)::text AS cogs, COALESCE(l.quantity,0)::text AS quantity
           FROM locations loc LEFT JOIN totals t ON t.location_id = loc.id LEFT JOIN lines l ON l.location_id = loc.id
           WHERE loc.location_type = 'STORE' AND loc.deleted_at IS NULL ORDER BY COALESCE(t.revenue,0) DESC, loc.code`);

@@ -93,7 +93,7 @@ export class ForecastHistory {
         FROM sales s JOIN sale_items i ON i.sale_id = s.id
         JOIN store_products sp ON sp.location_id=s.location_id AND sp.product_id=i.product_id
         JOIN products p ON p.id=i.product_id JOIN locations l ON l.id=s.location_id
-        WHERE s.status='COMPLETED' AND sp.is_active AND p.is_active AND p.deleted_at IS NULL
+        WHERE s.status='COMPLETED' AND NOT s.is_sandbox AND sp.is_active AND p.is_active AND p.deleted_at IS NULL
           AND l.is_active AND l.deleted_at IS NULL AND l.location_type='STORE'
           AND (s.sold_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date <= ${origin}::date
           ${locationId ? Prisma.sql`AND s.location_id=${locationId}::uuid` : Prisma.empty}

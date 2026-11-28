@@ -312,4 +312,149 @@ test('Atomic sales, FEFO/FIFO and historical pricing', async (t) => {
     assert.equal(result.body.code, 'PRICE_CHANGED');
     assert.equal(await remaining(l), 3);
   });
+  await t.test('Payment reservations, receipt retries and cash use the same inventory ledger', async t => {
+    const { PaymentLedger } = require('../dist/src/payments/payment-ledger');
+    const ledger = f.app.get(PaymentLedger);
+    const actor = await (await f.request('/auth/me', staff)).json();
+    const p = await product();
+    const held = await lot(p, 3);
+    const body = { ...payload(p, '2'), clientRequestId: randomUUID(), expectedTotal: '20' };
+    const [payment, replay] = await Promise.all([
+      ledger.reserve('ZALOPAY', body, actor), ledger.reserve('ZALOPAY', body, actor),
+    ]);
+    assert.equal(replay.id, payment.id);
+    assert.equal(await remaining(held), 3);
+    assert.equal(await f.prisma.paymentReservation.count({ where: { paymentId: payment.id } }), 1);
+    assert.equal((await sell(body)).body.code, 'SALE_REQUEST_CONFLICT');
+    const earlier = await lot(p, 8, '4', -10);
+    const receipt = { id: payment.id, provider: 'ZALOPAY', amount: 20, transId: randomUUID() };
+    await assert.rejects(ledger.settle({ ...receipt, amount: 19 }));
+    const invoices = await Promise.all([ledger.settle(receipt), ledger.settle(receipt)]);
+    assert.equal(invoices[0], invoices[1]);
+    assert.equal(await remaining(held), 1);
+    assert.equal(await remaining(earlier), 8);
+    assert.equal(await f.prisma.paymentReservation.count({ where: { paymentId: payment.id } }), 0);
+    await assert.rejects(ledger.release('ZALOPAY', payment.id, 'FAILED'));
+
+    const cancelled = await ledger.reserve('ZALOPAY', { ...body, clientRequestId: randomUUID() }, actor);
+    t.after(() => f.prisma.payment.delete({ where: { id: cancelled.id } }));
+    await ledger.release('ZALOPAY', cancelled.id, 'CANCELLED');
+    assert.equal(await f.prisma.paymentReservation.count({ where: { paymentId: cancelled.id } }), 0);
+    assert.equal((await sell(payload(p))).body.paymentMethod, 'CASH');
+    assert.equal(await remaining(earlier), 7);
+    await assert.rejects(ledger.settle({ ...receipt, id: cancelled.id, transId: randomUUID() }));
+    const review = await f.prisma.payment.findUniqueOrThrow({ where: { id: cancelled.id } });
+    assert.ok(review.paidAt);
+    assert.equal(review.status, 'REVIEW_REQUIRED');
+    assert.equal(review.saleId, null);
+  });
+  await t.test('Sandbox orders hold stock, query verified receipts, and isolate demo revenue', async t => {
+    const { ZaloPayGateway } = require('../dist/src/payments/zalopay-gateway');
+    const { ZaloPayService } = require('../dist/src/payments/zalopay.service');
+    const gateway = f.app.get(ZaloPayGateway);
+    const service = f.app.get(ZaloPayService);
+    t.mock.getter(gateway, 'enabled', () => true);
+    t.mock.getter(gateway, 'appId', () => 'mock');
+    const created = t.mock.method(gateway, 'create', async () => ({
+      return_code: 1, sub_return_code: 1, order_url: 'https://sbgateway.zalopay.vn/openinapp?test=1',
+    }));
+    let result;
+    let canCancel = true;
+    t.mock.method(gateway, 'status', async action => action === 'cancel' ?
+      { return_code: canCancel ? 1 : 2, sub_return_code: canCancel ? 0 : -403 } : result);
+    const p = await product(false, '7500');
+    const stock = await lot(p, 4);
+    const endpoint = '/payments/zalopay';
+    const submit = async body => {
+      const r = await f.request(endpoint, staff, 'POST', body);
+      assert.equal(r.status, 201);
+      return r.json();
+    };
+    const make = () => ({ ...payload(p), expectedTotal:'7500',clientRequestId:randomUUID() });
+    const due = async id => {
+      await f.prisma.payment.update({where:{id},data:{nextCheck:new Date(0)}});
+      await service.tick();
+    };
+    const body = make(), pending = await submit(body);
+    assert.ok(pending.qr);
+    assert.equal((await submit(body)).id,pending.id);
+    assert.equal(created.mock.callCount(),1);
+    assert.equal((await f.request(endpoint, manager, 'POST', body)).status,403);
+    assert.equal((await f.request(endpoint+'/'+pending.id, manager)).status,403);
+    assert.equal(await remaining(stock),4);
+    const report = async () => (await (await f.request('/reports/dashboard?locationId='+f.storeA.id,admin)).json()).metrics;
+    const baseline=await report();
+    result={return_code:1,sub_return_code:1,amount:7499,zp_trans_id:'901234567890123456'};
+    await due(pending.id);
+    assert.equal((await f.prisma.payment.findUniqueOrThrow({where:{id:pending.id}})).status,'REVIEW_REQUIRED');
+    result.amount=7500;
+    await due(pending.id);
+    await due(pending.id);
+    const paid=await (await f.request(endpoint+'/'+pending.id,staff)).json();
+    assert.equal(paid.status,'PAID');
+    assert.equal(paid.transId,result.zp_trans_id);
+    assert.equal(await remaining(stock),3);
+    assert.equal((await f.prisma.sale.findUniqueOrThrow({where:{id:paid.saleId}})).isSandbox,true);
+    assert.deepEqual(await report(),baseline);
+    assert.equal((await f.prisma.$queryRaw`SELECT COUNT(*)::int n FROM v_sales_daily_facts WHERE product_id = ${p.id}::uuid`)[0].n,0);
+    for (const expected of ['CANCELLED','EXPIRED','FAILED']) {
+      const order=await submit(make());
+      result={return_code:3,sub_return_code:0,is_processing:true};
+      if(expected==='CANCELLED') await f.request(endpoint+'/'+order.id+'/cancel',staff,'POST',{});
+      if(expected==='EXPIRED') await f.prisma.payment.update({where:{id:order.id},data:{createdAt:new Date(Date.now()-301000)}});
+      if(expected==='FAILED') result={return_code:2,sub_return_code:0,is_processing:false};
+      await due(order.id);
+      assert.equal((await f.prisma.payment.findUniqueOrThrow({where:{id:order.id}})).status,expected);
+      assert.equal(await f.prisma.paymentReservation.count({where:{paymentId:order.id}}),0);
+    }
+    // A timeout can hide an otherwise payable order. Query the same ID before
+    // cancelling that inaccessible QR and releasing the reservation.
+    created.mock.mockImplementationOnce(async () => { throw new Error('response lost'); });
+    const lost = await submit(make());
+    assert.equal(lost.status, 'VERIFYING');
+    assert.equal(lost.qr, null);
+    result = { return_code: 3, sub_return_code: 0, is_processing: true };
+    await due(lost.id);
+    assert.equal((await f.prisma.payment.findUniqueOrThrow({where:{id:lost.id}})).status, 'FAILED');
+    assert.equal(await f.prisma.paymentReservation.count({where:{paymentId:lost.id}}), 0);
+    const race=await submit(make());
+    canCancel=false;result={return_code:3,sub_return_code:0,is_processing:true};
+    await f.request(endpoint+'/'+race.id+'/cancel',staff,'POST',{});
+    await due(race.id);
+    assert.equal(await f.prisma.paymentReservation.count({where:{paymentId:race.id}}),1);
+    result={return_code:1,sub_return_code:1,amount:7500,zp_trans_id:'901234567890123457'};
+    await due(race.id);
+    assert.equal((await f.prisma.payment.findUniqueOrThrow({where:{id:race.id}})).status,'PAID');
+    assert.equal(await remaining(stock),2);
+    assert.deepEqual(await report(),baseline);
+    // The next query runs after the local deadline. A verified wallet payment still wins.
+    const late = await submit(make());
+    await f.prisma.payment.update({ where: { id: late.id }, data: { createdAt: new Date(Date.now()-301000) } });
+    result = { return_code: 1, sub_return_code: 1, amount: 7500, zp_trans_id: '901234567890123458' };
+    await due(late.id);
+    await due(late.id);
+    assert.equal((await f.prisma.payment.findUniqueOrThrow({ where: { id: late.id } })).status, 'PAID');
+    assert.equal(await remaining(stock), 1);
+    assert.deepEqual(await report(), baseline);
+  });
+  await t.test('Retired checkout routes are absent and historical holds protect only reserved stock', async t => {
+    for (const [path, method] of [['register', 'GET'], ['ipn', 'POST'], ['', 'POST']]) {
+      assert.equal((await f.request('/payments/momo/' + path, staff, method)).status, 404);
+    }
+    const actor = await (await f.request('/auth/me', staff)).json();
+    const p = await product();
+    const stock = await lot(p, 3);
+    const id = randomUUID();
+    await f.prisma.payment.create({ data: { id, provider: 'MOMO', requestId: randomUUID(),
+      requestHash: '0'.repeat(64), userId: actor.id, locationId: f.storeA.id, amount: 10,
+      snapshot: {}, status: 'PENDING', reservations: { create: { lotId: stock.id, quantity: 2 } } } });
+    t.after(() => f.prisma.payment.delete({ where: { id } }));
+    const sale = await sell(payload(p));
+    assert.equal(sale.status, 201);
+    assert.equal(sale.body.paymentMethod, 'CASH');
+    assert.equal(await remaining(stock), 2);
+    assert.equal((await sell(payload(p))).body.code, 'INSUFFICIENT_STOCK');
+    assert.equal((await sell({ ...payload(p), clientRequestId: id })).body.code, 'SALE_REQUEST_CONFLICT');
+  });
+
 });

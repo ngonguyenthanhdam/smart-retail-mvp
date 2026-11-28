@@ -34,7 +34,7 @@ const functionalDefaults = {
 };
 for (const [table, defaults] of Object.entries(functionalDefaults)) columns[table].push(...Object.keys(defaults));
 const excluded = ['ai_datasets', 'ai_dataset_files', 'ai_training_jobs', 'ai_deployments',
-  'ai_chat_sessions', 'ai_chat_messages', 'ai_audit_events', 'momo_payments', 'payment_reservations'];
+  'ai_chat_sessions', 'ai_chat_messages', 'ai_audit_events', 'payments', 'payment_reservations'];
 const userReferences = ['created_by', 'requested_by', 'decided_by', 'confirmed_by'];
 const jsonColumns = new Set(['metrics', 'daily_predictions', 'error_report']);
 const snapshotFile = path.join(root, 'datasets/demo/snapshot.json');
@@ -182,13 +182,26 @@ function load() {
   let missingDefaults = {};
   if (schemaHash !== manifest.schemaSha256) {
     const compatibility = JSON.parse(fs.readFileSync(path.join(root, 'datasets/demo/functional-compatibility.json'), 'utf8'));
-    const beforeVoid = manifest.schemaSha256 === compatibility.beforeExpenseVoidSha256;
-    const beforeCsv = manifest.schemaSha256 === compatibility.beforeCsvSha256;
-    assert.ok(beforeCsv || beforeVoid || manifest.schemaSha256 === compatibility.fromSchemaSha256, 'Unreviewed legacy snapshot schema.');
+    const from = manifest.schemaSha256;
+    let firstMissing;
+    if (from === compatibility.beforeZaloPaySha256) {
+      firstMissing = '20261128010000';
+    } else if (from === compatibility.beforePaymentLedgerSha256) {
+      firstMissing = '20261127010000';
+    } else if (from === compatibility.beforeCsvSha256) {
+      firstMissing = '20261124010000';
+      missingDefaults = { inventory_lots: { opening_balance_at: null }, expenses: { import_reference: null } };
+    } else if (from === compatibility.beforeExpenseVoidSha256) {
+      firstMissing = '20261123010000';
+      missingDefaults = { inventory_lots: { opening_balance_at: null }, expenses: { voided_at: null, import_reference: null } };
+    } else {
+      assert.equal(from, compatibility.fromSchemaSha256, 'Unreviewed legacy snapshot schema.');
+      firstMissing = '20261115010000';
+      missingDefaults = functionalDefaults;
+    }
     assert.equal(schemaHash, compatibility.toSchemaSha256, 'Schema changed; review snapshot compatibility.');
-    const pending = compatibility.additionalMigrations.filter(m => beforeCsv ? m.name >= '20261124010000' : !beforeVoid || m.name >= '20261123010000');
+    const pending = compatibility.additionalMigrations.filter(m => m.name >= firstMissing);
     assert.deepEqual(migrations(), [...manifest.migrations, ...pending], 'Migration package differs from reviewed compatibility.');
-    missingDefaults = beforeCsv ? { inventory_lots: { opening_balance_at: null }, expenses: { import_reference: null } } : beforeVoid ? { inventory_lots: { opening_balance_at: null }, expenses: { voided_at: null, import_reference: null } } : functionalDefaults;
   } else assert.deepEqual(migrations(), manifest.migrations, 'Migration package differs from this snapshot.');
   for (const asset of manifest.assets) {
     assert.ok(/^frontend\/public\/assets\/[a-zA-Z0-9_./-]+$/.test(asset.path) && !asset.path.includes('..'));
@@ -218,6 +231,9 @@ async function exportSnapshot() {
     await db.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const data = {};
     for (const table of Object.keys(columns)) data[table] = await readRows(db, table);
+    const sandboxSales = new Set((await db.query('SELECT id FROM sales WHERE is_sandbox')).rows.map(row => row.id));
+    data.sales = data.sales.filter(row => !sandboxSales.has(row.id));
+    data.sale_items = data.sale_items.filter(row => !sandboxSales.has(row.sale_id));
     const accounts = (await db.query('SELECT u.id,u.location_id,u.is_active,u.created_at,u.updated_at,u.deleted_at,r.code AS role_code FROM users u JOIN roles r ON r.id=u.role_id ORDER BY u.id')).rows;
     const snapshot = validate(sanitize(data, accounts));
     const omitted = {};

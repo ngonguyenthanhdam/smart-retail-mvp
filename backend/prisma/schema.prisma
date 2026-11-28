@@ -126,7 +126,7 @@ model Role {
 
 model Location {
   scopedImportJobs ImportJob[]
-  momoPayments   MomoPayment[]
+  payments   Payment[]
   id             String          @id @default(uuid()) @db.Uuid
   code           String          @unique @db.VarChar(30)
   name           String          @db.VarChar(150)
@@ -158,7 +158,7 @@ model Location {
 }
 
 model User {
-  momoPayments   MomoPayment[]
+  payments   Payment[]
   id                     String                        @id @default(uuid()) @db.Uuid
   roleId                 Int                           @map("role_id") @db.SmallInt
   locationId             String?                       @map("location_id") @db.Uuid
@@ -354,8 +354,9 @@ model PurchaseOrderItem {
 }
 
 model Sale {
+  isSandbox       Boolean    @default(false) @map("is_sandbox")
   paymentMethod   String?    @map("payment_method") @db.VarChar(10)
-  momoPayment     MomoPayment?
+  payment     Payment?
   id              String     @id @default(uuid()) @db.Uuid
   invoiceNumber   String     @unique @map("invoice_number") @db.VarChar(50)
   clientRequestId String?    @unique @map("client_request_id") @db.VarChar(100)
@@ -557,21 +558,23 @@ model InventoryAlert {
   @@map("inventory_alerts")
 }
 
-model MomoPayment {
+model Payment {
   id          String   @id @default(uuid()) @db.Uuid
   requestId   String   @unique @map("request_id") @db.Uuid
   requestHash String   @map("request_hash") @db.Char(64)
-  partnerCode String   @map("partner_code")
+  provider    String   @db.VarChar(10)
+  cancelRequestedAt DateTime? @map("cancel_requested_at") @db.Timestamptz(6)
+  partnerCode String?  @map("partner_code")
   locationId  String   @map("location_id") @db.Uuid
   userId      String   @map("user_id") @db.Uuid
   amount      Int
   snapshot    Json
-  ipnUrl      String   @map("ipn_url")
-  redirectUrl String   @map("redirect_url")
+  ipnUrl      String?  @map("ipn_url")
+  redirectUrl String?  @map("redirect_url")
   qrData      String?  @map("qr_data")
   status      String   @default("CREATING") @db.VarChar(20)
   resultCode  Int?     @map("result_code")
-  transId     String?  @unique @map("trans_id")
+  transId     String?  @map("trans_id")
   paidAt      DateTime? @map("paid_at") @db.Timestamptz(6)
   saleId      String?  @unique @map("sale_id") @db.Uuid
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -583,15 +586,16 @@ model MomoPayment {
   sale        Sale?    @relation(fields: [saleId], references: [id], onDelete: Restrict)
   reservations PaymentReservation[]
 
+  @@unique([provider, transId])
   @@index([status, nextCheck])
-  @@map("momo_payments")
+  @@map("payments")
 }
 
 model PaymentReservation {
   paymentId String @map("payment_id") @db.Uuid
   lotId     String @map("lot_id") @db.Uuid
   quantity  Decimal @db.Decimal(14, 4)
-  payment   MomoPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  payment   Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
   lot       InventoryLot @relation(fields: [lotId], references: [id], onDelete: Restrict)
 
   @@id([paymentId, lotId])

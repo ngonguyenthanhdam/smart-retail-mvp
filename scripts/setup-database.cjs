@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
+const { sandboxDatabaseName } = require('./sandbox-environment.cjs');
 const root = path.resolve(__dirname, '..');
 const backendRequire = createRequire(path.join(root, 'backend/package.json'));
 const { Client } = backendRequire('pg');
@@ -45,7 +46,7 @@ async function provision() {
     } else if (Object.values(role.rows[0]).some(Boolean)) {
       throw new Error('The existing application role has elevated privileges. It was not altered.');
     }
-    for (const name of ['retailsense', 'retailsense_test', 'retailsense_momo_sandbox']) {
+    for (const name of ['retailsense', 'retailsense_test', sandboxDatabaseName()]) {
       const existing = await admin.query(
         'SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = $1',
         [name],

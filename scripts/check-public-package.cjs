@@ -7,14 +7,14 @@ const { load } = require('./demo-snapshot.cjs');
 
 function scan() {
   const files = [...new Set(execFileSync('git', ['ls-files','-z','--cached','--others','--exclude-standard'],
-    { cwd: root, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 }).split('\0').filter(Boolean))];
+    { cwd: root, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 }).split('\0').filter(filename => filename && fs.existsSync(path.join(root, filename))))];
   const secrets = [];
   for (const filename of ['backend/.env', 'frontend/.env.local', 'ml-service/.env']) {
     const full = path.join(root, filename);
     if (!fs.existsSync(full)) continue;
     const values = backendRequire('dotenv').parse(fs.readFileSync(full));
     for (const [key, value] of Object.entries(values)) {
-      if (/(PASSWORD|SECRET|TOKEN|API_KEY|DATABASE_URL)/.test(key) && value.length >= 12) secrets.push(value);
+      if (/(PASSWORD|SECRET|TOKEN|API_KEY|ZALOPAY_KEY[12]|DATABASE_URL)/.test(key) && value.length >= 12) secrets.push(value);
       if (/DATABASE_URL/.test(key) && value) {
         const password = decodeURIComponent(new URL(value).password);
         if (password.length >= 8) secrets.push(password);
@@ -32,6 +32,7 @@ function scan() {
     const text = bytes.toString('utf8');
     if (secrets.some((secret) => text.includes(secret))) findings.push(`${filename}: matches a local secret`);
     const patterns = [
+      /^\s*(?:NEXT_PUBLIC_)?ZALOPAY_KEY[12]\s*[:=]\s*["\x27]?[A-Za-z0-9_+/=-]{12,}/im,
       /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
       /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b/,
       /\bgithub_pat_[A-Za-z0-9_]{40,}\b/,
@@ -41,7 +42,9 @@ function scan() {
     ];
     if (patterns.some((pattern) => pattern.test(text))) findings.push(`${filename}: possible credential or personal email`);
   }
-  const required = ['README.md','Restore-Demo.bat','backend/.env.example','frontend/.env.example','ml-service/.env.example',
+  const required = ['.env.example','Start-SmartRetail.bat','Setup-SmartRetail.bat','start-dev.ps1','setup.ps1',
+    'backend/src/payments/zalopay.service.ts','frontend/src/components/zalopay-checkout.tsx',
+    'backend/prisma/migrations/20261128010000_zalopay_sandbox/migration.sql','README.md','Restore-Demo.bat','backend/.env.example','frontend/.env.example','ml-service/.env.example',
     'backend/prisma/schema.prisma','backend/package-lock.json','frontend/package-lock.json',
     'ml-service/models/active-model.json','ml-service/models/demand_model.joblib',
     'ml-service/models/operational/m5-quantity-v2/model.joblib',

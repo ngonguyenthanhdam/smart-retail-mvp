@@ -1,5 +1,3 @@
-import { Logger } from '@nestjs/common';
-import { momoConfig } from '../payments/momo-config';
 function validateUrl(value: unknown, name: string, protocols: string[]): string {
   if (typeof value !== 'string' || value.trim() === '') {
     throw new Error(`${name} is required`);
@@ -65,29 +63,8 @@ export function validateEnvironment(environment: Record<string, unknown>) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(smtpFrom))
     throw new Error('SMTP_FROM must be a valid email address');
 
-  const paymentDb = environment.POS_DEMO_DATABASE_URL;
-  if (paymentDb !== undefined) {
-    const source = new URL(String(environment.DATABASE_URL));
-    const target = new URL(String(paymentDb));
-    if (environment.MOMO_MODE !== 'public_sandbox' || nodeEnv !== 'development' ||
-        !['127.0.0.1', 'localhost', '[::1]'].includes(frontend.hostname) ||
-        !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
-        !['postgres:', 'postgresql:'].includes(target.protocol) ||
-        target.hostname !== source.hostname || target.port !== source.port ||
-        target.pathname !== '/retailsense_momo_sandbox' || decodeURIComponent(source.pathname) === target.pathname ||
-        [...target.searchParams].some(([k, v]) => k !== 'schema' || v !== 'public'))
-      throw new Error('The POS demo ledger requires a distinct local Sandbox database.');
-  }
   return {
     ...environment,
-    MOMO_CONFIG: (() => {
-      try {
-        return momoConfig({ ...environment, DATABASE_URL: paymentDb ?? environment.DATABASE_URL, FRONTEND_ORIGIN: frontend.origin });
-      } catch {
-        Logger.warn('MoMo QR disabled. Check Sandbox credentials, database name and callback URLs.', 'MoMo');
-        return null;
-      }
-    })(),
     INVENTORY_EXPIRY_WARNING_DAYS: (() => {
       const days = Number(environment.INVENTORY_EXPIRY_WARNING_DAYS ?? 7);
       if (!Number.isInteger(days) || days < 0 || days > 365)

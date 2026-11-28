@@ -12,7 +12,7 @@ async function bootstrap(): Promise<void> {
 
   try {
     const config = app.get(ConfigService);
-    const local = config.get('RETAILSENSE_SANDBOX') === 'true' || config.get('MOMO_MODE') === 'public_sandbox';
+    const local = config.get('RETAILSENSE_SANDBOX') === 'true';
     await app.listen(config.getOrThrow<number>('PORT'), local ? '127.0.0.1' : '0.0.0.0');
   } catch (error) {
     await app.close();

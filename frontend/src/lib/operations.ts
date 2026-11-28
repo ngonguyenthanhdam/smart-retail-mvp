@@ -35,9 +35,9 @@ export type PurchaseDetail = Purchase & {
   }[];
 };
 export type Sale = {
-  paymentMethod?: 'CASH' | 'MOMO' | null;
-  momoPayment?: { transId: string | null } | null;
-  sandboxDemo?: boolean;
+  isSandbox?: boolean;
+  paymentMethod?: 'CASH' | 'MOMO' | 'ZALOPAY' | null;
+  payment?: { transId: string | null } | null;
   id: string;
   invoiceNumber: string;
   locationId: string;

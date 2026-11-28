@@ -1,7 +1,7 @@
 {
   "fromSchemaSha256": "b8758f51cfa650c8d3e9432ebd2a76f879bca01dec33807a19f4d42db5a143d2",
   "beforeExpenseVoidSha256": "f3fdc8926f002a825155e5065cd767d8f369fe0e4fc4fa259e78ce7951b63707",
-  "toSchemaSha256": "df2c5ccdedbaaebabf94285a8ede4ceee912233de5699eff6e1468ac8b2cbbce",
+  "toSchemaSha256": "50cd3e593109e57e347fcbfb1bb261ee496074ed0378389a10136e0f651d7f59",
   "additionalMigrations": [
     {
       "name": "20261115010000_replenishment_cycles",
@@ -22,7 +22,17 @@
     {
       "name": "20261124010100_opening_balance_time",
       "sha256": "71d957c7d823eced3917448cb479017da16d0097fc2e17113199701d61b20505"
+    },
+    {
+      "name": "20261127010000_payment_ledger",
+      "sha256": "b17834ed8711650620f16abc021f0823613829257e3a0bb566f57ccbc7b9190e"
+    },
+    {
+      "name": "20261128010000_zalopay_sandbox",
+      "sha256": "91d12f3a9d2f91006f368f3048f174610bc3307735f6f716ed1a0cb1fbbee58b"
     }
   ],
-  "beforeCsvSha256": "ea335af9ed0b378f063bfe9ef898aec9baf795e6a5d8d3a428a19e9a2469454b"
+  "beforeCsvSha256": "ea335af9ed0b378f063bfe9ef898aec9baf795e6a5d8d3a428a19e9a2469454b",
+  "beforePaymentLedgerSha256": "df2c5ccdedbaaebabf94285a8ede4ceee912233de5699eff6e1468ac8b2cbbce",
+  "beforeZaloPaySha256": "fcf1d3c6b58068ca06f6dbdd07f4d081f03cfa3243e53d75b9913f9675ef2084"
 }

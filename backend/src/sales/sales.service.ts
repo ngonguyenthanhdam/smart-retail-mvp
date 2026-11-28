@@ -16,18 +16,18 @@ import {
   operationProductSelect,
   operationQuery,
 } from '../common/operations';
-import { checkoutContext, parseCheckout, priceCheckout, type SaleQuote } from './checkout';
+import { assertRegisterAvailable, checkoutContext, parseCheckout, priceCheckout, type SaleQuote } from './checkout';
 import { databaseError, serializable } from '../common/database-errors';
 import { consumeStock } from '../inventory/consume-stock';
 import { evaluateStock } from '../replenishment/evaluate-stock';
 import { businessDate } from '../inventory/expiry';
 
-export const openPaymentStatuses = ['CREATING', 'VERIFYING', 'PENDING', 'REVIEW_REQUIRED'];
 const summarySelect = {
   id: true,
   invoiceNumber: true,
   paymentMethod: true,
-  momoPayment: { select: { transId: true } },
+  isSandbox: true,
+  payment: { select: { transId: true } },
   importJobId: true,
   locationId: true,
   soldAt: true,
@@ -74,7 +74,7 @@ export class SalesService {
           });
           if (previous) {
             if (
-              previous.paymentMethod === 'MOMO' ||
+              (previous.paymentMethod !== 'CASH' && previous.paymentMethod !== null) ||
               previous.createdBy !== user.id ||
               previous.locationId !== locationId ||
               previous.requestHash !== requestHash
@@ -90,21 +90,10 @@ export class SalesService {
             });
           }
         }
-        if (
-          await tx.momoPayment.findFirst({
-            where: {
-              OR: [
-                { userId: user.id, status: { in: openPaymentStatuses } },
-                ...(clientRequestId ? [{ id: clientRequestId }] : []),
-              ],
-            },
-            select: { id: true },
-          })
-        )
-          throw new ConflictException({
-            code: 'OPEN_MOMO_PAYMENT',
-            message: 'Check the existing MoMo transaction.',
-          });
+        if (clientRequestId && await tx.payment.findUnique({ where: { id: clientRequestId }, select: { id: true } })) {
+          throw new ConflictException({ code: 'SALE_REQUEST_CONFLICT', message: 'Checkout reference belongs to an existing payment.' });
+        }
+        await assertRegisterAvailable(tx, user.id);
         const quote = await priceCheckout(tx, locationId, actor.role, checkout);
         return this.record(tx, locationId, user.id, quote, 'CASH', clientRequestId, requestHash);
       });
@@ -117,10 +106,11 @@ export class SalesService {
     locationId: string,
     userId: string,
     quote: SaleQuote,
-    method: 'CASH' | 'MOMO',
+    method: string,
     clientRequestId?: string,
     requestHash?: string,
     now = new Date(),
+    reservedPaymentId?: string,
   ) {
     const items = [];
     const today = new Date(businessDate());
@@ -131,6 +121,7 @@ export class SalesService {
         product,
         new Prisma.Decimal(line.quantity),
         today,
+        reservedPaymentId ? { captureFor: reservedPaymentId } : undefined,
       );
       items.push({ ...line, discountAmount: 0, promotionFlag: false, costOfGoodsSold });
     }
@@ -140,6 +131,7 @@ export class SalesService {
         clientRequestId,
         requestHash: clientRequestId ? requestHash : null,
         paymentMethod: method,
+        isSandbox: method === 'ZALOPAY',
         locationId,
         soldAt: now,
         subtotal: quote.subtotal,
@@ -165,7 +157,7 @@ export class SalesService {
     const locationId = resolveLocationScope(user, q.requestedLocation);
     const where: Prisma.SaleWhereInput = {
       ...(q.query.paymentMethod
-        ? { paymentMethod: choiceValue(q.query.paymentMethod, ['CASH', 'MOMO'], 'Payment method') }
+        ? { paymentMethod: choiceValue(q.query.paymentMethod, ['CASH', 'MOMO', 'ZALOPAY'], 'Payment method') }
         : {}),
       ...(locationId ? { locationId } : {}),
       ...(q.status ? { status: q.status } : {}),
@@ -187,10 +179,10 @@ export class SalesService {
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
   }
-  async detail(rawId: string, user: AuthenticatedUser, paymentMethod?: 'MOMO') {
+  async detail(rawId: string, user: AuthenticatedUser) {
     const locationId = resolveLocationScope(user);
     const row = await this.prisma.sale.findFirst({
-      where: { id: uuidValue(rawId), paymentMethod, ...(locationId ? { locationId } : {}) },
+      where: { id: uuidValue(rawId), ...(locationId ? { locationId } : {}) },
       select: saleDetailSelect(user.role !== 'STAFF'),
     });
     if (!row) throw new NotFoundException('Sale not found.');

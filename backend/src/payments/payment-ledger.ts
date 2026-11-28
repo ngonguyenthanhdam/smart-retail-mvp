@@ -1,51 +1,90 @@
-import { ConflictException, Injectable, OnModuleDestroy } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { createHash } from 'node:crypto';
-import type { Prisma } from '../../generated/prisma/client';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Prisma } from '../../generated/prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
+import { databaseError, serializable } from '../common/database-errors';
+import { uuidValue } from '../common/validation';
 import { PrismaService } from '../database/prisma.service';
+import { consumeStock } from '../inventory/consume-stock';
+import { businessDate } from '../inventory/expiry';
+import { assertRegisterAvailable, checkoutContext, parseCheckout, priceCheckout, type SaleQuote } from '../sales/checkout';
 import { SalesService } from '../sales/sales.service';
 
-/** All reservation, reconciliation and invoice operations for a wallet use this same connection. */
+// Only a verified provider receipt may settle a payment.
+type Provider = 'ZALOPAY';
+type Receipt = { provider: Provider; id: string; amount: number; transId: string };
+
 @Injectable()
-export class PaymentLedger implements OnModuleDestroy {
-  readonly db: PrismaService;
-  readonly sales: SalesService;
-  readonly separate: boolean;
+export class PaymentLedger {
+  constructor(private readonly db: PrismaService, private readonly sales: SalesService) {}
 
-  constructor(config: ConfigService, primary: PrismaService, sales: SalesService) {
-    const url = config.get<string>('POS_DEMO_DATABASE_URL');
-    this.separate = !!url;
-    this.db = url ? new PrismaService(new ConfigService({ DATABASE_URL: url })) : primary;
-    this.sales = url ? new SalesService(this.db) : sales;
-  }
-
-  async onModuleDestroy() {
-    if (this.separate) await this.db.$disconnect();
-  }
-
-  actor(user: AuthenticatedUser): AuthenticatedUser {
-    if (!this.separate || user.role !== 'STAFF') return user;
-    // Namespace per employee and store so local demo users and transferred staff cannot collide.
-    const bytes = createHash('sha256').update(['retailsense-pos-demo', user.id, user.locationId].join('/')).digest();
-    bytes[6] = (bytes[6]! & 15) | 0x80;
-    bytes[8] = (bytes[8]! & 63) | 0x80;
-    const id = bytes.subarray(0, 16).toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
-    return { ...user, id };
-  }
-
-  async recordCashier(tx: Prisma.TransactionClient, actor: AuthenticatedUser) {
-    const username = 'pos-' + actor.id;
-    const row = await tx.user.upsert({
-      where: { id: actor.id }, update: {},
-      create: {
-        id: actor.id, username, email: username + '@pos.invalid', fullName: actor.fullName,
-        passwordHash: '!', isActive: false, createdAt: new Date(),
-        role: { connect: { code: 'STAFF' } }, location: { connect: { id: actor.locationId! } },
-      },
-      select: { username: true, isActive: true, locationId: true, role: { select: { code: true } } },
+  async reserve(provider: Provider, input: unknown, user: AuthenticatedUser, partnerCode?: string) {
+    const checkout = parseCheckout(input);
+    const id = uuidValue(checkout.clientRequestId);
+    const conflict = () => new ConflictException('Checkout reference is already in use.');
+    const reserve = () => serializable(this.db, async tx => {
+      const { locationId, requestHash, actor } = await checkoutContext(tx, user, checkout);
+      const previous = await tx.payment.findUnique({ where: { id } });
+      if (previous) {
+        if (previous.provider !== provider || previous.userId !== user.id ||
+            previous.locationId !== locationId || previous.requestHash !== requestHash) throw conflict();
+        return previous;
+      }
+      if (await tx.sale.findUnique({ where: { clientRequestId: id } })) throw conflict();
+      await assertRegisterAvailable(tx, user.id);
+      const snapshot = await priceCheckout(tx, locationId, actor.role, checkout);
+      const amount = Number(snapshot.total);
+      if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 2147483647)
+        throw new BadRequestException('Payment requires a positive whole VND amount.');
+      const payment = await tx.payment.create({ data: {
+        id, provider, partnerCode, requestId: randomUUID(), userId: user.id, locationId, requestHash, amount, snapshot,
+      } });
+      for (const line of snapshot.lines) {
+        await consumeStock(tx, locationId, line.product, new Prisma.Decimal(line.quantity),
+          new Date(businessDate()), { reserveFor: id });
+      }
+      return payment;
     });
-    if (row.username !== username || row.isActive !== false || row.locationId !== actor.locationId || row.role.code !== 'STAFF')
-      throw new ConflictException('Sandbox cashier identity mismatch.');
+    try {
+      return await reserve();
+    } catch (error) {
+      // A concurrent identical request can win the unique index before its row becomes visible.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002' &&
+          await this.db.payment.findUnique({ where: { id } })) return reserve();
+      databaseError(error, 'This register already has an open payment.');
+    }
+  }
+
+  async release(provider: Provider, id: string, status: 'FAILED' | 'EXPIRED' | 'CANCELLED') {
+    return serializable(this.db, async tx => {
+      const row = await tx.payment.findUniqueOrThrow({ where: { id, provider } });
+      if (row.paidAt) throw new ConflictException('Payment already received.');
+      if (['FAILED', 'EXPIRED', 'CANCELLED'].includes(row.status)) return;
+      await tx.paymentReservation.deleteMany({ where: { paymentId: id } });
+      await tx.payment.update({ where: { id }, data: { status, qrData: null } });
+    });
+  }
+
+  async settle(receipt: Receipt) {
+    const { id, provider, amount, transId } = receipt;
+    if (!transId.trim()) throw new BadRequestException('Missing transaction reference.');
+    // Commit payment evidence first so an invoice/stock failure remains available for review.
+    await serializable(this.db, async tx => {
+      const row = await tx.payment.findUniqueOrThrow({ where: { id, provider } });
+      if (row.amount !== amount || (row.paidAt && row.transId !== transId))
+        throw new ConflictException('Payment receipt does not match.');
+      if (!row.paidAt) await tx.payment.update({ where: { id }, data: {
+        transId, paidAt: new Date(), status: 'REVIEW_REQUIRED', qrData: null,
+      } });
+    });
+    return serializable(this.db, async tx => {
+      const row = await tx.payment.findUniqueOrThrow({ where: { id, provider } });
+      if (row.saleId) return row.saleId;
+      const sale = await this.sales.record(tx, row.locationId, row.userId,
+        row.snapshot as unknown as SaleQuote, provider, id, row.requestHash, row.paidAt!, id);
+      await tx.paymentReservation.deleteMany({ where: { paymentId: id } });
+      await tx.payment.update({ where: { id }, data: { status: 'PAID', saleId: sale.id } });
+      return sale.id;
+    });
   }
 }

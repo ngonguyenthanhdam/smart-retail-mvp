@@ -41,7 +41,7 @@ Hóa đơn và phiếu nhập trùng mã bị từ chối, kể cả khi đổi 
 
 ## Lịch sử, tồn đầu kỳ và nghiệp vụ hiện tại
 
-**Lịch sử bán hàng.** Lặp lại cùng cửa hàng, ngày giờ, phương thức thanh toán và chiết khấu hóa đơn trên các dòng. Chiết khấu chỉ trừ một lần. `cost_of_goods_sold` là tổng giá vốn lịch sử **cả dòng**. `total_amount` nếu có là tổng cuối hóa đơn và phải khớp phép tính. Chỉ điền `CASH` hoặc `MOMO` khi chứng từ nguồn đã được đối soát. Để trống nếu chưa biết. Giá vốn thiếu khiến cả hóa đơn bị từ chối. Import không liên hệ MoMo, tạo mã thanh toán hoặc trừ tồn. Bán hàng hiện tại cần nhân viên thực hiện ở quầy để kiểm tra giá, thanh toán và xuất đúng lô.
+**Lịch sử bán hàng.** Lặp lại cùng cửa hàng, ngày giờ, phương thức thanh toán và chiết khấu hóa đơn trên các dòng. Chiết khấu chỉ trừ một lần. `cost_of_goods_sold` là tổng giá vốn lịch sử **cả dòng**. `total_amount` nếu có là tổng cuối hóa đơn và phải khớp phép tính. Chỉ điền `CASH` hoặc `MOMO` khi chứng từ nguồn đã được đối soát. Để trống nếu chưa biết. Giá vốn thiếu khiến cả hóa đơn bị từ chối. Import chỉ ghi nhận chứng từ lịch sử. Bán hàng hiện tại cần nhân viên thực hiện ở quầy để kiểm tra giá, thanh toán và xuất đúng lô.
 
 **Lịch sử nhập hàng.** Chỉ nhận `RECEIVED` hoặc `CANCELLED`. Phiếu đã nhận cần `received_at` và `base_quantity` thực tế theo từng dòng. `unit_cost` là giá trên đơn vị nhập. Phiếu hủy phải để trống thời điểm nhận. Cả hai trạng thái giữ nguyên tồn kho. Một dòng lỗi làm cả chứng từ bị từ chối.
 

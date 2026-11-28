@@ -1,6 +1,6 @@
 # RetailSense — Báo cáo nghiệm thu hồi quy Task 01–05
 
-**Kết luận ngày 25/11/2026.** Bản mã hiện tại đạt **509/509 bài kiểm thử** trên môi trường QA. Có một lỗi hồi quy giữa lịch sử nhập CSV và điều kiện xóa cửa hàng. Bản sửa đã vượt qua ca tái hiện và toàn bộ bộ kiểm thử backend. Dữ liệu của 29 bảng ứng dụng trùng khớp trước và sau QA.
+**Kết luận ngày 25/11/2026.** Báo cáo này ghi nhận phiên bản trước khi gỡ cổng MoMo. Phiên bản được kiểm tra ngày đó đạt **509/509 bài kiểm thử** trên môi trường QA. Có một lỗi hồi quy giữa lịch sử nhập CSV và điều kiện xóa cửa hàng. Bản sửa đã vượt qua ca tái hiện và toàn bộ bộ kiểm thử backend. Dữ liệu của 29 bảng ứng dụng trùng khớp trước và sau QA.
 
 **Điều kiện cho buổi bảo vệ.** Có thể trình bày trên môi trường đã triển khai đủ 23 migration. Database ứng dụng tại máy này mới có 21. Cần sao lưu theo quy trình triển khai, áp dụng hai migration của Task 05 và kiểm tra lại trang Cửa hàng cùng luồng xem trước CSV trên đúng môi trường trình bày. Việc ghi dữ liệu và triển khai migration lên database ứng dụng nằm ngoài lần nghiệm thu này. Với cấu hình MoMo hiện tại, thanh toán trực tiếp đã được kiểm chứng bằng tiền mặt trên database QA. Phần MoMo có bằng chứng từ cổng thanh toán mô phỏng.
 
@@ -103,7 +103,7 @@ Mốc commit tham chiếu là `7d7332de1758cd796e69c3b9f24584aba5ecb5e3` trên n
 | Task 03 | Đã đối chiếu tab/route/controller/service Nhóm hàng bị xóa và các phần dùng Category còn lại với `docs/TASK_03_PRODUCT_GROUPS.md`. |
 | Task 04 | Các thao tác sửa, lưu trữ, hủy và xóa đủ điều kiện, audit và migration `20261123010000_expense_void`. Chi tiết trong `docs/TASK_04_RECORD_MANAGEMENT.md`. |
 | Task 05 | API nhập tệp, migration, giao diện, mẫu và test được liệt kê theo tệp trong `docs/TASK_05_REPORT.md`. |
-| Công việc có sẵn ngoài phạm vi sửa của Task 06 | Migration chu kỳ bổ sung hàng và MoMo ngày 15/11 và 20/11, `backend/src/payments/`, proxy IPN, thành phần QR, cảnh báo giá và lưu trạng thái phiên. `FUNCTIONAL_IMPROVEMENTS.md` và `docs/MOMO_PAYMENT_INTEGRATION.md` ghi nhận các phần này. Diff so với HEAD có cả những thay đổi đó. Không đủ căn cứ quy toàn bộ diff cho Task 01–05. |
+| Công việc có sẵn ngoài phạm vi sửa của Task 06 | Migration chu kỳ bổ sung hàng và MoMo ngày 15/11 và 20/11, `backend/src/payments/`, proxy IPN, thành phần QR, cảnh báo giá và lưu trạng thái phiên. `FUNCTIONAL_IMPROVEMENTS.md` ghi nhận các phần này. Diff so với HEAD có cả những thay đổi đó. Không đủ căn cứ quy toàn bộ diff cho Task 01–05. |
 
 **Bốn tệp bàn giao của Task 06**
 
@@ -287,22 +287,15 @@ backend/src/common/audit.ts
 backend/src/common/price-risk.ts
 backend/src/common/unused-master.ts
 backend/src/imports/store-import.ts
-backend/src/payments/momo-config.ts
-backend/src/payments/momo-gateway.ts
-backend/src/payments/momo.controller.ts
-backend/src/payments/momo.service.ts
 backend/src/replenishment/current-recommendation.ts
 backend/src/replenishment/evaluate-stock.ts
 backend/src/sales/checkout.ts
 backend/test/functional-improvement.integration.test.cjs
 backend/test/imports-browser.cjs
 backend/test/imports.advanced.test.cjs
-backend/test/momo-proxy.test.cjs
-backend/test/momo.integration.test.cjs
 backend/test/unused-masters.integration.test.cjs
 datasets/demo/functional-compatibility.json
 docs/CSV_IMPORT_GUIDE.md
-docs/MOMO_PAYMENT_INTEGRATION.md
 docs/TASK_05_REPORT.md
 docs/csv-templates/costs.csv
 docs/csv-templates/historical_sales.csv
@@ -311,7 +304,6 @@ docs/csv-templates/products.csv
 docs/csv-templates/purchase_orders.csv
 docs/csv-templates/store_products.csv
 docs/csv-templates/stores.csv
-frontend/src/components/momo-checkout.tsx
 frontend/src/components/price-warning.tsx
 frontend/src/components/record-action.tsx
 frontend/src/i18n/functional.ts
@@ -323,11 +315,9 @@ frontend/src/lib/use-session-state.ts
 frontend/tests/browser/csv-import.spec.ts
 frontend/tests/browser/expense-management.spec.ts
 frontend/tests/browser/functional-improvement.spec.ts
-frontend/tests/browser/momo.spec.ts
 frontend/tests/browser/store-staff.spec.ts
 frontend/tests/functional-state.test.cjs
 scripts/audit-functional-data.cjs
-scripts/momo-ipn-proxy.cjs
 ```
 
 ### Ignored (2)

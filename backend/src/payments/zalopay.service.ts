@@ -1,0 +1,258 @@
+import {
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import type { Payment } from '../../generated/prisma/client';
+import type { AuthenticatedUser } from '../auth/auth.types';
+import { resolveLocationScope } from '../auth/location-scope';
+import { uuidValue } from '../common/validation';
+import { PrismaService } from '../database/prisma.service';
+import type { SaleQuote } from '../sales/checkout';
+import { PaymentLedger } from './payment-ledger';
+import { ZaloPayGateway, orderId, paymentWindow } from './zalopay-gateway';
+
+const provider = 'ZALOPAY';
+const open = ['CREATING', 'VERIFYING', 'PENDING', 'REVIEW_REQUIRED'];
+function present(row: Payment) {
+  return {
+    id: row.id,
+    reference: orderId(row),
+    amount: row.amount,
+    status: row.status,
+    expiresAt: new Date(row.createdAt.getTime() + paymentWindow),
+    cancelRequested: !!row.cancelRequestedAt,
+    qr: row.status === 'PENDING' && !row.cancelRequestedAt ? row.qrData : null,
+    saleId: row.saleId,
+    createdAt: row.createdAt,
+    transId: row.transId,
+  };
+}
+@Injectable()
+export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
+  private timer?: NodeJS.Timeout;
+  private working = false;
+  private logger = new Logger(ZaloPayService.name);
+  constructor(
+    private db: PrismaService,
+    private ledger: PaymentLedger,
+    private gateway: ZaloPayGateway,
+  ) {}
+  onModuleInit() {
+    if (this.gateway.enabled) {
+      this.timer = setInterval(() => void this.tick(), 2000);
+      this.timer.unref();
+    }
+  }
+  onModuleDestroy() {
+    clearInterval(this.timer);
+  }
+  private async tick() {
+    if (this.working) return;
+    this.working = true;
+    try {
+      const rows = await this.db.payment.findMany({
+        where: {
+          provider,
+          partnerCode: this.gateway.appId,
+          status: { in: open },
+          nextCheck: { lte: new Date() },
+        },
+        orderBy: { nextCheck: 'asc' },
+        take: 12,
+      });
+      await Promise.all(rows.map((row) => this.process(row)));
+    } catch {
+      this.logger.warn('Sandbox reconciliation will retry.');
+    } finally {
+      this.working = false;
+    }
+  }
+  private async owned(rawId: string, user: AuthenticatedUser) {
+    const payment = await this.db.payment.findFirst({
+      where: {
+        id: uuidValue(rawId),
+        provider,
+        userId: user.id,
+        locationId: resolveLocationScope(user),
+      },
+    });
+    if (!payment) throw new NotFoundException();
+    return payment;
+  }
+  async register(user: AuthenticatedUser) {
+    const row = await this.db.payment.findFirst({
+      where: {
+        provider,
+        userId: user.id,
+        locationId: resolveLocationScope(user),
+        status: { in: open },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    const snapshot = row?.snapshot as SaleQuote | undefined;
+    return {
+      enabled: this.gateway.enabled,
+      active: row ? present(row) : null,
+      items: snapshot?.lines.map(({ productId, quantity }) => ({ productId, quantity })),
+      discount: snapshot?.discountAmount,
+    };
+  }
+  async history(user: AuthenticatedUser, cursor?: string) {
+    const rows = await this.db.payment.findMany({
+      where: {
+        provider,
+        locationId: resolveLocationScope(user),
+        ...(user.role === 'STAFF' ? { userId: user.id } : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 26,
+      ...(cursor ? { cursor: { id: uuidValue(cursor) }, skip: 1 } : {}),
+    });
+    return { items: rows.slice(0, 25).map(present), next: rows.length > 25 ? rows[24]!.id : null };
+  }
+  async create(input: unknown, user: AuthenticatedUser) {
+    if (!this.gateway.enabled)
+      throw new ServiceUnavailableException('ZaloPay Sandbox is disabled.');
+    const row = await this.ledger.reserve(provider, input, user, this.gateway.appId);
+    await this.process(row);
+    return this.detail(row.id, user);
+  }
+  async detail(id: string, user: AuthenticatedUser) {
+    return present(await this.owned(id, user));
+  }
+  async cancel(id: string, user: AuthenticatedUser) {
+    const row = await this.owned(id, user);
+    if (!row.paidAt && open.includes(row.status)) {
+      await this.db.payment.updateMany({
+        where: { id: row.id, paidAt: null, status: { in: open }, cancelRequestedAt: null },
+        data: { cancelRequestedAt: new Date() },
+      });
+      await this.process(await this.owned(id, user));
+    }
+    return this.detail(id, user);
+  }
+  private async process(row: Payment) {
+    if (
+      !this.gateway.enabled ||
+      row.partnerCode !== this.gateway.appId ||
+      !open.includes(row.status)
+    )
+      return;
+    // One process owns remote I/O at a time. Absolute create time and merchant order ID survive restarts.
+    const claim = await this.db.payment.updateMany({
+      where: {
+        id: row.id,
+        status: row.status,
+        attempts: row.attempts,
+        nextCheck: { lte: new Date() },
+      },
+      data: {
+        attempts: { increment: 1 },
+        nextCheck: new Date(Date.now() + 30_000),
+        ...(row.status === 'CREATING' ? { status: 'VERIFYING' } : {}),
+      },
+    });
+    if (!claim.count) return;
+    try {
+      await this.reconcile(row);
+    } catch {
+      // A timeout is ambiguous. Keep holds until a definitive observation.
+      this.logger.warn('Retrying Sandbox order ' + orderId(row));
+    } finally {
+      await this.db.payment.updateMany({
+        where: { id: row.id, attempts: row.attempts + 1, status: { in: open } },
+        data: { nextCheck: new Date(Date.now() + 5000) },
+      });
+    }
+  }
+  private async reconcile(row: Payment) {
+    if (row.paidAt && row.transId) {
+      await this.ledger.settle({ id: row.id, provider, amount: row.amount, transId: row.transId });
+      return;
+    }
+    const expired = Date.now() >= row.createdAt.getTime() + paymentWindow;
+    if (row.status === 'CREATING' && !row.cancelRequestedAt && !expired) return this.sendOrder(row);
+    const reply = await this.gateway.status('query', row);
+    if (reply.return_code === 1) {
+      if (
+        reply.amount !== row.amount ||
+        !reply.zp_trans_id ||
+        !/^[1-9]\d*$/.test(reply.zp_trans_id)
+      ) {
+        await this.db.payment.updateMany({
+          where: { id: row.id, paidAt: null, status: { in: open } },
+          data: { status: 'REVIEW_REQUIRED', qrData: null },
+        });
+        return;
+      }
+      await this.ledger.settle({
+        provider,
+        id: row.id,
+        amount: reply.amount,
+        transId: reply.zp_trans_id,
+      });
+      return;
+    }
+    const terminal = row.cancelRequestedAt ? 'CANCELLED' : 'EXPIRED';
+    if (reply.return_code === 4 && reply.is_processing === false)
+      return this.ledger.release(
+        provider,
+        row.id,
+        expired && !row.cancelRequestedAt ? 'EXPIRED' : 'CANCELLED',
+      );
+    if (reply.return_code === 2 && reply.sub_return_code === 0 && reply.is_processing === false)
+      return this.ledger.release(provider, row.id, expired ? terminal : 'FAILED');
+    if (reply.return_code === 2 && reply.sub_return_code === -54)
+      return this.ledger.release(provider, row.id, terminal);
+    if (reply.return_code === 2 && reply.sub_return_code === -101) {
+      if (expired || row.cancelRequestedAt) return this.ledger.release(provider, row.id, terminal);
+      if (!row.qrData) await this.sendOrder(row);
+      return;
+    }
+    // A declined wallet attempt or a lost create response may leave a payable order
+    // without a usable QR. Close it at the provider before freeing its stock.
+    const pending =
+      reply.return_code === 3 || (reply.return_code === 2 && reply.sub_return_code === -63);
+    const declined =
+      reply.return_code === 2 &&
+      reply.is_processing === false &&
+      [-217, -332, -333, -1330, -1331, -1332, -1333, -1340, -1341, -1342, -1343].includes(
+        reply.sub_return_code,
+      );
+    if (row.cancelRequestedAt || expired || declined || (pending && row.status === 'VERIFYING' && !row.qrData)) {
+      const stopped = await this.gateway.status('cancel', row);
+      if (stopped.return_code === 1) {
+        await this.ledger.release(
+          provider,
+          row.id,
+          row.cancelRequestedAt || expired ? terminal : 'FAILED',
+        );
+      }
+    }
+  }
+  private async sendOrder(row: Payment) {
+    const reply = await this.gateway.create(row);
+    if (reply.return_code === 1 && reply.order_url) {
+      const url = new URL(reply.order_url);
+      if (
+        url.protocol !== 'https:' ||
+        !['sbgateway.zalopay.vn', 'qcgateway.zalopay.vn'].includes(url.hostname)
+      )
+        throw new Error('Unexpected sandbox QR domain');
+      await this.db.payment.updateMany({
+        where: { id: row.id, paidAt: null, status: { in: open } },
+        data: { qrData: reply.order_url, status: 'PENDING' },
+      });
+    } else if (reply.return_code === 2 && [-401, -402, -403, -54].includes(reply.sub_return_code)) {
+      await this.ledger.release(
+        provider,
+        row.id,
+        reply.sub_return_code === -54 ? 'EXPIRED' : 'FAILED',
+      );
+    }
+  }
+}

@@ -54,10 +54,9 @@ export async function checkoutContext(
   tx: Prisma.TransactionClient,
   user: AuthenticatedUser,
   checkout: Checkout,
-  authenticatedActor?: Pick<AuthenticatedUser, 'role' | 'locationId'>,
 ) {
   const { requested, expectedTotal, discountAmount, requestedItems } = checkout;
-  const actor = authenticatedActor ?? await writeActor(tx, user, true);
+  const actor = await writeActor(tx, user, true);
   if (actor.role !== 'STAFF') throw new ForbiddenException('Only staff can create POS sales.');
   const locationId = await activeLocation(tx, actor, requested, true);
   const requestHash = createHash('sha256')
@@ -72,6 +71,21 @@ export async function checkoutContext(
     )
     .digest('hex');
   return { actor, locationId, requestHash };
+}
+
+// Retired-provider holds still reduce sellable stock, but must not lock the entire register.
+export async function assertRegisterAvailable(tx: Prisma.TransactionClient, userId: string) {
+  const open = await tx.payment.findFirst({
+    where: {
+      userId,
+      provider: { not: 'MOMO' },
+      status: { in: ['CREATING', 'VERIFYING', 'PENDING', 'REVIEW_REQUIRED'] },
+    },
+    select: { id: true },
+  });
+  if (open) throw new ConflictException({
+    code: 'OPEN_PAYMENT', message: 'This register already has an open payment.',
+  });
 }
 
 export async function priceCheckout(

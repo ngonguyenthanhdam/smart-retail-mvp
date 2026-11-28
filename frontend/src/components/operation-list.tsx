@@ -164,7 +164,8 @@ export function OperationList<T extends { id: string }>({
               <label htmlFor="operation-method">{paymentFilter.method}</label>
               <select id="operation-method" name="paymentMethod" defaultValue={query.paymentMethod ?? ''}>
                 <option value="">{paymentFilter.all}</option>
-                <option value="CASH">{paymentFilter.cash}</option><option value="MOMO">MoMo QR</option>
+                <option value="CASH">{paymentFilter.cash}</option>
+                <option value="ZALOPAY">ZaloPay Sandbox</option>
               </select>
             </div>}
             {!!statuses.length && (

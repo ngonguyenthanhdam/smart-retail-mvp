@@ -9,7 +9,6 @@ frontend/next-env.d.ts
 
 # Local configuration
 /docs/*
-!/docs/MOMO_PAYMENT_INTEGRATION.md
 !/docs/PORTABLE_SETUP_GUIDE.md
 **/.next-sandbox/
 !/docs/CSV_IMPORT_GUIDE.md
@@ -20,7 +19,6 @@ frontend/next-env.d.ts
 .env.*
 !.env.example
 !**/.env.example
-!backend/.env.momo-sandbox.example
 
 # Python
 __pycache__/

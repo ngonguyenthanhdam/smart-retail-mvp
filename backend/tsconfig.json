@@ -3,7 +3,6 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "target": "ES2023",
-    "allowJs": true,
     "rootDir": ".",
     "outDir": "./dist",
     "emitDecoratorMetadata": true,

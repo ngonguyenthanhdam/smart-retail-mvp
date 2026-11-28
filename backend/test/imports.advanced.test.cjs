@@ -98,9 +98,9 @@ test('Mapped catalogs, modes, manager scope and reconciliation', async t => {
   const paidRef = f.code();
   const settled = history.replace(ref + ',', paidRef + ',').replace(',CASH', ',MOMO');
   await confirm(await upload('SALE', settled));
-  const importedPayment = await f.prisma.sale.findUniqueOrThrow({ where: { invoiceNumber: paidRef }, include: { momoPayment: true } });
+  const importedPayment = await f.prisma.sale.findUniqueOrThrow({ where: { invoiceNumber: paidRef }, include: { payment: true } });
   assert.equal(importedPayment.paymentMethod, 'MOMO');
-  assert.equal(importedPayment.momoPayment, null);
+  assert.equal(importedPayment.payment, null);
   assert.equal((await f.prisma.inventoryLot.findFirstOrThrow({ where })).quantityOnHand.toString(), '4');
   const today = require('../dist/src/inventory/expiry.js').businessDate();
   const order = f.code();

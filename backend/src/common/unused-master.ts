@@ -13,12 +13,12 @@ const references: Record<Master, Record<string, string[]>> = {
     'demand_forecasts', 'replenishment_recommendations', 'inventory_alerts', 'sales_history_coverage'] },
   locations: { location_id: ['users', 'store_products', 'inventory_lots', 'purchase_orders', 'sales',
     'expenses', 'demand_forecasts', 'replenishment_recommendations', 'inventory_alerts',
-    'sales_history_coverage', 'ai_datasets', 'ai_chat_sessions', 'momo_payments'],
+    'sales_history_coverage', 'ai_datasets', 'ai_chat_sessions', 'payments'],
     scope_location_id: ['import_jobs'] },
   users: { created_by: ['purchase_orders', 'sales', 'expenses', 'import_jobs'], requested_by: ['forecast_runs'],
     decided_by: ['replenishment_recommendations'], confirmed_by: ['sales_history_coverage'],
     owner_id: ['ai_datasets', 'ai_training_jobs', 'ai_chat_sessions'], actor_id: ['ai_deployments', 'ai_audit_events'],
-    user_id: ['momo_payments'] },
+    user_id: ['payments'] },
   units: { base_unit_id: ['products'], purchase_unit_id: ['products'] },
 };
 
@@ -29,7 +29,7 @@ async function unused(db: Prisma.TransactionClient, table: Master, ids: string[]
     const [schema] = await db.$queryRaw<{ ready: boolean }[]>`
       SELECT EXISTS (SELECT 1 FROM pg_attribute
         WHERE attrelid = to_regclass('import_jobs') AND attname = 'scope_location_id'
-          AND NOT attisdropped) AND to_regclass('momo_payments') IS NOT NULL AS ready`;
+          AND NOT attisdropped) AND to_regclass('payments') IS NOT NULL AS ready`;
     if (!schema?.ready) return new Set<string>();
   }
   const conditions = Object.entries(references[table]).flatMap(([column, tables]) =>
@@ -45,7 +45,7 @@ async function unused(db: Prisma.TransactionClient, table: Master, ids: string[]
       OR a.detail->>'locationId' = r.id::text)`);
   }
   if (table === 'products')
-    conditions.push(Prisma.sql`NOT EXISTS (SELECT 1 FROM momo_payments m WHERE m.snapshot @>
+    conditions.push(Prisma.sql`NOT EXISTS (SELECT 1 FROM payments m WHERE m.snapshot @>
       jsonb_build_object('lines', jsonb_build_array(jsonb_build_object('productId', r.id::text))))`);
   if (table === 'users' && actorId) conditions.push(Prisma.sql`r.id <> ${actorId}::uuid`);
   const rows = await db.$queryRaw<{ id: string }[]>(Prisma.sql`

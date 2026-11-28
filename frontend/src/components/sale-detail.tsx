@@ -30,9 +30,9 @@ export function SaleDetail({ record, onClose, newTransaction = false }: { record
           {o.createdBy}: {record.creator?.fullName ?? vi.admin.noValue}
         </p>
         <dl className="operation-totals">
-          <div><dt>{payment.method}</dt><dd>{record.sandboxDemo ? 'MoMo QR (Sandbox)' : record.paymentMethod === 'MOMO' ? 'MoMo QR' : record.paymentMethod === 'CASH' ? payment.cash : payment.unknown}</dd></div>
+          <div><dt>{payment.method}</dt><dd>{record.paymentMethod === 'ZALOPAY' ? 'ZaloPay Sandbox' : record.paymentMethod === 'CASH' ? payment.cash : (record.paymentMethod ?? payment.unknown)}</dd></div>
           <div><dt>{payment.paymentStatus}</dt><dd>{record.paymentMethod && record.status === 'COMPLETED' ? payment.paid : payment.unknown}</dd></div>
-          {record.momoPayment?.transId && <div><dt>{payment.transaction}</dt><dd>{record.momoPayment.transId}</dd></div>}
+          {record.payment?.transId && <div><dt>{payment.transaction}</dt><dd>{record.payment.transId}</dd></div>}
         </dl>
         <p>{record.importJobId ? importCopy.origin.historical : importCopy.origin.live}</p>
         <p className="table-scroll-hint">{statusCopy.tableHint}</p>
