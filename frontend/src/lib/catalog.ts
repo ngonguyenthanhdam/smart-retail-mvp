@@ -7,6 +7,7 @@ export const catalogError = (error: unknown) =>
 export type Page<T> = { items: T[]; total: number; page: number; pageSize: number };
 export type Unit = {
   canDelete?: boolean;
+  deletion?: { mode: 'HARD' | 'SOFT' | 'BLOCKED'; reasons: string[]; confirm?: 'STOCK_ON_HAND' };
   id: string;
   code: string;
   name: string;
@@ -15,6 +16,7 @@ export type Unit = {
 };
 export type Product = {
   canDelete?: boolean;
+  deletion?: { mode: 'HARD' | 'SOFT' | 'BLOCKED'; reasons: string[]; confirm?: 'STOCK_ON_HAND' };
   id: string;
   sku: string;
   barcode: string | null;
@@ -47,6 +49,8 @@ export type StoreProduct = {
   isActive: boolean | null;
   location: { id: string; code: string; name: string };
   product: Product;
+  /** ADMIN only: a pure configuration can be removed; otherwise discontinue it. */
+  deletion?: { mode: 'HARD' | 'SOFT' | 'BLOCKED'; reasons: string[] };
 };
 export type ExpiryStatus = 'NORMAL' | 'EXPIRING_SOON' | 'EXPIRED' | 'NOT_TRACKED' | 'NO_EXPIRY';
 export type InventoryRow = {
@@ -67,26 +71,28 @@ export type InventoryRow = {
   safetyStock: string | null;
   minStockLevel: string | null;
   lowStock: boolean;
-  trackExpiry: boolean | null;
-  earliestExpiry: string | null;
-  expiryStatus: ExpiryStatus;
+  /** Physical stock that cannot be sold (legacy quarantine or past an old expiry date). */
+  blockedQuantity: string;
 };
 export type InventoryPage = Page<InventoryRow> & {
   businessDate: string;
-  expiryWarningDays: number;
 };
+export type LotStatus = 'SELLABLE' | 'QUARANTINED' | 'LEGACY_EXPIRED' | 'EMPTY';
 export type LotPage = {
   location: { name: string };
   product: { name: string; sku: string; trackExpiry: boolean | null };
-  ordering: 'FEFO' | 'FIFO';
+  ordering: 'LEGACY_FEFO' | 'FIFO';
   items: {
     id: string;
     lotNumber: string | null;
     quantityOnHand: string;
     unitCost?: string;
     receivedDate: string;
+    /** Historical reference only. */
     expiryDate: string | null;
-    expiryStatus: ExpiryStatus;
+    quarantinedAt?: string | null;
+    quarantineReason?: string | null;
+    status: LotStatus;
   }[];
 };
 export function saveRecord<T>(path: string, values: object, id?: string) {

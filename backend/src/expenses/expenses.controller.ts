@@ -30,8 +30,4 @@ export class ExpensesController {
   voidExpense(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.service.changeStatus(id, user, 'void');
   }
-  @Post(':id/archive')
-  archive(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.service.changeStatus(id, user, 'archive');
-  }
 }

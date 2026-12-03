@@ -1,5 +1,6 @@
 'use client';
 import { useFormatters } from '@/i18n/formatters';
+import { newThresholdDefaults } from '@/lib/stock-thresholds';
 import { Feedback } from '@/i18n/feedback';
 import { useMessages } from '@/i18n/provider';
 
@@ -48,8 +49,7 @@ export function StoreProductForm({
   const productUnit = product?.baseUnit;
   const defaults = {
     sellingPrice: product?.defaultSellingPrice ?? '',
-    safetyStock: product?.defaultSafetyStock ?? '0',
-    minStockLevel: product?.defaultMinStockLevel ?? '0',
+    ...newThresholdDefaults(product?.defaultMinStockLevel, product?.defaultSafetyStock),
   };
   useEffect(() => {
     if (record) return;
@@ -144,8 +144,8 @@ export function StoreProductForm({
             {(
               [
                 ['sellingPrice', c.sellingPrice, '0.01'],
-                ['safetyStock', c.safetyStock, '0.0001'],
-                ['minStockLevel', c.minStock, '0.0001'],
+                ['safetyStock', c.safetyStock, '1'],
+                ['minStockLevel', c.minStock, '1'],
               ] as const
             ).map(([field, label, step]) => (
               <div className="form-field" key={field}>
@@ -159,8 +159,9 @@ export function StoreProductForm({
                   type="number"
                   required
                   min={field === 'sellingPrice' ? '0.01' : '0'}
-                  max={step === '0.01' ? '999999999999.99' : '9999999999.9999'}
-                  step={step}
+                  max={step === '0.01' ? '999999999999.99' : '999999999'}
+                  // Legacy fractional thresholds stay editable as stored; new values are whole units.
+                  step={step === '1' && record?.[field] && !Number.isInteger(Number(record[field])) ? 'any' : step}
                   defaultValue={record?.[field] ?? defaults[field]}
                 />
               </div>

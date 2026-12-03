@@ -27,10 +27,10 @@ for (const role of ['ADMIN', 'STORE_MANAGER']) {
     await expect(cost).toHaveValue('120006');
     await expect(quantity).toHaveValue('');
     await expect(dialog.locator('#purchase-lot-0')).toHaveValue('');
-    await expect(dialog.locator('#purchase-expiry-0')).toHaveValue('');
+    // Expiry tracking retired: no expiry input on purchase lines.
+    await expect(dialog.locator('#purchase-expiry-0')).toHaveCount(0);
     await quantity.fill('3.5');
     await dialog.locator('#purchase-lot-0').fill('LOT-USER');
-    await dialog.locator('#purchase-expiry-0').fill('2027-12-31');
     await dialog.locator('#purchase-note').fill('Manual note');
     await cost.fill('110000');
     await dialog.getByRole('button', { name: 'English', exact: true }).click();
@@ -39,7 +39,6 @@ for (const role of ['ADMIN', 'STORE_MANAGER']) {
     await expect(cost).toHaveValue('19500');
     await expect(quantity).toHaveValue('3.5');
     await expect(dialog.locator('#purchase-lot-0')).toHaveValue('LOT-USER');
-    await expect(dialog.locator('#purchase-expiry-0')).toHaveValue('2027-12-31');
     await expect(dialog.locator('#purchase-note')).toHaveValue('Manual note');
     await select.selectOption('product-3');
     await expect(cost).toHaveValue('');
@@ -58,8 +57,8 @@ for (const role of ['ADMIN', 'STORE_MANAGER']) {
     expect(api.writes[0].body).toMatchObject({
       note: 'Manual note',
       items: [
-        { productId: 'product-2', purchaseQuantity: '3.5', unitCost: '19000', lotNumber: 'LOT-USER', expiryDate: '2027-12-31' },
-        { productId: product.id, purchaseQuantity: '2', unitCost: '120006', lotNumber: null, expiryDate: null },
+        { productId: 'product-2', purchaseQuantity: '3.5', unitCost: '19000', lotNumber: 'LOT-USER' },
+        { productId: product.id, purchaseQuantity: '2', unitCost: '120006', lotNumber: null },
       ],
     });
   });

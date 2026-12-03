@@ -1,12 +1,16 @@
 # RetailSense AI
 
-A retail operations application for a small chain of stores, with demand forecasting and replenishment decision support. The current version provides authentication, administration, product catalog, store pricing, purchase orders and receiving, sales with automatic lot consumption, operating expenses, inventory by location and lot, CSV/XLSX imports, historical reporting, calendar-month quantity forecasts, reviewed replenishment drafts and inventory alerts. The October upgrade adds Vietnamese screens, local product illustrations, an image-based sales counter and a versioned quantity-model training workflow. Forecasting accuracy and ordering quality on real RetailSense quantities are not established.
+A retail operations application for a small chain of stores, with demand forecasting and replenishment decision support. The current version provides authentication, administration, product catalog, store pricing, purchase orders and receiving, sales with automatic lot consumption, operating expenses, inventory by location and lot, a customer storefront with pickup/delivery orders (cash on delivery or ZaloPay Sandbox), historical reporting, calendar-month quantity forecasts, reviewed replenishment drafts and inventory alerts. The October upgrade adds Vietnamese screens, local product illustrations, an image-based sales counter and a versioned quantity-model training workflow. Forecasting accuracy and ordering quality on real RetailSense quantities are not established.
 
 This is a **local graduation-project demonstration**. Start with [Local setup](#local-setup), use [Daily operation](#daily-operation) to run an installed copy, and follow [Demonstration walkthrough](#demonstration-walkthrough) for the presentation. [Backup and recovery](#backup-and-recovery), [Troubleshooting](#troubleshooting) and [Handover checklist](#handover-checklist) cover maintenance and delivery.
 
 Forecast screens display approximate quantities (whole counted units, one decimal for fractional units), an average per calendar day and revenue rounded to the nearest thousand VND. Stored quantities, prices and transaction precision remain unchanged. Unit labels come from product configuration. Replenishment and inventory alerts use illustrated product cards with reasons and explicit actions: review/adjust/reject, confirm a separate purchase draft, inspect lots, or open recommendations for that store and SKU. Counters cover all filtered pages; alerts prioritize open/high-severity conditions. Refresh alerts to evaluate current stock; the initial detection time is not a last-checked timestamp. No database migration is needed for this display update.
 
 ## Architecture
+
+### Demo HTTPS cho điện thoại (tùy chọn, mặc định tắt)
+
+`Start-SmartRetail-Demo.bat` chạy bản build cho buổi trình bày trên database Sandbox: giao diện ở `http://127.0.0.1:3100`, trình duyệt chỉ gọi `/api/...` cùng origin, Next chuyển tiếp sang backend chỉ nghe trên loopback, cookie đăng nhập bật Secure. Launcher này không mở Internet. Khi chủ dự án cho phép công khai, `Open-PublicDemo.bat` xin xác nhận, tạo Cloudflare Quick Tunnel tới đúng cổng 3100, ghi hostname vào allowlist rồi mới khởi động ứng dụng; `Close-PublicDemo.bat` đóng truy cập, localhost vẫn chạy. Giới hạn, chi phí, rollback và checklist: [Demo công khai](docs/PORTABLE_SETUP_GUIDE.md#demo-https-cho-điện-thoại-phương-án-a).
 
 ### Chạy POS Sandbox trên Windows
 
@@ -18,16 +22,16 @@ Trên máy mới, chạy `Setup-SmartRetail.bat` rồi `Restore-Demo.bat` để 
 
 Trên máy đã cấu hình, chạy `Start-SmartRetail.bat`, đăng nhập bằng tài khoản **STAFF**, mở **Bán hàng**, thêm sản phẩm còn tồn, chọn **ZaloPay Sandbox** rồi bấm **Hoàn tất bán hàng**. Quét QR trong popup bằng ví thử nghiệm Android có số dư Sandbox. QR có hiệu lực 5 phút. [Cài đặt và nạp số dư cho ví thử nghiệm](https://docs.zalopay.vn/vi/docs/developer-tools/test-instructions/test-wallets/)
 
-Khi cài trên máy khác, điền `ZALOPAY_APP_ID` và `ZALOPAY_KEY1` vào `backend/.env` từ bộ khóa mẫu của ZaloPay. Đặt `ZALOPAY_SANDBOX_DATABASE` bằng đúng tên PostgreSQL phục vụ đồ án (ví dụ `retailsense`), chạy `npm run prisma:migrate` trong `backend` rồi khởi động lại RetailSense. Backend ký yêu cầu và gọi Create, Query và Cancel tại Sandbox. [Cấu hình dùng thử chính thức](https://github.com/zalopay-samples/quickstart-payment-gateway/blob/main/next.config.js)
+Bộ khóa Sandbox (`ZALOPAY_APP_ID`, `ZALOPAY_KEY1`, `ZALOPAY_SANDBOX_DATABASE=retailsense`) đã nằm trong `backend/.env.zalopay` được commit; backend tự đọc khi khởi động. Muốn dùng khóa khác hoặc database tên khác, ghi đè trong `backend/.env`. Sau khi clone, chạy `npm run prisma:migrate` trong `backend` rồi khởi động lại RetailSense. Backend ký yêu cầu và gọi Create, Query và Cancel tại Sandbox. [Cấu hình dùng thử chính thức](https://github.com/zalopay-samples/quickstart-payment-gateway/blob/main/next.config.js)
 
-POS giữ hàng khi tạo QR. Nếu đóng popup, quầy yêu cầu xác nhận và backend tiếp tục kiểm tra. Nếu hủy hoặc hết hạn, backend xác minh với ZaloPay rồi giải phóng hàng và giữ giỏ. Khi có kết quả thành công khớp số tiền, POS tạo một hóa đơn thử nghiệm và trừ tồn một lần. Lịch sử bán hàng hiển thị hóa đơn và các lần giao dịch ZaloPay. Báo cáo doanh thu và dữ liệu bán dùng cho dự báo loại trừ hóa đơn Sandbox.
+POS giữ hàng khi tạo QR. Nếu đóng popup, quầy yêu cầu xác nhận và backend tiếp tục kiểm tra. Nếu hủy hoặc hết hạn, backend xác minh với ZaloPay rồi giải phóng hàng và giữ giỏ. Khi có kết quả thành công khớp số tiền, POS tạo một hóa đơn thử nghiệm và trừ tồn một lần. Lịch sử bán hàng có hai tab: **Hóa đơn** (STT theo trang, mã ngắn HD0001) và **Giao dịch ZaloPay Sandbox** (mọi trạng thái). Doanh thu nghiệp vụ tính hóa đơn tiền mặt, hóa đơn cũ và hóa đơn ZaloPay Sandbox đã xác minh thanh toán, mỗi hóa đơn một lần. Dữ liệu lịch sử dùng cho dự báo vẫn loại hóa đơn Sandbox.
 
 ```text
 Next.js frontend → NestJS backend → PostgreSQL
                          └───────→ FastAPI service
 ```
 
-The backend is a modular monolith responsible for business rules and database access. The separate Python service serves experimental quantity forecasts. AI Center starts a bounded Python training process on explicit request and queries local Ollama through authorized, read-only business tools.
+The backend is a modular monolith responsible for business rules and database access. The separate Python service serves experimental quantity forecasts. AI Center starts a bounded Python training process on explicit request and answers questions through authorized, read-only business tools using Google Gemini (Free Tier, when `GEMINI_API_KEY` is set) or local Ollama.
 
 | Component | Stack |
 | --- | --- |
@@ -55,9 +59,43 @@ start-dev.ps1       Launcher checks and service consoles
 
 ## Local setup
 
+### Tóm tắt: phần mềm cần cài và lệnh chạy
+
+| Phần mềm | Phiên bản | Ghi chú |
+| --- | --- | --- |
+| Git | bất kỳ | để clone repository |
+| Node.js + npm | 22.13+ (nhánh 22.x) | backend NestJS, frontend Next.js; `Setup-SmartRetail.bat` tự cài trên Windows |
+| PostgreSQL | 17 | database `retailsense` (ứng dụng) và `retailsense_test` (test); Windows setup tự cài |
+| Python | 3.11 | FastAPI dự báo (`ml-service/`); Windows setup tự cài |
+| Google Gemini API key | Free Tier, tùy chọn | trợ lý AI ADMIN/CUSTOMER; thêm `GEMINI_API_KEY` vào `backend/.env` |
+
+Windows (tự động):
+
+```bat
+git clone --branch smart-retail-mvp --single-branch https://github.com/ngonguyenthanhdam/smart-retail-mvp.git
+cd smart-retail-mvp
+Setup-SmartRetail.bat     :: cài runtime, npm ci, tạo database, migrations, ADMIN (.local\first-login.txt)
+Restore-Demo.bat          :: (tùy chọn) nạp dữ liệu demo vào database mới
+Start-SmartRetail.bat     :: mở http://localhost:3000
+```
+
+macOS/Linux hoặc cài thủ công (PostgreSQL đã chạy, đã tạo role/database như mục [PostgreSQL](#1-postgresql)):
+
+```sh
+cp backend/.env.example backend/.env          # điền DATABASE_URL, TEST_DATABASE_URL, JWT_SECRET, INITIAL_ADMIN_*
+cp frontend/.env.example frontend/.env.local
+cd backend && npm ci && npm run prisma:migrate && npm run prisma:seed   # hoặc: npm run demo:restore
+npm run dev                                   # http://localhost:3001/health
+cd ../frontend && npm ci && npm run dev         # http://localhost:3000
+cd ../ml-service && python3.11 -m venv .venv && .venv/bin/python -m pip install -r requirements-inference.txt
+.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+Cấu hình đọc khi khởi động backend: `backend/.env` (riêng từng máy, không commit) và `backend/.env.zalopay` (khóa ZaloPay **Sandbox** được commit sẵn theo yêu cầu chủ dự án; giá trị khác rỗng trong `backend/.env` sẽ được ưu tiên). Kiểm tra Gemini bằng `node scripts/check-gemini.cjs` sau `npm run build` trong `backend/`.
+
 ### Clone và khôi phục đầy đủ bản demo trên máy khác
 
-Repository chứa source, Prisma schema, **25 migrations**, model suy luận đã đóng gói, toàn bộ `frontend/public/assets/` và [snapshot demo đã ẩn danh](datasets/demo/README.md). Snapshot giữ số liệu và quan hệ của **4 cửa hàng, 20 sản phẩm, 441 hóa đơn/3.287 dòng bán hàng, 3 phiếu nhập/3 lô tồn kho, 5 lần dự báo/143 kết quả, 66 đề xuất và 36 cảnh báo**. Ngày giao dịch và số liệu được giữ nguyên; đây là dữ liệu giả lập đã được chủ dự án xác nhận.
+Repository chứa source, Prisma schema, **29 migrations**, model suy luận đã đóng gói, toàn bộ `frontend/public/assets/` và [snapshot demo đã ẩn danh](datasets/demo/README.md). Snapshot giữ số liệu và quan hệ của **4 cửa hàng, 20 sản phẩm, 441 hóa đơn/3.287 dòng bán hàng, 3 phiếu nhập/3 lô tồn kho, 5 lần dự báo/143 kết quả, 66 đề xuất và 36 cảnh báo**. Ngày giao dịch và số liệu được giữ nguyên; đây là dữ liệu giả lập đã được chủ dự án xác nhận.
 
 ```sh
 git clone --branch smart-retail-mvp --single-branch https://github.com/ngonguyenthanhdam/smart-retail-mvp.git
@@ -272,36 +310,9 @@ Open [localhost:3000](http://localhost:3000) and sign in with the administrator 
 
 The frontend defaults to `http://localhost:3001`. For another address, copy `frontend/.env.example` to `frontend/.env.local`, set `NEXT_PUBLIC_API_URL`, and restart the development server or rebuild. Use `localhost` consistently for the browser and API; mixing it with `127.0.0.1` prevents the intended local cookie behavior. Keep the backend `FRONTEND_ORIGIN` equal to the browser origin.
 
-### Import existing data
+### Import existing data (retired)
 
-Only ADMIN can use **Import Data**. Create the referenced stores and units first. Choose up to 20 CSV/XLSX files; the default AUTO mode detects each file's type from supported headers. Each file has an independent preview and result. Review recognized columns, row counts, sample data and errors before selecting **Confirm valid import** for that file. Import products before sales or opening inventory; opening a pending result rechecks its references, and **Recheck** updates validation without reuploading. Closing the review leaves it pending; **Cancel import** ends it without business writes. **Remove from list** hides only cancelled/failed imports with no committed rows; metadata is retained for review. Completed and partial imports cannot be hidden by this action.
-
-Files are limited to 2 MB and 1,000 data rows, with at most 100 lines per sales/purchase document. CSV must be UTF-8 with comma separators; XLSX must contain one worksheet and literal cells, without formulas or rich-text cells. Use text cells for identifiers with leading zeros. Dates use `YYYY-MM-DD`; transaction timestamps can also use ISO format with an explicit timezone. An Excel date cell is interpreted as a calendar date. Quantities allow four decimal places and money two. Use `true`/`false` for booleans.
-
-| Type | Required columns | Behavior |
-| --- | --- | --- |
-| Products | `sku`, `name`, `base_unit_code`, `purchase_unit_code` | Create new products; reject existing SKU/barcode. Legacy files may include an existing `category_code`. Optional barcode, ratio, default cost, expiry tracking, shelf life and active status appear in the template. |
-| Historical sales | `sale_reference`, `store_code`, `sale_date`, `product_sku`, `quantity`, `unit_price`, `cost_of_goods_sold` | COGS is the **total cost of the line**, required even when zero. Optional `discount_amount` is one invoice discount, repeated consistently on every line and applied once. |
-| Opening inventory | `store_code`, `product_sku`, `lot_number`, `quantity_on_hand`, `unit_cost`, `received_date` | Base-unit quantities/costs; expiry-tracked products also require `expiry_date`. Reject any store/product pair with existing lots, even depleted lots. Multiple distinct lots for a new pair are allowed. |
-| Historical purchases | `purchase_reference`, `location_code`, `ordered_at`, `status`, `product_sku`, `purchase_quantity`, `unit_cost` | Only RECEIVED/CANCELLED. RECEIVED also requires source `base_quantity` and `received_at`. Cost is per purchase unit. CANCELLED may omit base quantity, using current conversion for the cancelled line only. Optional lot and expiry fields follow the template. |
-| Expenses | `expense_type`, `amount`, `expense_date` | The seven existing expense types only. Optional `location_code` is blank for company-wide expenses; optional `description`. |
-
-One invalid sales/purchase line rejects its entire document; other valid documents in that file can still import. Repeated document headers must agree, and references must not already exist. Other import types validate each row. A critical failure rolls back all business writes from that confirmation. Underlying data is checked again before confirmation; if it changed, recheck and review the new preview. Expired previews or previews lost after a backend restart require reuploading the file.
-
-Historical sales and purchases never change current inventory. They link to their import job and show **Historical import** in transaction details. Imported purchases cannot be edited, cancelled or received through the live workflow. Load opening stock separately; existing stock is never merged or overwritten. Opening/history expiry dates can be in the past but cannot precede receipt. Historical records can reference existing inactive products/locations; opening stock requires active stores/products. Product import does not configure store selling prices: use **Products → Store settings** before live sales.
-
-Exact file bytes are hashed with SHA-256 for each import type. COMPLETED/PARTIAL files cannot be imported again under another filename. A changed file still undergoes identifier validation; expenses have no business reference, so only exact-file duplication is detected for expenses. Preview expires after 30 minutes or a backend restart; re-uploading the same PENDING/FAILED file refreshes that job. At most 20 previews are held in memory. A cancelled job is recorded as FAILED with a cancellation explanation. If confirmation loses its response, refresh history before retrying.
-
-| Endpoint | Behavior |
-| --- | --- |
-| `GET /imports/templates` | Column definitions, required fields and instructions |
-| `POST /imports/preview` | Multipart `file` and `importType`: AUTO, PRODUCT, SALE, INVENTORY, PURCHASE or EXPENSE; the UI sends selected files separately |
-| `GET /imports` | Paginated history; optional `importType` |
-| `GET /imports/:id` | Results/errors and an available pending preview |
-| `POST /imports/:id/confirm` | `{ "previewToken": "..." }` from the reviewed preview; atomically imports its valid data |
-| `POST /imports/:id/cancel` | Empty JSON object; cancels a pending import |
-| `POST /imports/:id/revalidate` | Recheck a stored pending preview against current reference data; returns a new confirmation token |
-| `DELETE /imports/:id` | ADMIN: hide a cancelled/failed import with no committed rows; retain metadata |
+Màn hình **Import Data** và các API `/imports` cho dữ liệu nghiệp vụ (sản phẩm, bán, tồn đầu kỳ, nhập hàng, chi phí) đã gỡ ở bản 12/2026. Trang `/imports` trả về trang không tìm thấy và không gọi API. Hóa đơn, phiếu nhập và lô đã nhập trước đây vẫn nằm trong lịch sử với nhãn nguồn của chúng. Tạo danh mục, giá bán và tồn đầu kỳ bằng các màn hình quản trị; khôi phục bộ demo bằng `Restore-Demo.bat`. AI Center vẫn nhận file CSV cho dataset huấn luyện, xem mục AI Center.
 
 ### Business dashboard
 
@@ -540,7 +551,7 @@ Tests require a separate database whose name ends in `_test`. They exercise the 
 
 For the complete Python suite, install `requirements-training.txt` (including inference and preparation dependencies), then run `.venv`'s Python with `-m unittest discover -s tests -v` from `ml-service/`. Prediction tests start a temporary loopback Uvicorn server with the retained artifact; no extra HTTP testing library is required. The full demo backtest and browser checks additionally exercise the actual NestJS → FastAPI → PostgreSQL flow.
 
-Run `node test/ai-redesign-browser.cjs` from backend for the unified workspace acceptance checks at 1440/1280/390px, real CSV upload/replacement, training, scoped Ollama chat, history and presentation-only toggle. Run suites sequentially against the test database. Run `node test/center-imports-browser.cjs` from backend to verify both import pages using the exact seven CSV files in `datasets/`, real training and real Ollama chat. API calls are redirected to an isolated test fixture; application business data is preserved. Use `--layout-only` for the bounded import-error dialog check, or `--source-only` to reproduce/correct an internal-source sample dataset without reupload. AI Center API tests are included in `npm test`. They run real Python training and test activation/rollback against a copied model directory, preserving the application's ACTIVE pointer. For its real-browser check on Windows, first build the frontend, start PostgreSQL and run `Setup-AI.bat`. With ports 3000/3001/9234 free and Chrome at its standard installation path, run `node test/ai-browser.cjs` from `backend/`. This uses `TEST_DATABASE_URL`, temporary accounts and synthetic facts; checks real Qwen tool calling, multi-file import, training, toggle independence, desktop/mobile and role restrictions; and removes its own database fixtures afterward. Browser screenshots/results are written to ignored `.test-artifacts/`. Run it separately from other backend tests.
+Run `node test/ai-redesign-browser.cjs` from backend for the unified workspace acceptance checks at 1440/1280/390px, real CSV upload/replacement, training, scoped Ollama chat, history and presentation-only toggle. Run suites sequentially against the test database. AI Center API tests are included in `npm test`. They run real Python training and test activation/rollback against a copied model directory, preserving the application's ACTIVE pointer. For its real-browser check on Windows, first build the frontend, start PostgreSQL and run `Setup-AI.bat`. With ports 3000/3001/9234 free and Chrome at its standard installation path, run `node test/ai-browser.cjs` from `backend/`. This uses `TEST_DATABASE_URL`, temporary accounts and synthetic facts; checks real Qwen tool calling, multi-file import, training, toggle independence, desktop/mobile and role restrictions; and removes its own database fixtures afterward. Browser screenshots/results are written to ignored `.test-artifacts/`. Run it separately from other backend tests.
 
 ## Daily operation
 
@@ -551,6 +562,8 @@ It checks existing tools/configuration, starts the project-local PostgreSQL in t
 Ports checked: PostgreSQL's port in **backend/.env**, ML **8000**, backend **3001**, frontend **3000**, and local mail **1025/8025** when installed. Existing listeners are reused only after health checks pass; they are never killed or restarted. An occupied database port with no running project PostgreSQL produces an error. Existing service windows are also recognized while compiling, before they bind a port, and repeated clicks do not launch another active instance. Handle-based lock files under `.local/` are harmless after exit; do not delete them to stop a running service.
 
 The launcher requires the `.local/postgresql/` installation, `ml-service/.venv/`, installed Node dependencies, project-local Node/npm (or a compatible Node 22 on PATH) and `backend/.env`. `Setup-SmartRetail.bat` prepares these on a new machine. Daily startup does not install dependencies, change configuration/schema, seed data or reset databases. Missing prerequisites, conflicts and failed health checks are reported; the `.bat` pauses on failure so you can read the error. Already started windows remain available for diagnosis after a timeout. Check them before retrying.
+
+`Start-SmartRetail-Demo.bat` (`start-dev.ps1 -PublicDemo`) uses the Sandbox ports, database and secrets, but builds backend and frontend first (allow up to 10 minutes on the first start), serves the Next production build from `.next-demo`, proxies `/api` to the loopback backend and sets Secure cookies. It cannot run at the same time as the Sandbox launcher. See [the public demo guide](docs/PORTABLE_SETUP_GUIDE.md#demo-https-cho-điện-thoại-phương-án-a).
 
 For a terminal-only readiness check without opening the browser, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start-dev.ps1 -NoBrowser` from the root. Execution-policy bypass applies only to that PowerShell process. The manual startup/stop commands below remain available; stop the three service commands with Ctrl+C in their own windows, then stop PostgreSQL explicitly when finished.
 
@@ -629,11 +642,21 @@ Gõ câu hỏi trong ô nhập ở cuối phần **Trợ lý kinh doanh**, nhấ
 
 Trong **Trợ lý kinh doanh**, nhập câu hỏi tự do; các nút gợi ý chỉ điền nội dung để sửa trước khi gửi. Câu hỏi không liên quan hoặc không có nguồn được trả lời rõ là chưa biết/ngoài phạm vi, không tự suy đoán. Dataset huấn luyện không phải nguồn dữ liệu nghiệp vụ của chatbot. Thẻ nguồn luôn ghi phạm vi/khoảng ngày; bảng chi tiết được thu gọn. Không có hóa đơn/khoản chi trong kỳ được báo là **chưa có bản ghi**, kèm ngày gần nhất trong đúng phạm vi nếu có. Điều này khác với có giao dịch và tổng tiền bằng 0. Với bộ mẫu, hỏi ngày 05/10–18/10/2026; hỏi “hôm nay” sau khoảng đó có thể không có bản ghi.
 
-**Import nhiều file nghiệp vụ:** `/imports` nhận tối đa 20 file được chọn cùng lúc, mỗi file 2 MB/1.000 dòng, tự nhận diện loại từ các cột chuẩn. Từng file được kiểm tra và giữ kết quả riêng; mở **Xem kết quả / nhập** để xác nhận từng file. Nhập sản phẩm trước bán hàng/tồn kho; nếu thiếu danh mục, đơn vị hoặc cửa hàng, bổ sung theo đường dẫn ở thông báo rồi **Kiểm tra lại**. Nút nhập bị khóa có lý do hiển thị. Sau khi hủy hoặc thất bại mà chưa ghi dữ liệu, **Xóa khỏi danh sách** chỉ ẩn lần nhập, giữ metadata đối chiếu. Không xóa các lần nhập thành công hoặc nhập một phần. Bản xem trước vẫn có thời hạn 30 phút và cần upload lại nếu backend đã khởi động lại.
+**Import nghiệp vụ (đã gỡ):** trang `/imports` cho sản phẩm, bán hàng, tồn đầu kỳ, nhập hàng và chi phí không còn trong bản 12/2026; lịch sử giao dịch đã nhập trước đó được giữ. Khu nhập dữ liệu trong AI Center chỉ dùng cho dataset huấn luyện.
 
 Trên Windows 10 **22H2** / Windows 11 64-bit, sau bộ cài chính, chạy **`Setup-AI.bat` một lần**. Bộ cài tải Ollama 0.40.6 chính thức đã khóa SHA-256 và `qwen3:4b-instruct-2507-q4_K_M`; cần khoảng 10 GB dung lượng trống lúc cài, Internet để tải lần đầu và nên dùng máy 16 GB RAM. Thời gian trả lời phụ thuộc CPU/GPU. Không yêu cầu cloud API key. Các lần sau launcher chính mở Ollama đã cài; nếu Ollama thiếu hoặc lỗi, nghiệp vụ và training vẫn hoạt động.
 
 Ollama mặc định ở `http://127.0.0.1:11434`. Binaries tại `.local/ollama/`, model tại `.local/ollama-models/`, log tại `.local/ollama-logs/`. Nếu máy đã chạy Ollama, setup dùng dịch vụ đó và kho model của nó. Cấu hình backend qua `OLLAMA_BASE_URL` (chỉ địa chỉ loopback) và `OLLAMA_MODEL` (model cục bộ hỗ trợ tool calling). Model thay thế phải được tải trước; mặc định [Qwen3 4B Instruct 2507 Q4_K_M](https://ollama.com/library/qwen3:4b-instruct-2507-q4_K_M), dùng ngữ cảnh 4.096 token. Khóa rõ biến thể Instruct để tránh nhãn 4B chung chuyển sang biến thể suy luận dài. Kiểm tra bằng `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup-ai.ps1 -CheckOnly`. Trên hệ điều hành khác có thể cài [Ollama](https://docs.ollama.com/windows) phù hợp, chạy `ollama serve` và `ollama pull qwen3:4b-instruct-2507-q4_K_M` thủ công.
+
+### Trợ lý AI bằng Google Gemini (ADMIN và CUSTOMER)
+
+Khi `backend/.env` có `GEMINI_API_KEY` (key Free Tier tạo ở Google AI Studio, không bật Billing), trợ lý kinh doanh trong AI Center và trợ lý mua sắm trên trang Shop (chỉ tài khoản CUSTOMER) dùng chung Gemini API; không có key thì AI Center tiếp tục dùng Ollama như trên. `AI_PROVIDER=gemini|ollama` chọn cố định. Không đưa key vào Git, frontend hay log.
+
+- Model: dòng Flash/Flash-Lite, tự chọn model đầu tiên khả dụng cho key (mặc định `gemini-3.5-flash-lite`, đổi bằng `GEMINI_MODEL`). Model quá tải/không có Free Tier được bỏ qua tạm thời; lỗi hết hạn mức không retry.
+- Hạn mức backend (chỉnh trong `.env`): `GEMINI_RPM_LIMIT`, `GEMINI_RPD_LIMIT` cho toàn hệ thống; `AI_CUSTOMER_RPM_LIMIT`, `AI_CUSTOMER_RPD_LIMIT` cho tất cả khách; `AI_CUSTOMER_USER_RPM`, `AI_CUSTOMER_USER_RPD` cho từng khách. Phần còn lại ưu tiên ADMIN.
+- Mỗi câu hỏi: backend đọc dữ liệu cần thiết trước rồi gọi Gemini một lần. Số liệu, giá, tổng giỏ hàng và trạng thái đơn luôn do backend tính và kiểm tra.
+- Khi Gemini hết hạn mức hoặc mất kết nối: câu hỏi cơ bản (doanh thu, tồn kho, đề xuất nhập, giá, cửa hàng còn hàng, trạng thái đơn) được trả lời trực tiếp từ dữ liệu, kèm thông báo; tư vấn cần AI báo rõ là AI đang không khả dụng.
+- Kiểm tra key và model bằng request thật: `node scripts/check-gemini.cjs` (sau `npm run build` trong `backend/`).
 
 Chọn phạm vi rồi bắt đầu hội thoại: doanh thu theo ngày, sản phẩm bán chạy, so sánh doanh thu, chi phí, cảnh báo tồn kho, đề xuất nhập, dự báo đã lưu 7/30 ngày và model hiện hành. Hội thoại chỉ thuộc tài khoản tạo ra; tạo hội thoại mới khi muốn đổi cửa hàng. Enter gửi, Shift+Enter xuống dòng. Bảng nguồn kèm phạm vi, ngày, đơn vị và thời điểm truy vấn là cơ sở đối chiếu. Cảnh báo/đề xuất/dự báo là snapshot đã lưu, không được tự tính lại trong chat. Nếu chưa có dự báo đủ ngày, mở trang Dự báo bán hàng để tạo riêng.
 
@@ -657,8 +680,8 @@ Prepare the authentication seed, optionally `npm run seed:demo` for the small in
 | 4. Purchase and inventory | Manager creates a draft for two purchase units at 25.00 each; review, then receive | Draft does not change stock; receipt adds 24 base units at 2.08 per base unit, with linked lots; repeat receipt cannot add stock twice |
 | 5. Sale and reporting | STAFF sells two base units at 10.00 each | Total is 20.00, stock becomes 22; stored COGS is 4.16; manager dashboard for today shows revenue 20.00 and gross profit 15.84 if no other transactions exist |
 | 6. Errors and expenses | Try a sale above available stock; manager records an expense of 3.00 | Failed sale leaves stock/invoices unchanged; estimated operating profit becomes 12.84 for the example; STAFF cannot access expenses |
-| 7. Imports | ADMIN downloads a template, previews and confirms valid/invalid rows, then tries the same file again | Preview does not write business data; valid rows/documents import; one bad sales/purchase row rejects its whole document; duplicate file is blocked |
-| 8. Historical isolation | Import historical sales/purchases; load opening inventory only for a new Store × Product pair | Historical transactions retain import links and leave current stock unchanged; existing lots prevent opening-inventory import |
+| 7. Customer order | A customer registers, places a pickup order (cash on delivery) and tracks it; STAFF confirms, marks ready and hands over | One HD invoice is created at handover, held stock becomes a sale exactly once, another customer cannot open the order |
+| 8. History and codes | Manager opens Sales history page 2, searches an HD code, then the ZaloPay Sandbox tab | Row numbers continue across pages (page 2 starts at 21); an exact HD/PN code returns one record; the ledger lists every payment state without row numbers |
 | 9. Forecast | ADMIN runs one or three calendar months over covered v2 sample history | 36 eligible pairs and one INSUFFICIENT_HISTORY pair; each month has its own quantities/revenue; source and history cutoff remain visible |
 | 10. Replenishment | Generate from that completed run; manager reviews one recommendation | Demand, usable/incoming/safety stock and the zero-floor formula are visible; repeated generation reuses the snapshot |
 | 11. Human decision and purchase | Accept one, Adjust another with a reason, Reject another; explicitly create a draft for a positive approved quantity | No order appears on generation/decision alone; approved base quantity is rounded up to whole purchase units; repeated creation returns the linked order; rejected/zero quantities cannot create a draft |

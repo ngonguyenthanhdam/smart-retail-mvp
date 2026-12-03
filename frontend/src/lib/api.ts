@@ -1,3 +1,4 @@
+import { resolveApiBase } from './api-proxy-config';
 import { translateMessage } from './error-copy';
 
 export class ApiRequestError extends Error {
@@ -12,7 +13,8 @@ export class ApiRequestError extends Error {
   }
 }
 
-export const apiUrl = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001').replace(/\/$/, '');
+/** Absolute API origin on localhost profiles; `/api` (same origin) in the public-demo build. */
+export const apiUrl = resolveApiBase(process.env.NEXT_PUBLIC_API_URL);
 
 export async function downloadCsv(path: string, filename: string) {
   const response = await fetch(`${apiUrl}${path}`, {

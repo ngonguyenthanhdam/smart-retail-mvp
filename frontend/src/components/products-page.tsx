@@ -51,7 +51,7 @@ export function ProductsPage() {
     setRevision(revision + 1);
   }
   function deleteAction(row: Product) {
-    return row.canDelete && <RecordAction name={`${row.name} · ${row.sku}`} path={`/products/${row.id}`}
+    return row.deletion && <RecordAction name={`${row.name} · ${row.sku}`} path={`/products/${row.id}`} deletion={row.deletion}
       method="DELETE" onSaved={() => { setSuccess('deleted'); setQuery({ ...query, page: 1 }); reload(); }} />;
   }
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / 20));

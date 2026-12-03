@@ -7,5 +7,5 @@ export default defineConfig([
   ...nextTypescript,
   { rules: { 'no-empty': ['error', { allowEmptyCatch: true }] } },
   { files: ['tests/**/*.cjs'], rules: { '@typescript-eslint/no-require-imports': 'off' } },
-  globalIgnores(['.next/**', '.next-sandbox/**', 'out/**', 'next-env.d.ts']),
+  globalIgnores(['.next/**', '.next-sandbox/**', '.next-demo/**', 'out/**', 'next-env.d.ts']),
 ]);

@@ -32,13 +32,13 @@ export const vi = {
     label: 'Bán hàng',
     description: 'Tạo và tra cứu hóa đơn.',
   },
+  orders: {
+    label: 'Đơn khách hàng',
+    description: 'Đơn đặt qua web: nhận tại cửa hàng hoặc giao tận nơi.',
+  },
   expenses: {
     label: 'Chi phí',
     description: 'Chi phí vận hành.',
-  },
-  imports: {
-    label: 'Nhập dữ liệu',
-    description: 'Nhập dữ liệu từ tệp CSV hoặc Excel.',
   },
   forecasts: {
     label: 'Dự báo bán hàng',
@@ -86,13 +86,13 @@ export const en = {
     label: 'Sales',
     description: 'Record store sales and review transaction history.',
   },
+  orders: {
+    label: 'Customer orders',
+    description: 'Web orders for pickup or home delivery.',
+  },
   expenses: {
     label: 'Expenses',
     description: 'Keep operating expenses organized across the business.',
-  },
-  imports: {
-    label: 'Import Data',
-    description: 'Bring existing retail records into your workspace.',
   },
   forecasts: {
     label: 'Sales forecasts',

@@ -37,6 +37,7 @@ model Unit {
 }
 
 model Product {
+  customerOrderItems CustomerOrderItem[]
   id                  String                        @id @default(uuid()) @db.Uuid
   sku                 String                        @unique @db.VarChar(50)
   barcode             String?                       @unique @db.VarChar(100)
@@ -44,8 +45,8 @@ model Product {
   imageKey            String?                       @map("image_key") @db.VarChar(100)
   imagePath           String?                       @map("image_path") @db.VarChar(500)
   defaultSellingPrice Decimal?                      @map("default_selling_price") @db.Decimal(14, 2)
-  defaultMinStockLevel Decimal                      @default(0) @map("default_min_stock_level") @db.Decimal(14, 4)
-  defaultSafetyStock  Decimal                       @default(0) @map("default_safety_stock") @db.Decimal(14, 4)
+  defaultMinStockLevel Decimal                      @default(5) @map("default_min_stock_level") @db.Decimal(14, 4)
+  defaultSafetyStock  Decimal                       @default(10) @map("default_safety_stock") @db.Decimal(14, 4)
   isGlobalAllStores   Boolean                       @default(false) @map("is_global_all_stores")
   categoryId          String?                       @map("category_id") @db.Uuid
   baseUnitId          String?                       @map("base_unit_id") @db.Uuid
@@ -69,6 +70,7 @@ model Product {
   saleItems           SaleItem[]
   demandForecasts     DemandForecast[]
   recommendations     ReplenishmentRecommendation[]
+  monthlyReplenishmentBases ReplenishmentMonthlyBasis[]
   inventoryAlerts     InventoryAlert[]
 
   @@index([categoryId])
@@ -80,8 +82,8 @@ model StoreProduct {
   locationId    String?   @map("location_id") @db.Uuid
   productId     String?   @map("product_id") @db.Uuid
   sellingPrice  Decimal   @map("selling_price") @db.Decimal(14, 2)
-  safetyStock   Decimal?  @default(0) @map("safety_stock") @db.Decimal(14, 4)
-  minStockLevel Decimal?  @default(0) @map("min_stock_level") @db.Decimal(14, 4)
+  safetyStock   Decimal?  @default(10) @map("safety_stock") @db.Decimal(14, 4)
+  minStockLevel Decimal?  @default(5) @map("min_stock_level") @db.Decimal(14, 4)
   isActive      Boolean?  @default(true) @map("is_active")
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   location      Location? @relation(fields: [locationId], references: [id], onDelete: Restrict)
@@ -92,6 +94,7 @@ model StoreProduct {
 }
 
 model InventoryLot {
+  orderHolds          CustomerOrderHold[]
   openingBalanceAt DateTime? @map("opening_balance_at") @db.Timestamptz(6)
   reservations        PaymentReservation[]
   id                  String             @id @default(uuid()) @db.Uuid
@@ -110,6 +113,10 @@ model InventoryLot {
   location            Location?          @relation(fields: [locationId], references: [id], onDelete: Restrict)
   product             Product?           @relation(fields: [productId], references: [id], onDelete: Restrict)
 
+  /// Explicit quarantine for legacy lots blocked before expiry tracking was retired.
+  quarantinedAt       DateTime?          @map("quarantined_at") @db.Timestamptz(6)
+  quarantineReason    String?            @map("quarantine_reason") @db.VarChar(30)
+
   @@index([locationId, productId])
   @@index([expiryDate])
   @@map("inventory_lots")
@@ -125,6 +132,7 @@ model Role {
 }
 
 model Location {
+  customerOrders CustomerOrder[]
   scopedImportJobs ImportJob[]
   payments   Payment[]
   id             String          @id @default(uuid()) @db.Uuid
@@ -150,6 +158,7 @@ model Location {
 
   demandForecasts DemandForecast[]
   recommendations ReplenishmentRecommendation[]
+  monthlyReplenishmentBases ReplenishmentMonthlyBasis[]
   inventoryAlerts InventoryAlert[]
   aiDatasets      AiDataset[]
   aiChats         AiChatSession[]
@@ -158,6 +167,11 @@ model Location {
 }
 
 model User {
+  customerOrders         CustomerOrder[]               @relation("OrderCustomer")
+  cancelledOrders        CustomerOrder[]               @relation("OrderCanceller")
+  collectedOrders        CustomerOrder[]               @relation("OrderCashCollector")
+  handedOverOrders       CustomerOrder[]               @relation("OrderHandover")
+  orderEvents            CustomerOrderEvent[]
   payments   Payment[]
   id                     String                        @id @default(uuid()) @db.Uuid
   roleId                 Int                           @map("role_id") @db.SmallInt
@@ -175,6 +189,7 @@ model User {
   role                   Role                          @relation(fields: [roleId], references: [id], onDelete: Restrict)
   location               Location?                     @relation(fields: [locationId], references: [id], onDelete: Restrict)
   purchaseOrders         PurchaseOrder[]
+  purchaseAdjustments    PurchaseAdjustment[]
   sales                  Sale[]
   expenses               Expense[]
   importJobs             ImportJob[]
@@ -312,6 +327,8 @@ model AiAuditEvent {
 model PurchaseOrder {
   id                            String                       @id @default(uuid()) @db.Uuid
   orderNumber                   String                       @unique @map("order_number") @db.VarChar(50)
+  /// Short immutable display code (PN0001…), assigned by the database on insert.
+  displayCode                   String                       @unique @default(dbgenerated("rs_display_code('PN'::text, nextval('purchase_display_seq'::regclass))")) @map("display_code") @db.VarChar(20)
   importJobId                   String?                      @map("import_job_id") @db.Uuid
   replenishmentRecommendationId String?                      @unique @map("replenishment_recommendation_id") @db.Uuid
   recommendation                ReplenishmentRecommendation? @relation(fields: [replenishmentRecommendationId], references: [id], onDelete: Restrict)
@@ -328,6 +345,9 @@ model PurchaseOrder {
   location                      Location?                    @relation(fields: [locationId], references: [id], onDelete: Restrict)
   creator                       User?                        @relation(fields: [createdBy], references: [id], onDelete: Restrict)
   items                         PurchaseOrderItem[]
+  revision                      Int                          @default(0)
+  cancelledAt                   DateTime?                    @map("cancelled_at") @db.Timestamptz(6)
+  adjustments                   PurchaseAdjustment[]
 
   @@index([locationId, orderedAt])
   @@index([importJobId])
@@ -349,16 +369,43 @@ model PurchaseOrderItem {
   purchaseOrder    PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
   product          Product?       @relation(fields: [productId], references: [id], onDelete: Restrict)
   inventoryLots    InventoryLot[]
+  /// A received line reversed by an adjustment document (quantities kept for history).
+  reversedAt       DateTime?      @map("reversed_at") @db.Timestamptz(6)
 
   @@map("purchase_order_items")
 }
 
+/// Signed adjustment/cancellation of a received purchase, with before/after for audit.
+model PurchaseAdjustment {
+  id              String        @id @default(uuid()) @db.Uuid
+  purchaseOrderId String        @map("purchase_order_id") @db.Uuid
+  kind            String        @db.VarChar(20)
+  reason          String        @db.Text
+  actorId         String        @map("actor_id") @db.Uuid
+  idempotencyKey  String        @unique @map("idempotency_key") @db.VarChar(100)
+  requestHash     String        @map("request_hash") @db.Char(64)
+  revisionBefore  Int           @map("revision_before")
+  revisionAfter   Int           @map("revision_after")
+  before          Json
+  after           Json
+  delta           Json
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  actor           User          @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseOrderId])
+  @@map("purchase_adjustments")
+}
+
 model Sale {
+  customerOrder   CustomerOrder?
   isSandbox       Boolean    @default(false) @map("is_sandbox")
   paymentMethod   String?    @map("payment_method") @db.VarChar(10)
   payment     Payment?
   id              String     @id @default(uuid()) @db.Uuid
   invoiceNumber   String     @unique @map("invoice_number") @db.VarChar(50)
+  /// Short immutable display code (HD0001…), assigned by the database on insert.
+  displayCode     String     @unique @default(dbgenerated("rs_display_code('HD'::text, nextval('sale_display_seq'::regclass))")) @map("display_code") @db.VarChar(20)
   clientRequestId String?    @unique @map("client_request_id") @db.VarChar(100)
   requestHash     String?    @map("request_hash") @db.Char(64)
   importJobId     String?    @map("import_job_id") @db.Uuid
@@ -509,6 +556,12 @@ model ReplenishmentRecommendation {
   decidedBy              String?        @map("decided_by") @db.Uuid
   decidedAt              DateTime?      @map("decided_at") @db.Timestamptz(6)
   decisionNote           String?        @map("decision_note") @db.Text
+  monthlyBasisId         String?        @map("monthly_basis_id") @db.Uuid
+  minStockSnapshot       Decimal?       @map("min_stock_snapshot") @db.Decimal(14, 4)
+  thresholdQuantity      Decimal?       @map("threshold_quantity") @db.Decimal(14, 4)
+  monthlyRemainingQuantity Decimal?     @map("monthly_remaining_quantity") @db.Decimal(14, 4)
+  incomingPolicy         String?        @map("incoming_policy") @db.VarChar(30)
+  monthlyBasis           ReplenishmentMonthlyBasis? @relation(fields: [monthlyBasisId], references: [id], onDelete: Restrict)
   forecast               DemandForecast? @relation(fields: [demandForecastId], references: [id], onDelete: Restrict)
   location               Location       @relation(fields: [locationId], references: [id], onDelete: Restrict)
   product                Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
@@ -517,7 +570,33 @@ model ReplenishmentRecommendation {
 
   @@index([locationId, decisionStatus])
   @@index([demandForecastId])
+  @@index([monthlyBasisId])
   @@map("replenishment_recommendations")
+}
+
+/// Closed Asia/Ho_Chi_Minh month basis per store and product (R received, S sold, B base).
+model ReplenishmentMonthlyBasis {
+  id                      String    @id @default(uuid()) @db.Uuid
+  locationId              String    @map("location_id") @db.Uuid
+  productId               String    @map("product_id") @db.Uuid
+  periodStart             DateTime  @map("period_start") @db.Date
+  receivedQuantity        Decimal   @map("received_quantity") @db.Decimal(14, 4)
+  soldQuantity            Decimal   @map("sold_quantity") @db.Decimal(14, 4)
+  baseQuantity            Decimal?  @map("base_quantity") @db.Decimal(14, 4)
+  rule                    String    @db.VarChar(20)
+  receiptsWithoutDate     Int       @default(0) @map("receipts_without_date")
+  evaluatedAt             DateTime  @default(now()) @map("evaluated_at") @db.Timestamptz(6)
+  revisedReceivedQuantity Decimal?  @map("revised_received_quantity") @db.Decimal(14, 4)
+  revisedSoldQuantity     Decimal?  @map("revised_sold_quantity") @db.Decimal(14, 4)
+  revisedBaseQuantity     Decimal?  @map("revised_base_quantity") @db.Decimal(14, 4)
+  revisedAt               DateTime? @map("revised_at") @db.Timestamptz(6)
+  location                Location  @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  product                 Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  recommendations         ReplenishmentRecommendation[]
+
+  @@unique([locationId, productId, periodStart], map: "replenishment_monthly_bases_period_key")
+  @@index([productId])
+  @@map("replenishment_monthly_bases")
 }
 
 model SalesHistoryCoverage {
@@ -585,6 +664,9 @@ model Payment {
   creator     User     @relation(fields: [userId], references: [id], onDelete: Restrict)
   sale        Sale?    @relation(fields: [saleId], references: [id], onDelete: Restrict)
   reservations PaymentReservation[]
+  /// Order-channel wallet payment; the order (not the payment) owns the stock hold.
+  customerOrderId String? @map("customer_order_id") @db.Uuid
+  customerOrder   CustomerOrder? @relation(fields: [customerOrderId], references: [id], onDelete: Restrict)
 
   @@unique([provider, transId])
   @@index([status, nextCheck])
@@ -601,4 +683,98 @@ model PaymentReservation {
   @@id([paymentId, lotId])
   @@index([lotId])
   @@map("payment_reservations")
+}
+
+/// Customer order for one store, picked up or delivered. Stock is held by customer_order_holds
+/// until handover, when exactly one Sale is recorded.
+model CustomerOrder {
+  id                  String    @id @db.Uuid
+  orderNumber         String    @unique @map("order_number") @db.VarChar(30)
+  requestId           String    @unique @map("request_id") @db.Uuid
+  requestHash         String    @map("request_hash") @db.Char(64)
+  customerId          String    @map("customer_id") @db.Uuid
+  locationId          String    @map("location_id") @db.Uuid
+  fulfillmentMethod   String    @map("fulfillment_method") @db.VarChar(10)
+  paymentMethod       String    @map("payment_method") @db.VarChar(10)
+  status              String    @default("OPEN") @db.VarChar(12)
+  fulfillmentStatus   String    @default("PLACED") @map("fulfillment_status") @db.VarChar(20)
+  paymentStatus       String    @default("UNPAID") @map("payment_status") @db.VarChar(20)
+  subtotal            Decimal   @db.Decimal(14, 2)
+  totalAmount         Decimal   @map("total_amount") @db.Decimal(14, 2)
+  contactName         String?   @map("contact_name") @db.VarChar(150)
+  contactPhone        String?   @map("contact_phone") @db.VarChar(20)
+  deliveryAddress     String?   @map("delivery_address") @db.VarChar(300)
+  note                String?   @db.VarChar(300)
+  holdExpiresAt       DateTime? @map("hold_expires_at") @db.Timestamptz(6)
+  cancelRequestedAt   DateTime? @map("cancel_requested_at") @db.Timestamptz(6)
+  cancelRequestReason String?   @map("cancel_request_reason") @db.VarChar(300)
+  cancelReason        String?   @map("cancel_reason") @db.VarChar(300)
+  cancelledById       String?   @map("cancelled_by") @db.Uuid
+  cancelledAt         DateTime? @map("cancelled_at") @db.Timestamptz(6)
+  cashCollectedById   String?   @map("cash_collected_by") @db.Uuid
+  cashCollectedAt     DateTime? @map("cash_collected_at") @db.Timestamptz(6)
+  handedOverById      String?   @map("handed_over_by") @db.Uuid
+  handedOverAt        DateTime? @map("handed_over_at") @db.Timestamptz(6)
+  saleId              String?   @unique @map("sale_id") @db.Uuid
+  version             Int       @default(0)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  customer            User      @relation("OrderCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  location            Location  @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  cancelledBy         User?     @relation("OrderCanceller", fields: [cancelledById], references: [id], onDelete: Restrict)
+  cashCollectedBy     User?     @relation("OrderCashCollector", fields: [cashCollectedById], references: [id], onDelete: Restrict)
+  handedOverBy        User?     @relation("OrderHandover", fields: [handedOverById], references: [id], onDelete: Restrict)
+  sale                Sale?     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  items               CustomerOrderItem[]
+  holds               CustomerOrderHold[]
+  events              CustomerOrderEvent[]
+  payments            Payment[]
+
+  @@index([customerId, createdAt(sort: Desc)], map: "customer_orders_customer_idx")
+  @@index([locationId, status, createdAt(sort: Desc)], map: "customer_orders_location_idx")
+  @@map("customer_orders")
+}
+
+model CustomerOrderItem {
+  id          String        @id @db.Uuid
+  orderId     String        @map("order_id") @db.Uuid
+  productId   String        @map("product_id") @db.Uuid
+  productName String        @map("product_name") @db.VarChar(255)
+  unitName    String?       @map("unit_name") @db.VarChar(100)
+  quantity    Decimal       @db.Decimal(14, 4)
+  unitPrice   Decimal       @map("unit_price") @db.Decimal(14, 2)
+  lineTotal   Decimal       @map("line_total") @db.Decimal(14, 2)
+  order       CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  product     Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, productId])
+  @@map("customer_order_items")
+}
+
+model CustomerOrderHold {
+  orderId  String        @map("order_id") @db.Uuid
+  lotId    String        @map("lot_id") @db.Uuid
+  quantity Decimal       @db.Decimal(14, 4)
+  order    CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  lot      InventoryLot  @relation(fields: [lotId], references: [id], onDelete: Restrict)
+
+  @@id([orderId, lotId])
+  @@index([lotId], map: "customer_order_holds_lot_idx")
+  @@map("customer_order_holds")
+}
+
+model CustomerOrderEvent {
+  id        String        @id @db.Uuid
+  orderId   String        @map("order_id") @db.Uuid
+  actorId   String?       @map("actor_id") @db.Uuid
+  action    String        @db.VarChar(40)
+  fromState String?       @map("from_state") @db.VarChar(80)
+  toState   String?       @map("to_state") @db.VarChar(80)
+  detail    Json?
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  order     CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  actor     User?         @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, createdAt], map: "customer_order_events_order_idx")
+  @@map("customer_order_events")
 }

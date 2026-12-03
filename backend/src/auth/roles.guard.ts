@@ -18,8 +18,12 @@ export class RolesGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (!roles) return true;
     const user = context.switchToHttp().getRequest<AuthenticatedRequest>().user;
+    // Routes without @Roles are internal: a CUSTOMER must be listed explicitly.
+    if (!roles) {
+      if (user?.role === 'CUSTOMER') throw new ForbiddenException('Your role cannot perform this action.');
+      return true;
+    }
     if (!user) throw new UnauthorizedException();
     if (!roles.includes(user.role))
       throw new ForbiddenException('Your role cannot perform this action.');

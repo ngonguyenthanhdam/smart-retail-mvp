@@ -17,6 +17,7 @@ import type { Location } from '@/lib/locations';
 import type { Page, StoreProduct } from '@/lib/catalog';
 
 import { CatalogCard, CatalogViewToggle } from './catalog-cards';
+import { RecordAction } from './record-action';
 import { formatMoney } from '@/lib/format';
 
 export function StoreProductsPage() {
@@ -280,6 +281,9 @@ export function StoreProductsPage() {
                               >
                                 {a.edit}
                               </button>
+                              {row.deletion && <RecordAction name={`${row.product.name} · ${row.location.name}`}
+                                path={`/store-products/${row.id}`} method="DELETE" deletion={row.deletion}
+                                onSaved={() => { setSuccess(true); reload(); }} />}
                             </td>
                           )}
                         </tr>

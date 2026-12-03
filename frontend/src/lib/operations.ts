@@ -8,6 +8,7 @@ export type OperationProduct = {
 };
 export type Purchase = {
   id: string;
+  displayCode: string;
   orderNumber: string;
   locationId: string;
   status: 'DRAFT' | 'RECEIVED' | 'CANCELLED';
@@ -18,9 +19,37 @@ export type Purchase = {
   location: { id: string; code: string; name: string } | null;
   creator: { fullName: string } | null;
 };
+export type PurchaseLineState = {
+  itemId: string;
+  productId: string | null;
+  lotId: string | null;
+  receivedBaseQuantity: string;
+  onHand: string;
+  held: string;
+  sold: string;
+  maxDecrease: string;
+  canReverse: boolean;
+  canChangeCost: boolean;
+  blockers: string[];
+};
+export type PurchaseAdjustment = {
+  id: string;
+  kind: 'ADJUST' | 'CANCEL';
+  reason: string;
+  createdAt: string;
+  revisionBefore: number;
+  revisionAfter: number;
+  delta: { action: string; itemId: string; productId: string | null; baseDelta: string; unitCostBefore?: string; unitCostAfter?: string }[];
+  actor: { fullName: string } | null;
+};
 export type PurchaseDetail = Purchase & {
   replenishmentRecommendationId: string | null;
   importJobId: string | null;
+  revision?: number;
+  cancelledAt?: string | null;
+  /** Received purchases only: what each line's own lot still allows. */
+  adjustability?: PurchaseLineState[] | null;
+  adjustments?: PurchaseAdjustment[];
   items: {
     id: string;
     productId: string;
@@ -31,6 +60,7 @@ export type PurchaseDetail = Purchase & {
     lotNumber: string | null;
     expiryDate: string | null;
     lineTotal: string;
+    reversedAt?: string | null;
     product: OperationProduct | null;
   }[];
 };
@@ -39,6 +69,7 @@ export type Sale = {
   paymentMethod?: 'CASH' | 'MOMO' | 'ZALOPAY' | null;
   payment?: { transId: string | null } | null;
   id: string;
+  displayCode: string;
   invoiceNumber: string;
   locationId: string;
   status: 'COMPLETED' | 'VOIDED';

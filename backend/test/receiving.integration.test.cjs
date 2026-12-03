@@ -24,10 +24,11 @@ test('Atomic purchase receiving and source linkage', async (t) => {
     createdAt: new Date(),
   });
   const today = businessDate();
-  const payload = (expiryDate = addDays(today, 20), locationId = f.storeA.id) => ({
+  // Expiry tracking retired: purchase lines carry no expiry date, even for a legacy tracked product.
+  const payload = (locationId = f.storeA.id, extra = {}) => ({
     locationId,
     orderedAt: new Date().toISOString(),
-    items: [{ productId: product.id, purchaseQuantity: '2', unitCost: '25', expiryDate }],
+    items: [{ productId: product.id, purchaseQuantity: '2', unitCost: '25', ...extra }],
   });
   async function draft(data = payload(), cookie = manager) {
     const r = await f.create('/purchases', 'purchaseOrder', cookie, data);
@@ -57,7 +58,8 @@ test('Atomic purchase receiving and source linkage', async (t) => {
       assert.equal(lots.length, 1);
       assert.equal(lots[0].quantityOnHand.toString(), '24');
       assert.equal(lots[0].unitCost.toString(), '2.08');
-      assert.equal(lots[0].expiryDate.toISOString().slice(0, 10), addDays(today, 20));
+      assert.equal(lots[0].expiryDate, null);
+      assert.equal(lots[0].quarantinedAt, null);
       assert.equal(lots[0].lotNumber, body.items[0].lotNumber);
       assert.ok(lots[0].lotNumber.startsWith('LOT-'));
       const rows = await (await f.request(`/inventory?locationId=${f.storeA.id}`, manager)).json();
@@ -72,27 +74,20 @@ test('Atomic purchase receiving and source linkage', async (t) => {
       (await f.request(`/purchases/${received.id}`, manager, 'PATCH', payload())).status,
       409,
     );
-    assert.equal(
-      (await f.request(`/purchases/${received.id}/cancel`, manager, 'POST', {})).status,
-      409,
-    );
+    // A received purchase is only cancelled with a reason, request key and revision (adjustment document).
+    const cancel = await f.request(`/purchases/${received.id}/cancel`, manager, 'POST', {});
+    assert.equal(cancel.status, 400);
+    assert.equal((await cancel.json()).code, 'REASON_REQUIRED');
+    assert.equal((await f.request(`/purchases/${received.id}`, manager, 'DELETE')).status, 409);
     await assert.rejects(
       f.prisma.purchaseOrderItem.delete({ where: { id: received.items[0].id } }),
     );
   });
-  await t.test('Missing/past expiry rolls back the status and all lot writes', async () => {
-    for (const date of [null, addDays(today, -1)]) {
-      const order = await draft(payload(date));
-      const r = await receive(order.id);
+  await t.test('Expiry dates are rejected on drafts; a failing second line rolls back every lot write', async () => {
+    for (const date of [addDays(today, 20), addDays(today, -1)]) {
+      const r = await f.request('/purchases', manager, 'POST', payload(f.storeA.id, { expiryDate: date }));
       assert.equal(r.status, 400);
-      assert.equal((await r.json()).code, 'INVALID_EXPIRY_DATE');
-      const row = await f.prisma.purchaseOrder.findUnique({ where: { id: order.id } });
-      assert.equal(row.status, 'DRAFT');
-      assert.equal(row.receivedAt, null);
-      assert.equal(
-        await f.prisma.inventoryLot.count({ where: { purchaseOrderItemId: order.items[0].id } }),
-        0,
-      );
+      assert.equal((await r.json()).code, 'EXPIRY_TRACKING_RETIRED');
     }
 
     const order = await draft();
@@ -108,8 +103,9 @@ test('Atomic purchase receiving and source linkage', async (t) => {
         productId: product.id,
         purchaseQuantity: 1,
         baseQuantity: 6,
-        unitCost: 25,
-        lineTotal: 25,
+        unitCost: 0,
+        costPending: true,
+        lineTotal: 0,
       },
     });
     assert.equal((await receive(order.id)).status, 400);
@@ -136,7 +132,7 @@ test('Atomic purchase receiving and source linkage', async (t) => {
   await t.test(
     'Staff and foreign stores cannot receive; discontinued products preserve outstanding orders',
     async () => {
-      const other = await draft(payload(addDays(today, 20), f.storeB.id), admin);
+      const other = await draft(payload(f.storeB.id), admin);
       assert.equal((await receive(other.id)).status, 404);
       assert.equal((await receive(other.id, staff)).status, 403);
       const cancelled = await draft();

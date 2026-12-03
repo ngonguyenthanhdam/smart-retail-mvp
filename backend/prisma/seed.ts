@@ -14,6 +14,7 @@ const initialRoles = [
   { code: 'ADMIN', name: 'Administrator' },
   { code: 'STORE_MANAGER', name: 'Store Manager' },
   { code: 'STAFF', name: 'Staff' },
+  { code: 'CUSTOMER', name: 'Customer' },
 ] as const;
 
 export function loadInitialAdmin(environment: NodeJS.ProcessEnv): InitialAdmin {

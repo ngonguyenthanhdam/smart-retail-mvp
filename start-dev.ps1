@@ -2,12 +2,16 @@
 param(
     [switch]$NoBrowser,
     [switch]$Sandbox,
+    # Opt-in public demo build: Sandbox database/secrets, production builds, same-origin /api proxy,
+    # Secure cookie. It opens no Internet access by itself (see scripts/public-demo.ps1).
+    [switch]$PublicDemo,
 
     [ValidateSet('ML', 'Backend', 'Frontend', 'Mailpit')]
     [string]$Service
 )
 
 $ErrorActionPreference = 'Stop'
+if ($PublicDemo) { $Sandbox = [switch]$true }
 $ProjectRoot = $PSScriptRoot
 $LauncherPath = $PSCommandPath
 $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -83,7 +87,12 @@ function Test-ServiceHealth($Entry) {
             return $false
         }
         if ($Entry.Name -eq 'Frontend') {
-            return $response.Content -match '<title>[^<]*RetailSense'
+            if ($response.Content -notmatch '<title>[^<]*RetailSense') { return $false }
+            if (-not $PublicDemo) { return $true }
+            # The browser reaches the API only through the same origin: prove the proxy works.
+            $api = Invoke-WebRequest -Uri ($Entry.Url + '/api/health') -UseBasicParsing -TimeoutSec 5
+            $apiBody = $api.Content | ConvertFrom-Json
+            return $api.StatusCode -eq 200 -and $apiBody.status -eq 'ok' -and $apiBody.environment -eq 'sandbox'
         }
         $body = $response.Content | ConvertFrom-Json
         if ($Entry.Name -eq 'ML') {
@@ -140,6 +149,7 @@ function Start-ServiceConsole($Entry) {
 
     $arguments = '-NoProfile -ExecutionPolicy Bypass -NoExit -File "{0}" -Service {1}' -f $LauncherPath, $Entry.Name
     if ($Sandbox) { $arguments += ' -Sandbox' }
+    if ($PublicDemo) { $arguments += ' -PublicDemo' }
     if ($NoBrowser) {
         $prefix = if ($Sandbox) { 'sandbox-' } else { '' }
         $log = Join-Path $LocalDirectory ("launcher-" + $prefix + $Entry.Name)
@@ -175,6 +185,25 @@ if ($Service) {
         }
         else {
             Use-ProjectNode $ProjectRoot
+            if ($PublicDemo -and $Service -eq 'Backend') {
+                # Compile the current source, then serve it on loopback with the public-demo settings.
+                & npm.cmd run build
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                $env:RETAILSENSE_PUBLIC_DEMO = 'true'
+                & node.exe (Join-Path $ProjectRoot 'scripts/start-sandbox.cjs')
+                exit $LASTEXITCODE
+            }
+            if ($PublicDemo -and $Service -eq 'Frontend') {
+                # Production build in .next-demo; the browser calls /api on the same origin only.
+                $env:RETAILSENSE_SANDBOX = $null
+                $env:NODE_ENV = $null
+                $env:NEXT_PUBLIC_API_URL = '/api'
+                $env:RETAILSENSE_API_PROXY_TARGET = 'http://127.0.0.1:3101'
+                & npm.cmd run build
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                & (Join-Path $ProjectRoot 'frontend\node_modules\.bin\next.cmd') start --hostname 127.0.0.1 --port 3100
+                exit $LASTEXITCODE
+            }
             if ($Sandbox -and $Service -eq 'Backend') {
                 & node.exe (Join-Path $ProjectRoot 'scripts/start-sandbox.cjs')
                 exit $LASTEXITCODE
@@ -250,8 +279,10 @@ try {
         Start-ServiceConsole $entry
     }
 
-    Write-Host '[WAIT] Checking service health for up to about 120 seconds...'
-    $deadline = [DateTime]::UtcNow.AddSeconds(120)
+    # Public demo builds backend and frontend first, so it needs longer than the dev servers.
+    $waitSeconds = if ($PublicDemo) { 600 } else { 120 }
+    Write-Host "[WAIT] Checking service health for up to about $waitSeconds seconds..."
+    $deadline = [DateTime]::UtcNow.AddSeconds($waitSeconds)
     $pending = @($Services)
     do {
         $pending = @($pending | Where-Object {
@@ -275,6 +306,16 @@ try {
     Write-Host '========================================'
     $website = 'http://localhost:3000'
     if ($Sandbox) { $website = 'http://127.0.0.1:3100'; Write-Host 'SANDBOX - isolated demo database' }
+    if ($PublicDemo) {
+        Write-Host 'PUBLIC DEMO BUILD - same-origin /api proxy, Secure cookie, backend on loopback only'
+        $publicFile = Join-Path $LocalDirectory 'public-demo.env'
+        if (Test-Path -LiteralPath $publicFile) {
+            Write-Host "Allowed public origin: $((Read-ProjectEnvironment $publicFile).PUBLIC_ORIGIN)"
+        }
+        else {
+            Write-Host 'No public origin configured: reachable from this computer only.'
+        }
+    }
     Write-Host "Frontend : $website"
     foreach ($entry in $Services | Where-Object Name -ne 'Frontend') { Write-Host "$($entry.Name) : $($entry.Url)" }
     Write-Host "Database : PostgreSQL localhost:$(Get-ProjectDatabasePort $ProjectRoot)"

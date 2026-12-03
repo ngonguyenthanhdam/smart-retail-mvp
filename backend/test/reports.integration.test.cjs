@@ -22,38 +22,19 @@ test('Operational dashboard uses exact historical snapshots and enforces report 
       sellingPrice: 10,
       minStockLevel: 2,
     });
-  const saleHeader =
-    'sale_reference,store_code,sale_date,product_sku,quantity,unit_price,discount_amount,cost_of_goods_sold';
-  const ref = f.code();
-  const bytes = [
-    saleHeader,
-    `${ref},${f.storeA.code},2025-04-10T17:00:00Z,${product.sku},2,10,3,7`,
-    `${ref},${f.storeA.code},2025-04-10T17:00:00Z,${product.sku},1,10,3,4`,
-    `${f.code()},${f.storeB.code},2025-04-11T16:59:59Z,${product.sku},4,20,0,30`,
-  ].join('\n');
-  for (const [type, data] of [
-    ['SALE', bytes],
-    [
-      'EXPENSE',
-      [
-        'expense_type,amount,expense_date,location_code',
-        `OTHER,2,2025-04-11,${f.storeA.code}`,
-        `RENT,3,2025-04-11,${f.storeB.code}`,
-        'SALARY,5,2025-04-11,',
-      ].join('\n'),
-    ],
-  ]) {
-    const preview = await f.upload(type, data);
-    assert.equal(preview.body.invalidRows, 0);
-    assert.equal(
-      (
-        await f.request(`/imports/${preview.body.id}/confirm`, admin, 'POST', {
-          previewToken: preview.body.previewToken,
-        })
-      ).status,
-      201,
-    );
-  }
+  // Historical rows seeded directly (business Data Import was retired). Same values as before:
+  // store A invoice with two lines and a 3 discount, store B single line; three expenses.
+  await f.fixture('sale', { invoiceNumber: f.code(), locationId: f.storeA.id, soldAt: new Date('2025-04-10T17:00:00Z'),
+    subtotal: 30, discountAmount: 3, totalAmount: 27, status: 'COMPLETED', createdAt: new Date(),
+    items: { create: [
+      { productId: product.id, quantity: 2, unitPrice: 10, lineTotal: 20, costOfGoodsSold: 7 },
+      { productId: product.id, quantity: 1, unitPrice: 10, lineTotal: 10, costOfGoodsSold: 4 },
+    ] } });
+  await f.fixture('sale', { invoiceNumber: f.code(), locationId: f.storeB.id, soldAt: new Date('2025-04-11T16:59:59Z'),
+    subtotal: 80, discountAmount: 0, totalAmount: 80, status: 'COMPLETED', createdAt: new Date(),
+    items: { create: [{ productId: product.id, quantity: 4, unitPrice: 20, lineTotal: 80, costOfGoodsSold: 30 }] } });
+  for (const [expenseType, amount, locationId] of [['OTHER', 2, f.storeA.id], ['RENT', 3, f.storeB.id], ['SALARY', 5, null]])
+    await f.fixture('expense', { expenseType, amount, expenseDate: new Date('2025-04-11'), locationId, createdAt: new Date() });
   const insertSale = async (status, date, total = 100) =>
     f.fixture('sale', {
       invoiceNumber: f.code(),
@@ -148,8 +129,9 @@ test('Operational dashboard uses exact historical snapshots and enforces report 
       assert.equal(Number(d.inventory.quantity), 2);
       assert.equal(Number(d.inventory.value), 8);
       assert.equal(d.inventory.lowStockPairs, 2);
-      assert.equal(d.inventory.expiredLots, 1);
-      assert.equal(d.inventory.expiringLots, 1);
+      // Expiry tracking retired: the legacy lot past its date is reported as blocked stock.
+      assert.equal(d.inventory.blockedLots, 1);
+      assert.equal(Number(d.inventory.blockedQuantity), 1);
       assert.equal(d.inventory.activeProducts, 2);
       assert.equal(d.inventory.asOf, today);
     },

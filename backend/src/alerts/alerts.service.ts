@@ -6,11 +6,13 @@ import { resolveLocationScope } from '../auth/location-scope';
 import { bodyObject, choiceValue, uuidValue } from '../common/validation';
 import { operationQuery, locationSelect, writeActor } from '../common/operations';
 import { databaseError } from '../common/database-errors';
-import { addDays, businessDate } from '../inventory/expiry';
+import { businessDate } from '../inventory/expiry';
 import { stockSnapshot } from '../replenishment/stock-snapshot';
 import { demandWindow } from '../forecasts/forecast-period';
 
+// EXPIRY_RISK stays readable as history; expiry tracking was retired so it is no longer raised.
 const types = ['STOCKOUT_RISK', 'OVERSTOCK_RISK', 'EXPIRY_RISK'] as const;
+const raisedTypes = ['STOCKOUT_RISK', 'OVERSTOCK_RISK'] as const;
 const alertInclude = {
   location: { select: locationSelect },
   product: {
@@ -159,13 +161,7 @@ export class AlertsService {
     for (const config of pairs) {
       if (!config.locationId || !config.productId || !config.product) continue;
       const pair = { locationId: config.locationId, productId: config.productId };
-      const snapshot = await stockSnapshot(
-        tx,
-        pair.locationId,
-        pair.productId,
-        !!config.product.trackExpiry,
-        today,
-      );
+      const snapshot = await stockSnapshot(tx, pair.locationId, pair.productId, undefined, today);
       const total = snapshot.current.add(snapshot.incoming);
       const safety = config.safetyStock ?? new Prisma.Decimal(0);
       const unit = config.product.baseUnit?.symbol ?? config.product.baseUnit?.code ?? '';
@@ -176,29 +172,13 @@ export class AlertsService {
         value.gt(0) && value.lt(10 ** -estimateDigits / 2)
           ? `< ${exact(new Prisma.Decimal(10 ** -estimateDigits))}`
           : `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: estimateDigits }).format(value.toNumber())} ${unit}`;
-      for (const alertType of types) {
+      for (const alertType of raisedTypes) {
         let condition = false;
         let message = '';
         let severity = 'MEDIUM';
         let demandForecastId: string | null = null;
-        let inventoryLotId: string | null = null;
-        if (alertType === 'EXPIRY_RISK') {
-          const lots = snapshot.lots
-            .filter(
-              (l) => l.expiryDate && l.expiryDate.toISOString().slice(0, 10) <= addDays(today, 30),
-            )
-            .sort(
-              (a, b) =>
-                a.expiryDate!.getTime() - b.expiryDate!.getTime() || a.id.localeCompare(b.id),
-            );
-          if (lots.length) {
-            condition = true;
-            inventoryLotId = lots[0]!.id;
-            const expired = lots[0]!.expiryDate!.toISOString().slice(0, 10) < today;
-            severity = expired ? 'HIGH' : 'MEDIUM';
-            message = `${lots.length} lô còn hàng đã hết hạn hoặc sẽ hết hạn trong 30 ngày. Hạn sớm nhất: ${lots[0]!.expiryDate!.toISOString().slice(0, 10)}${expired ? ' (đã hết hạn)' : ''}. Kiểm tra hàng tồn theo lô.`;
-          }
-        } else if (config.forecastEnabled) {
+        const inventoryLotId: string | null = null;
+        if (config.forecastEnabled) {
           const days = alertType === 'STOCKOUT_RISK' ? 30 : 90;
           const forecasts = await tx.demandForecast.findMany({
             where: { ...pair, periodEnd: { gte: new Date(today) }, run: { status: 'COMPLETED' } },

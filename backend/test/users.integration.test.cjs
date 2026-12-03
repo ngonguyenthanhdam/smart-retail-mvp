@@ -296,8 +296,10 @@ test(
         const first = await res.json();
         assert.equal(first.items.length, 1);
         assert.equal(first.total, 3);
-        const { canDelete, ...accountFields } = first.items[0];
+        const { canDelete, deletion, ...accountFields } = first.items[0];
         assert.equal(typeof canDelete, 'boolean');
+        assert.ok(['HARD', 'SOFT', 'BLOCKED'].includes(deletion.mode));
+        assert.ok(Array.isArray(deletion.reasons));
         assertSafe(accountFields);
         const second = await (
           await request(

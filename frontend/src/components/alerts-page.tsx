@@ -197,7 +197,6 @@ export function AlertsPage() {
         items={[
           { key: 'open', label: p.openAlerts, icon: ShieldAlert, tone: 'amber' },
           { key: 'urgent', label: p.urgent, icon: AlertTriangle, tone: 'red' },
-          { key: 'expiry', label: p.expiryAlerts, icon: Clock3, tone: 'amber' },
           { key: 'resolved', label: p.resolved, icon: CheckCircle2, tone: 'green' },
         ]}
       />

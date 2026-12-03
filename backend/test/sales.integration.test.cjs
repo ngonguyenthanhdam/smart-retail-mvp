@@ -49,13 +49,15 @@ test('Atomic sales, FEFO/FIFO and historical pricing', async (t) => {
     Number((await f.prisma.inventoryLot.findUnique({ where: { id: l.id } })).quantityOnHand);
 
   await t.test(
-    'Staff sale consumes multiple FEFO lots, excludes expired/undated lots and stores rounded COGS',
+    'Staff sale consumes legacy FEFO lots, excludes expired and quarantined lots and stores rounded COGS',
     async () => {
       const p = await product(true, '12.50');
       const later = await lot(p, '5', '5', -10, 10);
       const sooner = await lot(p, '2', '3', -1, 0);
       const expired = await lot(p, '100', '1', -20, -1);
       const undated = await lot(p, '100', '1', -30);
+      // State after the expiry retirement migration: an undated lot of a tracked product is quarantined.
+      await f.prisma.inventoryLot.update({ where: { id: undated.id }, data: { quarantinedAt: new Date(), quarantineReason: 'MISSING_EXPIRY' } });
       const r = await sell(payload(p, '3'));
       assert.equal(r.status, 201);
       assert.equal(r.body.status, 'COMPLETED');
@@ -348,7 +350,7 @@ test('Atomic sales, FEFO/FIFO and historical pricing', async (t) => {
     assert.equal(review.status, 'REVIEW_REQUIRED');
     assert.equal(review.saleId, null);
   });
-  await t.test('Sandbox orders hold stock, query verified receipts, and isolate demo revenue', async t => {
+  await t.test('Sandbox orders hold stock, query verified receipts, and count each verified sale once', async t => {
     const { ZaloPayGateway } = require('../dist/src/payments/zalopay-gateway');
     const { ZaloPayService } = require('../dist/src/payments/zalopay.service');
     const gateway = f.app.get(ZaloPayGateway);
@@ -384,9 +386,18 @@ test('Atomic sales, FEFO/FIFO and historical pricing', async (t) => {
     assert.equal(await remaining(stock),4);
     const report = async () => (await (await f.request('/reports/dashboard?locationId='+f.storeA.id,admin)).json()).metrics;
     const baseline=await report();
+    // Contract 01: a verified PAID Sandbox payment linked to a COMPLETED sale is business
+    // revenue for the project, counted once. Pending/failed/cancelled/expired/review are not.
+    const expectPaid = async (paidSales) => {
+      const now = await report();
+      assert.equal(Number(now.revenue) - Number(baseline.revenue), 7500 * paidSales);
+      assert.equal(now.invoices - baseline.invoices, paidSales);
+      assert.equal(Number(now.quantity) - Number(baseline.quantity), paidSales);
+    };
     result={return_code:1,sub_return_code:1,amount:7499,zp_trans_id:'901234567890123456'};
     await due(pending.id);
     assert.equal((await f.prisma.payment.findUniqueOrThrow({where:{id:pending.id}})).status,'REVIEW_REQUIRED');
+    await expectPaid(0);
     result.amount=7500;
     await due(pending.id);
     await due(pending.id);
@@ -395,7 +406,7 @@ test('Atomic sales, FEFO/FIFO and historical pricing', async (t) => {
     assert.equal(paid.transId,result.zp_trans_id);
     assert.equal(await remaining(stock),3);
     assert.equal((await f.prisma.sale.findUniqueOrThrow({where:{id:paid.saleId}})).isSandbox,true);
-    assert.deepEqual(await report(),baseline);
+    await expectPaid(1);
     assert.equal((await f.prisma.$queryRaw`SELECT COUNT(*)::int n FROM v_sales_daily_facts WHERE product_id = ${p.id}::uuid`)[0].n,0);
     for (const expected of ['CANCELLED','EXPIRED','FAILED']) {
       const order=await submit(make());
@@ -426,7 +437,7 @@ test('Atomic sales, FEFO/FIFO and historical pricing', async (t) => {
     await due(race.id);
     assert.equal((await f.prisma.payment.findUniqueOrThrow({where:{id:race.id}})).status,'PAID');
     assert.equal(await remaining(stock),2);
-    assert.deepEqual(await report(),baseline);
+    await expectPaid(2);
     // The next query runs after the local deadline. A verified wallet payment still wins.
     const late = await submit(make());
     await f.prisma.payment.update({ where: { id: late.id }, data: { createdAt: new Date(Date.now()-301000) } });
@@ -435,7 +446,7 @@ test('Atomic sales, FEFO/FIFO and historical pricing', async (t) => {
     await due(late.id);
     assert.equal((await f.prisma.payment.findUniqueOrThrow({ where: { id: late.id } })).status, 'PAID');
     assert.equal(await remaining(stock), 1);
-    assert.deepEqual(await report(), baseline);
+    await expectPaid(3);
   });
   await t.test('Retired checkout routes are absent and historical holds protect only reserved stock', async t => {
     for (const [path, method] of [['register', 'GET'], ['ipn', 'POST'], ['', 'POST']]) {

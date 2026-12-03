@@ -28,7 +28,7 @@ test('Store configuration scope and cost visibility', async (t) => {
   const values = (extra = {}) => ({
     productId: p.id,
     sellingPrice: '8.50',
-    safetyStock: '5.125',
+    safetyStock: '5',
     minStockLevel: '2',
     ...extra,
   });
@@ -156,6 +156,11 @@ test('Store configuration scope and cost visibility', async (t) => {
         { minStockLevel: -1 },
         { sellingPrice: '1.001' },
         { safetyStock: '1.00001' },
+        // Whole-unit contract 0 <= min < safety (checked after merging the PATCH).
+        { safetyStock: '6.5' },
+        { minStockLevel: '1.5' },
+        { minStockLevel: '9', safetyStock: '9' },
+        { minStockLevel: '7' },
       ])
         assert.equal(
           (await f.request(`/store-products/${own.id}`, manager, 'PATCH', invalid)).status,
@@ -181,6 +186,11 @@ test('Store configuration scope and cost visibility', async (t) => {
     assert.equal(rows.total, 0);
     assert.equal((await f.request(`/products/${p.id}`, staff)).status, 404);
     assert.equal((await f.request(`/products/${p.id}`, manager)).status, 200);
-    assert.equal((await f.request(`/store-products/${own.id}`, admin, 'DELETE')).status, 404);
+    // A configuration with history is discontinued, never deleted; its store price is kept.
+    const removed = await f.request(`/store-products/${own.id}`, admin, 'DELETE');
+    assert.equal(removed.status, 409);
+    assert.equal((await removed.json()).code, 'STORE_PRODUCT_HAS_HISTORY');
+    assert.equal((await f.request(`/store-products/${own.id}`, manager, 'DELETE')).status, 403);
+    assert.ok(await f.prisma.storeProduct.findUnique({ where: { id: own.id } }));
   });
 });

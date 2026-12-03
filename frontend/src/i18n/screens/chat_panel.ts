@@ -3,7 +3,7 @@ export const vi = {
   noRecordsInThisPeriod: 'Chưa có bản ghi trong kỳ',
   viewSource: 'Xem nguồn',
   noMatchingRecordsCheckTheDatesStore:
-    'Chưa có bản ghi phù hợp. Kiểm tra ngày, cửa hàng và dữ liệu tại trang Nhập dữ liệu.',
+    'Chưa có bản ghi phù hợp. Kiểm tra ngày và cửa hàng của câu hỏi.',
   thereIsNotEnoughEvidenceToConclude: 'Không đủ căn cứ kết luận doanh thu thực tế bằng 0.',
   allStores: 'Toàn hệ thống',
   assignedStore: 'Cửa hàng được phân quyền',
@@ -36,10 +36,6 @@ export const vi = {
   onlyDataFromYourAssignedStoreIs: 'Chỉ sử dụng dữ liệu cửa hàng được phân quyền.',
   theAssistantReadsBusinessRecordsAndSaved:
     'Trợ lý đọc dữ liệu nghiệp vụ và dự báo đã lưu. CSV huấn luyện không tự trở thành dữ liệu bán hàng.',
-  toAskAboutSampleFiguresImportThe: 'Để hỏi số liệu mẫu, nhập bộ',
-  at: 'tại',
-  importData: 'Nhập dữ liệu',
-  thenAskAbout518October2026: ', rồi hỏi kỳ 05/10–18/10/2026.',
   supportingSourcesAppearBelowEachAnswer: '. Nguồn đối chiếu nằm dưới từng câu trả lời.',
   conversationContent: 'Nội dung hội thoại',
   whatWouldYouLikeToAnalyzeToday: 'Hôm nay bạn muốn phân tích gì?',
@@ -61,7 +57,7 @@ export const en = {
   noRecordsInThisPeriod: 'No records in this period',
   viewSource: 'View source',
   noMatchingRecordsCheckTheDatesStore:
-    'No matching records. Check the dates, store and data on the Import Data page.',
+    'No matching records. Check the dates and the store of the question.',
   thereIsNotEnoughEvidenceToConclude:
     'There is not enough evidence to conclude that actual revenue is zero.',
   allStores: 'All stores',
@@ -95,10 +91,6 @@ export const en = {
   onlyDataFromYourAssignedStoreIs: 'Only data from your assigned store is used.',
   theAssistantReadsBusinessRecordsAndSaved:
     'The assistant reads business records and saved forecasts. Training CSV files do not automatically become sales records.',
-  toAskAboutSampleFiguresImportThe: 'To ask about sample figures, import the',
-  at: 'at',
-  importData: 'Import Data',
-  thenAskAbout518October2026: ', then ask about 5–18 October 2026.',
   supportingSourcesAppearBelowEachAnswer: '. Supporting sources appear below each answer.',
   conversationContent: 'Conversation content',
   whatWouldYouLikeToAnalyzeToday: 'What would you like to analyze today?',

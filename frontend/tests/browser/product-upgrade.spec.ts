@@ -52,7 +52,8 @@ test('Manager form sends exactly price and thresholds with no assignment control
 test('Admin single-store configuration initializes the selected product defaults', async ({ page }) => {
   await mockApi(page);
   await page.route('**/products?**', async (route) => route.fulfill({ json: {
-    items: [{ ...product, defaultSellingPrice: '12500', defaultMinStockLevel: '2.5', defaultSafetyStock: '6' }], total: 1, page: 1, pageSize: 100,
+    // P01 threshold contract: whole base units with 0 <= minimum < safety; a valid pair is copied as-is.
+    items: [{ ...product, defaultSellingPrice: '12500', defaultMinStockLevel: '2', defaultSafetyStock: '6' }], total: 1, page: 1, pageSize: 100,
   } }));
   await page.goto('/products/store-settings');
   await english(page);
@@ -60,7 +61,7 @@ test('Admin single-store configuration initializes the selected product defaults
   const dialog = page.getByRole('dialog');
   await dialog.locator('[name="productId"]').selectOption(product.id);
   await expect(dialog.locator('[name="sellingPrice"]')).toHaveValue('12500');
-  await expect(dialog.locator('[name="minStockLevel"]')).toHaveValue('2.5');
+  await expect(dialog.locator('[name="minStockLevel"]')).toHaveValue('2');
   await expect(dialog.locator('[name="safetyStock"]')).toHaveValue('6');
 });
 
@@ -78,11 +79,12 @@ test('Admin selects stores and defaults, uploads a preview, and retains form val
   await english(page);
   await page.getByRole('button', { name: 'Add product', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.locator('[name="sku"]').fill('NEW-SKU');
+  // Simplified create: no SKU, barcode, second unit, ratio, expiry or initial status controls.
+  for (const name of ['sku', 'barcode', 'purchaseUnitId', 'purchaseToBaseRatio', 'trackExpiry', 'shelfLifeDays', 'isActive'])
+    await expect(dialog.locator(`[name="${name}"]`)).toHaveCount(0);
   await dialog.locator('[name="name"]').fill('Fish');
   await expect(dialog.locator('[name="categoryId"]')).toHaveCount(0);
   await dialog.locator('[name="baseUnitId"]').selectOption(unit.id);
-  await dialog.locator('[name="purchaseUnitId"]').selectOption(unit.id);
   await dialog.locator('[name="defaultSellingPrice"]').fill('12500');
   await dialog.locator('[name="defaultMinStockLevel"]').fill('2');
   await dialog.locator('[name="defaultSafetyStock"]').fill('5');
@@ -97,6 +99,7 @@ test('Admin selects stores and defaults, uploads a preview, and retains form val
   await expect.poll(() => submitted).toContain('"storeIds":["store-1","store-2"]');
   expect(submitted).toContain('"defaultSellingPrice":"12500"');
   expect(submitted).not.toContain('categoryId');
+  for (const field of ['"sku"', '"purchaseUnitId"', '"purchaseToBaseRatio"', '"trackExpiry"', '"isActive"']) expect(submitted).not.toContain(field);
   expect(submitted).toContain('filename="image.png"');
   await expect(dialog).not.toBeVisible();
 });

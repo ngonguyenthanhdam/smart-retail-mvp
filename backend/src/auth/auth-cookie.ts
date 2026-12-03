@@ -2,8 +2,9 @@ import type { CookieOptions } from 'express';
 
 export const AUTH_COOKIE = 'retailsense_access';
 
-export function authCookieOptions(production: boolean): CookieOptions {
-  return { httpOnly: true, sameSite: 'lax', secure: production, path: '/' };
+/** `secure` comes from AUTH_COOKIE_SECURE (default: NODE_ENV=production; forced on for PUBLIC_ORIGIN). */
+export function authCookieOptions(secure: boolean): CookieOptions {
+  return { httpOnly: true, sameSite: 'lax', secure, path: '/' };
 }
 
 export function readAuthCookie(header: string | undefined): string | undefined {

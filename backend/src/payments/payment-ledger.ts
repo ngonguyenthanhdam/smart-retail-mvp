@@ -1,5 +1,5 @@
-import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { databaseError, serializable } from '../common/database-errors';
@@ -9,6 +9,9 @@ import { consumeStock } from '../inventory/consume-stock';
 import { businessDate } from '../inventory/expiry';
 import { assertRegisterAvailable, checkoutContext, parseCheckout, priceCheckout, type SaleQuote } from '../sales/checkout';
 import { SalesService } from '../sales/sales.service';
+import { syncOrderPayment } from '../orders/order-payment-state';
+
+const OPEN = ['CREATING', 'VERIFYING', 'PENDING', 'REVIEW_REQUIRED'];
 
 // Only a verified provider receipt may settle a payment.
 type Provider = 'ZALOPAY';
@@ -55,6 +58,49 @@ export class PaymentLedger {
     }
   }
 
+  /**
+   * Wallet request for a customer order. The order keeps owning its stock hold, so this payment
+   * reserves nothing; `user` is the customer who asked for the QR.
+   */
+  async reserveOrderPayment(provider: Provider, orderId: string, requestKey: string, user: AuthenticatedUser, partnerCode?: string) {
+    const id = uuidValue(requestKey);
+    const run = () => serializable(this.db, async tx => {
+      await tx.$queryRaw`SELECT id FROM customer_orders WHERE id = ${orderId}::uuid FOR UPDATE`;
+      const order = await tx.customerOrder.findFirst({ where: { id: orderId, customerId: user.id } });
+      if (!order) throw new NotFoundException('Order not found.');
+      const previous = await tx.payment.findUnique({ where: { id } });
+      if (previous) {
+        if (previous.customerOrderId !== order.id || previous.userId !== user.id || previous.provider !== provider)
+          throw new ConflictException({ code: 'IDEMPOTENCY_KEY_REUSED', message: 'This request key belongs to another payment.' });
+        return previous;
+      }
+      if (order.paymentMethod !== provider || order.status !== 'OPEN')
+        throw new ConflictException({ code: 'ORDER_NOT_PAYABLE', message: 'This order does not take a wallet payment now.' });
+      const open = await tx.payment.findFirst({ where: { customerOrderId: order.id, status: { in: OPEN }, paidAt: null } });
+      if (open) return open;
+      if (order.paymentStatus !== 'UNPAID')
+        throw new ConflictException({ code: 'ORDER_NOT_PAYABLE', message: 'This order is already paid or under review.' });
+      if (order.holdExpiresAt && order.holdExpiresAt <= new Date())
+        throw new ConflictException({ code: 'HOLD_EXPIRED', message: 'The reserved items were released. Place the order again.' });
+      const amount = Number(order.totalAmount.toString());
+      if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 2147483647)
+        throw new BadRequestException({ code: 'WALLET_AMOUNT_INVALID', message: 'Wallet payment requires a positive whole VND amount.' });
+      const requestHash = createHash('sha256').update(JSON.stringify({ order: order.id, amount })).digest('hex');
+      const payment = await tx.payment.create({ data: {
+        id, provider, partnerCode, requestId: randomUUID(), userId: user.id, locationId: order.locationId, requestHash,
+        amount, snapshot: { orderId: order.id, orderNumber: order.orderNumber }, customerOrderId: order.id,
+      } });
+      await syncOrderPayment(tx, order.id, user.id);
+      return payment;
+    });
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return run();
+      databaseError(error, 'This order already has an open payment.');
+    }
+  }
+
   async release(provider: Provider, id: string, status: 'FAILED' | 'EXPIRED' | 'CANCELLED') {
     return serializable(this.db, async tx => {
       const row = await tx.payment.findUniqueOrThrow({ where: { id, provider } });
@@ -62,6 +108,19 @@ export class PaymentLedger {
       if (['FAILED', 'EXPIRED', 'CANCELLED'].includes(row.status)) return;
       await tx.paymentReservation.deleteMany({ where: { paymentId: id } });
       await tx.payment.update({ where: { id }, data: { status, qrData: null } });
+      if (row.customerOrderId) await syncOrderPayment(tx, row.customerOrderId, null);
+    });
+  }
+
+  /** Provider answered with data that does not match the request: keep everything for review. */
+  async requireReview(provider: Provider, id: string) {
+    return serializable(this.db, async tx => {
+      const changed = await tx.payment.updateMany({
+        where: { id, provider, paidAt: null, status: { in: OPEN } },
+        data: { status: 'REVIEW_REQUIRED', qrData: null },
+      });
+      const row = await tx.payment.findUniqueOrThrow({ where: { id } });
+      if (changed.count && row.customerOrderId) await syncOrderPayment(tx, row.customerOrderId, null);
     });
   }
 
@@ -76,12 +135,20 @@ export class PaymentLedger {
       if (!row.paidAt) await tx.payment.update({ where: { id }, data: {
         transId, paidAt: new Date(), status: 'REVIEW_REQUIRED', qrData: null,
       } });
+      if (row.customerOrderId) await syncOrderPayment(tx, row.customerOrderId, null);
     });
     return serializable(this.db, async tx => {
       const row = await tx.payment.findUniqueOrThrow({ where: { id, provider } });
       if (row.saleId) return row.saleId;
+      if (row.customerOrderId) {
+        // Order channel: the money is verified, the goods are not handed over yet. No sale here;
+        // the order keeps its hold and records exactly one sale at handover.
+        if (row.status !== 'PAID') await tx.payment.update({ where: { id }, data: { status: 'PAID' } });
+        await syncOrderPayment(tx, row.customerOrderId, null);
+        return null;
+      }
       const sale = await this.sales.record(tx, row.locationId, row.userId,
-        row.snapshot as unknown as SaleQuote, provider, id, row.requestHash, row.paidAt!, id);
+        row.snapshot as unknown as SaleQuote, provider, id, row.requestHash, row.paidAt!, { captureFor: id });
       await tx.paymentReservation.deleteMany({ where: { paymentId: id } });
       await tx.payment.update({ where: { id }, data: { status: 'PAID', saleId: sale.id } });
       return sale.id;

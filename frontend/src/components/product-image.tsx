@@ -30,7 +30,7 @@ export function ProductImage({ name, imagePath, imageKey, previewUrl, className 
     ? productIllustrations[imageKey as keyof typeof productIllustrations] : null;
   const src = previewUrl ?? (imagePath?.startsWith('/assets/products/')
     ? imagePath
-    : imagePath?.startsWith('/products/images/') ? `${apiUrl}${imagePath}` : imagePath ? null : bundled);
+    : imagePath?.startsWith('/products/images/') || imagePath?.startsWith('/shop/images/') ? `${apiUrl}${imagePath}` : imagePath ? null : bundled);
   const [failed, setFailed] = useState<string | null>(null);
   return (
     <div className={`product-image ${bundled ? `product-image-${imageKey}` : ''} ${className}`}>

@@ -623,7 +623,7 @@ export function UsersPage() {
                               ? common.deactivate
                               : common.activate}
                         </button>
-                        {user.canDelete && user.id !== currentUser?.id && <RecordAction name={user.fullName}
+                        {user.deletion && user.id !== currentUser?.id && <RecordAction name={user.fullName} deletion={user.deletion}
                           path={`/users/${user.id}`} method="DELETE" onSaved={() => { setQuery({ ...query, page: 1 }); saved(f.recordDeleted); }} />}
                       </div>
                     </td>

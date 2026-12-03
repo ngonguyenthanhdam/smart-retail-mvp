@@ -1,5 +1,24 @@
 # RetailSense — Nghiệm thu bán hàng và thanh toán
 
+## Prompt 06 — public demo, clone sạch và hồi quy tổng (03/12/2026)
+
+Môi trường: container Linux QA (Node 22.23.5, Python 3.11, PostgreSQL 17.11), bản sao đúng working tree của checkout `c19ff54` + thay đổi P01–P06 chưa commit. Không phải máy Windows, không phải điện thoại thật; launcher `.ps1` chỉ được kiểm tra cú pháp và chạy logic tương đương. Tunnel Cloudflare thật và API ZaloPay Sandbox thật không truy cập được từ môi trường này.
+
+| Hạng mục | Trước P06 | Sau P06 |
+| --- | --- | --- |
+| Backend `npm test` (DB `_test` mới) | 318 test: 311 đạt, 7 lỗi (fixture thiếu role trên DB mới) | 330/330 đạt |
+| Frontend `npm test` | 26/26 | 29/29 |
+| Playwright | 173/173 | 173/173 |
+| ML `unittest` | 43 OK | 43 OK |
+| Lint/typecheck/build backend, frontend; `prisma validate`; `demo:check` | đạt | đạt |
+| HTTPS cùng origin (TLS cục bộ giả lập tunnel, viewport điện thoại) | trình duyệt gọi `http://localhost:3001`, bị chặn, không đăng nhập được | 19/19 kiểm tra đạt; mọi request chỉ tới một origin HTTPS |
+| Ma trận responsive bản demo 360–1440 × VI/EN | — | 312 phép đo, 0 tràn ngang |
+| Checkout sạch (HEAD và gói candidate) | — | `check-public-package` PASS (530 / 572 tệp), setup Sandbox chạy lại không nhập đè, ngắt giữa chừng rồi chạy lại vẫn đủ 441 hóa đơn |
+
+Kiểm tra trên bản demo qua HTTPS: cookie `retailsense_access` HttpOnly + Secure + SameSite=Lax; POST từ origin lạ và `X-Forwarded-Host` giả đều bị 403; preflight không trả `Access-Control-Allow-Origin` cho site lạ; upload 12 MB hai file qua proxy không bị cắt; chat khi không có Ollama trả lỗi LLM rõ ràng trong 0,03 giây; khách đăng ký, đặt đơn COD nhận tại cửa hàng, nhân viên bàn giao, khách thấy mã HD; khách khác không mở được đơn; POS tiền mặt tạo đúng một hóa đơn; backend, FastAPI và PostgreSQL chỉ nghe trên 127.0.0.1. Đóng tunnel thì `http://127.0.0.1:3100` vẫn đăng nhập được; khởi động lại backend giữ phiên, ảnh upload và chu kỳ đề xuất tháng (0 bản ghi mới).
+
+Chưa kiểm chứng: Quick Tunnel thật từ thiết bị khác mạng, QR và Query Order với ZaloPay Sandbox thật, Ollama/Qwen thật (RAM, độ trễ), `Setup-SmartRetail.bat` và các launcher trên Windows, máy vật lý thứ hai.
+
 ## ZaloPay Sandbox ngày 28/11/2026
 
 Bản ứng dụng `5b697b8` đã chạy bằng `Start-SmartRetail.bat`. Chrome mở được POS, chuyển qua đăng nhập khi chưa xác thực. API quầy ZaloPay trả HTTP 401 cho phiên chưa đăng nhập. Hai đường dẫn MoMo cũ cho register và IPN trả HTTP 404.

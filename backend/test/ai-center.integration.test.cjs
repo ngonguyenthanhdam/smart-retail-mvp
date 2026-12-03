@@ -420,8 +420,12 @@ test('AI chat enforces owner/store scope, rejects tool injection and ungrounded 
   t.after(() => new Promise((r) => server.close(r)));
   process.env.OLLAMA_BASE_URL = `http://127.0.0.1:${server.address().port}`;
   const f = await setup(t);
-  const chat = f.app.get(ChatService);
   const tools = f.app.get(BusinessTools);
+  // Nest validates configuration once, when AppModule is first loaded in this test process, so an
+  // earlier suite's OLLAMA_BASE_URL would win. Give this service the fake Ollama explicitly; otherwise
+  // the test silently depends on a real Ollama listening on the machine.
+  const { ConfigService: ChatConfig } = require('@nestjs/config');
+  const chat = new ChatService(f.prisma, new ChatConfig({ ...process.env }), tools, f.app.get(AuthService));
   const a = f.actors.ADMIN;
   const m = f.actors.STORE_MANAGER;
   for (const cloudName of ['example:cloud', 'example:4b-cloud']) {

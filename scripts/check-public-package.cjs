@@ -48,7 +48,10 @@ function scan() {
     'backend/prisma/schema.prisma','backend/package-lock.json','frontend/package-lock.json',
     'ml-service/models/active-model.json','ml-service/models/demand_model.joblib',
     'ml-service/models/operational/m5-quantity-v2/model.joblib',
-    'datasets/demo/snapshot.json','datasets/demo/manifest.json'];
+    'datasets/demo/snapshot.json','datasets/demo/manifest.json',
+    // Prompt 06: public-demo launchers and the same-origin proxy configuration.
+    'Start-SmartRetail-Sandbox.bat','Start-SmartRetail-Demo.bat','Open-PublicDemo.bat','Close-PublicDemo.bat',
+    'scripts/public-demo.ps1','scripts/sandbox-environment.cjs','frontend/next.config.ts','frontend/src/lib/api-proxy-config.ts'];
   for (const name of required) if (!files.includes(name)) findings.push(`${name}: required file missing from Git candidate set`);
   load();
   if (findings.length) throw new Error(findings.join('\n'));

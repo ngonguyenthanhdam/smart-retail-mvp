@@ -12,8 +12,8 @@ async function bootstrap(): Promise<void> {
 
   try {
     const config = app.get(ConfigService);
-    const local = config.get('RETAILSENSE_SANDBOX') === 'true';
-    await app.listen(config.getOrThrow<number>('PORT'), local ? '127.0.0.1' : '0.0.0.0');
+    // Sandbox and public-demo profiles bind to loopback; only the same-origin proxy reaches them.
+    await app.listen(config.getOrThrow<number>('PORT'), config.getOrThrow<string>('BIND_HOST'));
   } catch (error) {
     await app.close();
     throw error;

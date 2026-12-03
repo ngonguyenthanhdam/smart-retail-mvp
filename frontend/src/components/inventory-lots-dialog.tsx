@@ -11,7 +11,10 @@ import { apiRequest } from '@/lib/api';
 import type { InventoryRow, LotPage } from '@/lib/catalog';
 
 import { StatusBadge, StatusValue } from './status-value';
-import { expiryTone } from '@/lib/presentation-status';
+import { useStockStatusCopy } from '@/i18n/stock-status';
+import type { LotStatus } from '@/lib/catalog';
+
+const lotTone = (status: LotStatus) => (status === 'SELLABLE' ? 'success' : status === 'EMPTY' ? 'neutral' : 'warning');
 import { formatMoney } from '@/lib/format';
 
 export function InventoryLotsDialog({
@@ -24,6 +27,7 @@ export function InventoryLotsDialog({
   >;
   onClose: () => void;
 }) {
+  const k = useStockStatusCopy();
   const { formatQuantityWithUnit } = useFormatters();
   const { statusCopy, c, a, i } = usePageCopy();
   const { user } = useAuth();
@@ -67,7 +71,7 @@ export function InventoryLotsDialog({
       {!data && !error && <p role="status">{c.loading}</p>}
       {data && (
         <>
-          <p className="field-hint">{i.ordering[data.ordering]}</p>
+          <p className="field-hint">{k.ordering[data.ordering]}</p>
           {data.items.length === 0 ? (
             <p>{i.noLots}</p>
           ) : (
@@ -86,7 +90,7 @@ export function InventoryLotsDialog({
                       <th>{i.quantity}</th>
                       {costs && <th>{i.unitCost}</th>}
                       <th>{i.received}</th>
-                      <th>{i.expiryDate}</th>
+                      <th>{k.oldExpiry}</th>
                       <th>{a.status}</th>
                     </tr>
                   </thead>
@@ -96,13 +100,8 @@ export function InventoryLotsDialog({
                         <th scope="row">{lot.lotNumber ?? a.noValue}</th>
                         <td className="numeric-cell">
                           <StatusValue
-                            tone={
-                              Number(lot.quantityOnHand) > 0 &&
-                              ['EXPIRED', 'EXPIRING_SOON'].includes(lot.expiryStatus)
-                                ? expiryTone(lot.expiryStatus)
-                                : 'neutral'
-                            }
-                            label={i.statuses[lot.expiryStatus]}
+                            tone={lot.status === 'SELLABLE' || lot.status === 'EMPTY' ? 'neutral' : 'warning'}
+                            label={k.status[lot.status]}
                           >
                             {formatQuantityWithUnit(lot.quantityOnHand, row.baseUnitCode)}
                           </StatusValue>
@@ -115,9 +114,8 @@ export function InventoryLotsDialog({
                         <td>{lot.receivedDate}</td>
                         <td>{lot.expiryDate ?? a.noValue}</td>
                         <td>
-                          <StatusBadge tone={expiryTone(lot.expiryStatus)}>
-                            {i.statuses[lot.expiryStatus]}
-                          </StatusBadge>
+                          <StatusBadge tone={lotTone(lot.status)}>{k.status[lot.status]}</StatusBadge>
+                          {lot.quarantineReason && <span className="admin-cell-note">{k.reason[lot.quarantineReason] ?? lot.quarantineReason}</span>}
                         </td>
                       </tr>
                     ))}

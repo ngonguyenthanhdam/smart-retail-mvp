@@ -3,7 +3,7 @@ const { test } = require('node:test');
 require('./test-database.cjs').prepareTestEnvironment();
 const { catalogFixture } = require('./catalog-fixture.cjs');
 const { businessDate, addDays } = require('../dist/src/inventory/expiry.js');
-test('Inventory aggregation, expiry, lot ordering and scope', async (t) => {
+test('Inventory aggregation, retired expiry, lot ordering and scope', async (t) => {
   const f = await catalogFixture(t);
   const { ADMIN: admin, STORE_MANAGER: manager, STAFF: staff } = f.cookies;
   const today = businessDate();
@@ -67,14 +67,16 @@ test('Inventory aggregation, expiry, lot ordering and scope', async (t) => {
     return response.json();
   };
   await t.test(
-    'Aggregation uses view sum, includes expired stock, and shows configured zero stock',
+    'Aggregation uses view sum, shows blocked legacy stock separately, and configured zero stock',
     async () => {
       const rows = await get(`/inventory?locationId=${f.storeA.id}`);
       assert.equal(rows.total, 3);
       const m = rows.items.find((r) => r.productId === milk.id);
       assert.equal(Number(m.currentQuantity), 7.5);
-      assert.equal(m.expiryStatus, 'EXPIRED');
-      assert.equal(m.earliestExpiry, addDays(today, -1));
+      // Physical stock still includes the expired legacy lot; it is reported as blocked, not sellable.
+      assert.equal(Number(m.blockedQuantity), 1);
+      assert.equal(Number(m.sellableQuantity), 6.5);
+      assert.equal('expiryStatus' in m, false);
       assert.equal(Number(rows.items.find((r) => r.productId === empty.id).currentQuantity), 0);
       const view = await f.prisma
         .$queryRaw`SELECT current_quantity FROM v_inventory_balance WHERE location_id = ${f.storeA.id}::uuid AND product_id = ${milk.id}::uuid`;
@@ -96,16 +98,17 @@ test('Inventory aggregation, expiry, lot ordering and scope', async (t) => {
     },
   );
   await t.test(
-    'FEFO sorts expiry first, FIFO sorts receipt first; dates and costs are explicit',
+    'Legacy dated lots are consumed first, then FIFO by receipt; old dates stay readable',
     async () => {
       const m = await get(`/inventory/${f.storeA.id}/${milk.id}/lots`, manager);
-      assert.equal(m.ordering, 'FEFO');
+      assert.equal(m.ordering, 'LEGACY_FEFO');
       assert.deepEqual(
         m.items.map((r) => r.lotNumber),
         ['DEPLETED', 'EXPIRED', 'SOON', 'LATER'],
       );
-      assert.equal(m.items.find((r) => r.lotNumber === 'SOON').expiryStatus, 'EXPIRING_SOON');
-      assert.equal(m.items.find((r) => r.lotNumber === 'LATER').expiryStatus, 'NORMAL');
+      assert.deepEqual(Object.fromEntries(m.items.map((r) => [r.lotNumber, r.status])),
+        { DEPLETED: 'EMPTY', EXPIRED: 'LEGACY_EXPIRED', SOON: 'SELLABLE', LATER: 'SELLABLE' });
+      assert.equal(m.items.find((r) => r.lotNumber === 'SOON').expiryDate, addDays(today, 3));
       assert.equal(m.items[0].unitCost, '3.5');
       const r = await get(`/inventory/${f.storeA.id}/${rice.id}/lots`, manager);
       assert.equal(r.ordering, 'FIFO');
@@ -169,6 +172,10 @@ test('Inventory aggregation, expiry, lot ordering and scope', async (t) => {
         'ai_deployments',
         'ai_training_jobs',
         'categories',
+        'customer_order_events',
+        'customer_order_holds',
+        'customer_order_items',
+        'customer_orders',
         'demand_forecasts',
         'expenses',
         'forecast_runs',
@@ -179,8 +186,10 @@ test('Inventory aggregation, expiry, lot ordering and scope', async (t) => {
         'payment_reservations',
         'payments',
         'products',
+        'purchase_adjustments',
         'purchase_order_items',
         'purchase_orders',
+        'replenishment_monthly_bases',
         'replenishment_recommendations',
         'roles',
         'sale_items',
@@ -212,17 +221,17 @@ test('Inventory aggregation, expiry, lot ordering and scope', async (t) => {
     },
   );
   await t.test(
-    'Stock cannot be reinterpreted by changing base units or enabling expiry with undated lots',
+    'Stock cannot be reinterpreted by changing base units; expiry tracking cannot be re-enabled',
     async () => {
       assert.equal(
         (await f.request(`/products/${milk.id}`, admin, 'PATCH', { baseUnitId: anotherUnit.id }))
           .status,
         409,
       );
-      assert.equal(
-        (await f.request(`/products/${rice.id}`, admin, 'PATCH', { trackExpiry: true })).status,
-        409,
-      );
+      // Expiry tracking was retired: it can no longer be enabled.
+      const expiry = await f.request(`/products/${rice.id}`, admin, 'PATCH', { trackExpiry: true });
+      assert.equal(expiry.status, 400);
+      assert.equal((await expiry.json()).code, 'EXPIRY_TRACKING_RETIRED');
       for (const data of [{ quantityOnHand: -1 }, { unitCost: -1 }])
         await assert.rejects(
           f.prisma.inventoryLot.update({ where: { id: f.ids.inventoryLot[0] }, data }),

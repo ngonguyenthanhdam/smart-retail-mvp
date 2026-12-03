@@ -240,8 +240,7 @@ export function UnitsPage() {
                       >
                         {a.edit}
                       </button>
-                      {row.canDelete && <RecordAction name={row.name} path={`/units/${row.id}`} method="DELETE" onSaved={() => { setSuccess('deleted'); setQuery({ ...query, page: 1 }); reload(); }} />}
-                      {row.canDelete === false && <small className="admin-cell-note">{f.unitInUse}</small>}
+                      {row.deletion && <RecordAction name={row.name} path={`/units/${row.id}`} method="DELETE" deletion={row.deletion} onSaved={() => { setSuccess('deleted'); setQuery({ ...query, page: 1 }); reload(); }} />}
                     </td>
                   </tr>
                 ))}

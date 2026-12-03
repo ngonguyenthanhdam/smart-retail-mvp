@@ -14,6 +14,8 @@ import { ProductImages } from './product-images';
 import { bodyObject, listQuery, uuidValue } from '../common/validation';
 import { checkPriceRisk, confirmLoss, purchaseReference } from '../common/price-risk';
 import { parseProduct } from './product.dto';
+import { evaluateStock } from '../replenishment/evaluate-stock';
+import { assertThresholdPair, DEFAULT_MIN_STOCK, DEFAULT_SAFETY_STOCK } from '../replenishment/replenishment-rules';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { resolveLocationScope } from '../auth/location-scope';
 
@@ -40,6 +42,15 @@ export const productSelect = {
   baseUnit: { select: { id: true, code: true, name: true, symbol: true, allowFraction: true } },
   purchaseUnit: { select: { id: true, code: true, name: true, symbol: true } },
 } as const;
+
+/** Server-generated product code: DB sequence, checked against legacy codes, bounded retry. */
+async function generatedSku(tx: Prisma.TransactionClient) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [row] = await tx.$queryRaw<{ sku: string }[]>`SELECT 'SP' || lpad(nextval('product_sku_seq')::text, 6, '0') AS sku`;
+    if (!(await tx.product.findUnique({ where: { sku: row!.sku }, select: { id: true } }))) return row!.sku;
+  }
+  throw new ConflictException({ code: 'SKU_GENERATION_FAILED', message: 'Could not generate a product code. Try again.' });
+}
 
 @Injectable()
 export class ProductsService {
@@ -74,7 +85,7 @@ export class ProductsService {
     if (!product) throw new NotFoundException('Image not found.');
     return this.images.read(path);
   }
-  remove(id: string, actorId: string) { return removeUnused(this.prisma, 'products', id, actorId); }
+  remove(id: string, actorId: string, body?: unknown) { return removeUnused(this.prisma, 'products', id, actorId, body); }
 
   async list(input: unknown, user: AuthenticatedUser) {
     const { query, search, status, page, pageSize } = listQuery(input, ['available']);
@@ -188,13 +199,22 @@ export class ProductsService {
     checkPriceRisk(data.defaultSellingPrice, data.defaultCost, confirmLoss(input));
     const options = assignmentOptions(input as Record<string, unknown>);
     if (!data.defaultSellingPrice) throw new BadRequestException({ code: 'DEFAULT_PRICE_REQUIRED', message: 'A positive default selling price is required.' });
+    // Simplified product: one unit, ratio 1, no expiry tracking, active from creation.
+    if (data.purchaseUnitId !== undefined && data.purchaseUnitId !== data.baseUnitId)
+      throw new BadRequestException({ code: 'SINGLE_UNIT_REQUIRED', message: 'New products use one unit for buying and selling.' });
+    if (data.purchaseToBaseRatio !== undefined && !data.purchaseToBaseRatio.eq(1))
+      throw new BadRequestException({ code: 'SINGLE_UNIT_REQUIRED', message: 'New products use a conversion ratio of 1.' });
+    if (data.isActive === false)
+      throw new BadRequestException({ code: 'NEW_PRODUCT_ACTIVE', message: 'New products start active. Discontinue them later if needed.' });
+    assertThresholdPair(data.defaultMinStockLevel ?? DEFAULT_MIN_STOCK, data.defaultSafetyStock ?? DEFAULT_SAFETY_STOCK, 'Default stock threshold');
     const image = file ? await this.images.save(file) : undefined;
     try {
       return await serializable(this.prisma,
         async (tx) => {
-          await this.validateRelations(tx, data);
+          const simplified = { ...data, purchaseUnitId: data.baseUnitId, purchaseToBaseRatio: new Prisma.Decimal(1), trackExpiry: false, isActive: true };
+          await this.validateRelations(tx, simplified);
           const product = await tx.product.create({
-            data: { ...data, ...(image ? { imagePath: image.path } : {}), sku: data.sku!, name: data.name!, createdAt: new Date() },
+            data: { ...simplified, ...(image ? { imagePath: image.path } : {}), sku: data.sku ?? (await generatedSku(tx)), name: data.name!, createdAt: new Date() },
           });
           if (product.isGlobalAllStores || options.storeIds?.length)
             await syncAssignments(tx, product, options);
@@ -236,15 +256,22 @@ export class ProductsService {
           ) {
             throw new ConflictException('The base unit cannot change after inventory lots exist.');
           }
+          // A conversion ratio is part of every received line and hold: lock it once history exists.
           if (
-            data.trackExpiry === true &&
-            (await tx.inventoryLot.count({ where: { productId: id, expiryDate: null } }))
+            data.purchaseToBaseRatio !== undefined &&
+            !current.purchaseToBaseRatio?.eq(data.purchaseToBaseRatio) &&
+            ((await tx.purchaseOrderItem.count({ where: { productId: id } })) ||
+              (await tx.inventoryLot.count({ where: { productId: id } })) ||
+              (await tx.saleItem.count({ where: { productId: id } })))
           ) {
-            throw new ConflictException(
-              'All existing lots require expiry dates before enabling expiry tracking.',
-            );
+            throw new ConflictException({ code: 'CONVERSION_LOCKED', message: 'The conversion ratio cannot change after purchases, stock or sales exist.' });
           }
           await this.validateRelations(tx, { ...current, ...data, categoryId: data.categoryId });
+          // Only a changed default is validated: editing name/image keeps legacy defaults as they are.
+          if ((data.defaultMinStockLevel !== undefined && !current.defaultMinStockLevel.eq(data.defaultMinStockLevel)) ||
+              (data.defaultSafetyStock !== undefined && !current.defaultSafetyStock.eq(data.defaultSafetyStock)))
+            assertThresholdPair(data.defaultMinStockLevel ?? current.defaultMinStockLevel,
+              data.defaultSafetyStock ?? current.defaultSafetyStock, 'Default stock threshold');
           if (data.defaultSellingPrice !== undefined || data.defaultCost !== undefined)
             checkPriceRisk(data.defaultSellingPrice ?? current.defaultSellingPrice, data.defaultCost ?? current.defaultCost, confirmLoss(input));
           if (data.isGlobalAllStores ?? current.isGlobalAllStores)
@@ -260,6 +287,11 @@ export class ProductsService {
             await syncAssignments(tx, product, options);
           } else if (!product.isActive && (options.storeIds?.length || data.isGlobalAllStores === true)) {
             throw new BadRequestException('Only active products can be assigned.');
+          }
+          if (product.isActive && !current.isActive) {
+            // Reactivated product: evaluate its active store pairs against existing stock.
+            for (const pair of await tx.storeProduct.findMany({ where: { productId: id, isActive: true }, orderBy: { locationId: 'asc' } }))
+              await evaluateStock(tx, pair.locationId!, [id], `threshold:${pair.id}:${product.updatedAt.getTime()}`);
           }
           return tx.product.findUniqueOrThrow({ where: { id }, select: { ...productSelect, defaultCost: true } });
         },

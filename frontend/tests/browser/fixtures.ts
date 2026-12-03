@@ -59,9 +59,7 @@ export const inventory = {
   safetyStock: '1.5',
   minStockLevel: '2',
   lowStock: false,
-  trackExpiry: false,
-  earliestExpiry: null,
-  expiryStatus: 'NOT_TRACKED',
+  blockedQuantity: '0',
 };
 export const account = {
   id: 'user-1',
@@ -306,7 +304,6 @@ export async function mockApi(
       return reply(route, {
         ...list([inventory]),
         businessDate: '2026-11-08',
-        expiryWarningDays: 7,
       });
     if (endpoint.endsWith('/lots'))
       return reply(route, {
@@ -321,7 +318,7 @@ export async function mockApi(
             unitCost: '5000.25',
             receivedDate: '2026-11-01',
             expiryDate: null,
-            expiryStatus: 'NOT_TRACKED',
+            status: 'SELLABLE',
           },
         ],
       });
@@ -356,24 +353,15 @@ export async function mockApi(
           value: '2500125',
           activeProducts: 1,
           lowStockPairs: 0,
-          expiredLots: 0,
-          expiringLots: 0,
+          blockedLots: 0,
+          blockedQuantity: '0',
         },
       });
-    if (['/sales', '/purchases', '/expenses', '/imports'].includes(endpoint))
+    if (['/sales', '/purchases', '/expenses'].includes(endpoint))
       return reply(route, list([]));
     if (endpoint === '/forecasts/runs') return reply(route, list([forecast]));
     if (endpoint === '/forecasts/runs/forecast-1')
       return reply(route, options.forecastResult ?? forecast);
-    if (endpoint === '/imports/templates')
-      return reply(route, {
-        types: Object.fromEntries(
-          (role === 'STORE_MANAGER' ? ['EXPENSE'] : ['PRODUCT', 'SALE', 'INVENTORY', 'PURCHASE', 'EXPENSE', 'STORE', 'STORE_PRODUCT']).map((k) => [
-            k,
-            { columns: ['sku'], required: ['sku'], instructions: '' },
-          ]),
-        ),
-      });
     if (endpoint === '/forecasts/data')
       return reply(route, {
         origin: '2026-11-08',

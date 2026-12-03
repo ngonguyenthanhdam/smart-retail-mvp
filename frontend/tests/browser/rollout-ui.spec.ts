@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { mockRollout } from './rollout-fixtures';
 
 const views = [
-  '/stores', '/users', '/inventory', '/purchases', '/sales/history', '/expenses', '/imports',
+  '/stores', '/users', '/inventory', '/purchases', '/sales/history', '/expenses',
   '/forecasts', '/ai-center', '/replenishment', '/alerts', '/sales',
   '/login', '/forgot-password', '/reset-password?token=ui-test-token', '/missing-ui-page',
 ];
@@ -73,14 +73,6 @@ for (const width of [1440, 1280, 768, 375]) {
         await page.locator('.admin-table tbody tr button').nth(1).click();
         await shot(page, `${key}-deactivate`);
         await page.keyboard.press('Escape');
-      }
-      if (route === '/imports') {
-        await page.getByRole('button', { name: 'View results', exact: true }).click();
-        await expect(page.getByRole('dialog')).toBeVisible();
-        await shot(page, `${key}-results`);
-        await page.keyboard.press('Escape');
-        await page.locator('input[type=file]').first().setInputFiles({ name: 'review.csv', mimeType: 'text/csv', buffer: Buffer.from('sku,name\nTEST,Review') });
-        await shot(page, `${key}-selected-file`);
       }
       if (route === '/replenishment') {
         await page.getByRole('button', { name: 'Adjust', exact: true }).first().click();

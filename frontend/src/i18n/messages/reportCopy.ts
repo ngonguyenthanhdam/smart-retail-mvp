@@ -40,6 +40,10 @@ export const vi = {
   invoices: 'Hóa đơn hoàn tất',
   date: 'Ngày',
   refresh: 'Làm mới',
+  dataScope:
+    'Doanh thu nghiệp vụ đồ án: hóa đơn hoàn tất bằng tiền mặt, hóa đơn cũ và ZaloPay Sandbox đã xác minh thanh toán (mỗi hóa đơn tính một lần).',
+  operatingNotByMethod: 'Không tính khi lọc theo phương thức: chi phí của kỳ không phân bổ cho phương thức thanh toán.',
+  expensesAllMethods: 'Chi phí của cả kỳ, không phân theo phương thức',
 } as const;
 export const en = {
   title: 'Business Dashboard',
@@ -84,4 +88,8 @@ export const en = {
   invoices: 'Completed invoices',
   date: 'Date',
   refresh: 'Refresh reports',
+  dataScope:
+    'Project business revenue: completed cash invoices, legacy invoices and verified ZaloPay Sandbox payments (each invoice counted once).',
+  operatingNotByMethod: 'Not computed for a single payment method: period expenses are not allocated to payment methods.',
+  expensesAllMethods: 'Whole-period expenses, not split by payment method',
 } satisfies DictionaryShape<typeof vi>;

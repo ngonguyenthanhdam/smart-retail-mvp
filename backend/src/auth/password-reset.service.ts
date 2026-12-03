@@ -40,7 +40,7 @@ export class PasswordResetService {
     });
     if (!updated.count) return GENERIC_RESPONSE;
 
-    const link = new URL('/reset-password', this.config.getOrThrow<string>('FRONTEND_ORIGIN'));
+    const link = new URL('/reset-password', this.config.getOrThrow<string>('LINK_ORIGIN'));
     link.hash = new URLSearchParams({ token }).toString();
     try {
       await this.mailer.sendPasswordReset(email, link.toString());

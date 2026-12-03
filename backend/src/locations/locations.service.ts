@@ -124,6 +124,12 @@ export class LocationsService {
           const current = await tx.location.findFirst({ where: { id, deletedAt: null } });
           if (!current) throw new NotFoundException('Location not found.');
           const active = data.isActive ?? current.isActive === true;
+          if (!active && current.isActive) {
+            if (await tx.payment.count({ where: { locationId: id, status: { in: ['CREATING', 'VERIFYING', 'PENDING', 'REVIEW_REQUIRED'] } } }))
+              throw new ConflictException({ code: 'OPEN_PAYMENT', message: 'This location has an open payment. Settle or reconcile it first.' });
+            if (await tx.purchaseOrder.count({ where: { locationId: id, status: 'DRAFT' } }))
+              throw new ConflictException({ code: 'OPEN_PURCHASE', message: 'Receive, cancel or delete the draft purchases of this location first.' });
+          }
           const type = data.locationType ?? current.locationType;
           if (type !== 'STORE' && (await tx.storeProduct.count({ where: { locationId: id } }))) {
             throw new ConflictException(

@@ -28,7 +28,7 @@ export class AuthGuard implements CanActivate {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
       const origin = request.headers.origin;
       if (
-        (origin && origin !== this.config.getOrThrow<string>('FRONTEND_ORIGIN')) ||
+        (origin && !this.config.getOrThrow<string[]>('ALLOWED_ORIGINS').includes(origin)) ||
         (!origin && request.headers['sec-fetch-site'] === 'cross-site')
       ) {
         throw new ForbiddenException('Request origin is not allowed.');

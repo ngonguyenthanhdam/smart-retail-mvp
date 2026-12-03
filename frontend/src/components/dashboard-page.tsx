@@ -13,7 +13,6 @@ import {
   ChartNoAxesCombined,
   ChevronDown,
   CircleDollarSign,
-  Clock3,
   MapPin,
   Package,
   RefreshCw,
@@ -33,6 +32,9 @@ import { catalogError, allOptions } from '@/lib/catalog';
 import type { Location } from '@/lib/locations';
 import { localDate } from '@/lib/operations';
 import { canAccessSection } from '@/lib/navigation';
+import { usePaymentCopy } from '@/i18n/payments';
+import { useRefreshOnReturn } from '@/lib/use-refresh-on-return';
+import { useStockStatusCopy } from '@/i18n/stock-status';
 
 import { formatMoney, formatQuantity } from '@/lib/format';
 import { profitTone } from '@/lib/presentation-status';
@@ -74,8 +76,10 @@ export function DashboardPage() {
   const admin = user?.role === 'ADMIN';
   const [initial] = useState(() => {
     const today = localDate();
-    return { from: shiftDate(today, -29), to: today, locationId: '' };
+    return { from: shiftDate(today, -29), to: today, locationId: '', paymentMethod: '' };
   });
+  const payment = usePaymentCopy();
+  const stock = useStockStatusCopy();
   const [draft, setDraft] = useSessionState('draft-filters', initial);
   const [filters, setFilters] = useSessionState('filters', initial);
   const [preset, setPreset] = useSessionState('date-preset', '30');
@@ -84,6 +88,11 @@ export function DashboardPage() {
   const [error, setError] = useState('');
   const [storeError, setStoreError] = useState('');
   const [retry, setRetry] = useState(0);
+  // Silent re-read when the user returns to the open page (no reload, keeps current figures).
+  const [revision, setRevision] = useState(0);
+  useRefreshOnReturn(() => setRevision((value) => value + 1));
+  const method = filters.paymentMethod ?? '';
+  const draftMethod = draft.paymentMethod ?? '';
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filterToggle = useRef<HTMLButtonElement>(null);
 
@@ -91,6 +100,7 @@ export function DashboardPage() {
     const abort = new AbortController();
     const params = new URLSearchParams({ from: filters.from, to: filters.to });
     if (admin && filters.locationId) params.set('locationId', filters.locationId);
+    if (method) params.set('paymentMethod', method);
     apiRequest<Dashboard>(`/reports/dashboard?${params}`, { signal: abort.signal }, 20000)
       .then((value) => {
         if (!abort.signal.aborted) setData(value);
@@ -99,7 +109,7 @@ export function DashboardPage() {
         if (!abort.signal.aborted) setError(catalogError(reason));
       });
     return () => abort.abort();
-  }, [admin, filters, retry]);
+  }, [admin, filters, method, retry, revision]);
 
   useEffect(() => {
     if (!admin) return;
@@ -125,7 +135,8 @@ export function DashboardPage() {
   const pending =
     draft.from !== filters.from ||
     draft.to !== filters.to ||
-    draft.locationId !== filters.locationId;
+    draft.locationId !== filters.locationId ||
+    draftMethod !== method;
   const scope = admin
     ? (stores.find((store) => store.id === filters.locationId)?.name ?? c.allStores)
     : user?.location?.name;
@@ -148,14 +159,14 @@ export function DashboardPage() {
         {
           label: c.expenses,
           value: data.metrics.expenses,
-          hint: c.expenseHint,
+          hint: data.scope?.expenses === 'PERIOD_ALL_METHODS' ? c.expensesAllMethods : c.expenseHint,
           icon: Wallet,
           isProfit: false,
         },
         {
           label: c.operatingProfit,
           value: data.metrics.estimatedOperatingProfit,
-          hint: c.operatingHint,
+          hint: data.metrics.estimatedOperatingProfit === null ? c.operatingNotByMethod : c.operatingHint,
           icon: CircleDollarSign,
           isProfit: true,
         },
@@ -284,6 +295,18 @@ export function DashboardPage() {
                 <span>{user?.location?.name}</span>
               </div>
             )}
+            <div className={styles.field}>
+              <label htmlFor="report-payment-method">{payment.method}</label>
+              <select
+                id="report-payment-method"
+                value={draftMethod}
+                onChange={(event) => setDraft({ ...draft, paymentMethod: event.target.value })}
+              >
+                <option value="">{payment.all}</option>
+                <option value="CASH">{payment.cash}</option>
+                <option value="ZALOPAY">ZaloPay Sandbox</option>
+              </select>
+            </div>
             <button type="submit" className={styles.applyButton}>
               {vi.admin.applyFilters}
               <ArrowRight size={15} aria-hidden="true" />
@@ -295,6 +318,7 @@ export function DashboardPage() {
             <CalendarDays size={14} aria-hidden="true" />
             {c.rangeHint}
           </span>
+          <span data-revenue-scope>{c.dataScope}</span>
           <div className={styles.sectionMeta}>
             <span>
               <span className={styles.scopeDot} aria-hidden="true" />
@@ -335,7 +359,9 @@ export function DashboardPage() {
       {data && (
         <>
           <div className={styles.kpis} data-dashboard-metrics aria-label={d.periodSummary}>
-            {metrics.map(({ label, value, hint, icon, isProfit }, index) => (
+            {metrics.map(({ label, value, hint, icon, isProfit }, index) => value === null ? (
+              <MetricCard key={label} label={label} value="—" hint={hint} icon={icon} tone="neutral" muted />
+            ) : (
               <MetricCard
                 key={label}
                 label={label}
@@ -427,17 +453,11 @@ export function DashboardPage() {
                     tone: styles.warning,
                   },
                   {
-                    label: d.expired,
-                    hint: d.expiredHint,
-                    count: data.inventory.expiredLots,
+                    // Expiry tracking retired: one count of lots that cannot be sold.
+                    label: stock.blockedLots,
+                    hint: stock.blockedLotsHint,
+                    count: data.inventory.blockedLots,
                     icon: ShieldAlert,
-                    tone: styles.danger,
-                  },
-                  {
-                    label: d.expiring,
-                    hint: d.expiringHint,
-                    count: data.inventory.expiringLots,
-                    icon: Clock3,
                     tone: styles.warning,
                   },
                 ].map(({ label, hint, count, icon: Icon, tone }) => (

@@ -2,6 +2,8 @@
 **/generated/
 **/dist/
 **/.next/
+**/.next-sandbox/
+**/.next-demo/
 **/.venv/
 **/__pycache__/
 **/coverage/

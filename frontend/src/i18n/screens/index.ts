@@ -10,7 +10,6 @@ import * as demand_chart from './demand_chart';
 import * as filter_panel from './filter_panel';
 import * as forecast_data_panel from './forecast_data_panel';
 import * as forecasts_page from './forecasts_page';
-import * as imports_page from './imports_page';
 import * as products_page from './products_page';
 import * as sale_form from './sale_form';
 import * as sales_page from './sales_page';
@@ -29,7 +28,6 @@ export const screens = {
   filter_panel,
   forecast_data_panel,
   forecasts_page,
-  imports_page,
   products_page,
   sale_form,
   sales_page,

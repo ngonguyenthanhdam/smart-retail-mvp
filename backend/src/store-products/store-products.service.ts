@@ -1,12 +1,13 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../database/prisma.service';
-import type { AuthenticatedUser } from '../auth/auth.types';
+import { canSeeCost, type AuthenticatedUser } from '../auth/auth.types';
 import { resolveLocationScope } from '../auth/location-scope';
 import { bodyObject, booleanValue, listQuery, uuidValue } from '../common/validation';
 import { decimalValue } from '../common/decimal';
@@ -14,6 +15,34 @@ import { databaseError, serializable } from '../common/database-errors';
 import { assignmentOptions, confirmRemainingStock, productDefaults, syncAssignments } from './assignment';
 import { productSelect } from '../products/products.service';
 import { confirmLoss, storePriceRisk } from '../common/price-risk';
+import { assertThresholdPair } from '../replenishment/replenishment-rules';
+import { evaluateStock } from '../replenishment/evaluate-stock';
+import { audit } from '../common/audit';
+
+/**
+ * A store/product configuration is only removed when it is pure configuration: no stock, lots,
+ * sales, purchases, holds, forecasts or recommendations at that store. Otherwise it is
+ * discontinued (isActive=false) and keeps its store price for history.
+ */
+async function configurationHistory(tx: Prisma.TransactionClient, pairs: { id: string; locationId: string | null; productId: string | null }[]) {
+  const result = new Map<string, string[]>();
+  for (const pair of pairs) {
+    if (!pair.locationId || !pair.productId) continue;
+    const [row] = await tx.$queryRaw<{ reasons: string[] }[]>(Prisma.sql`SELECT array_remove(ARRAY[
+      CASE WHEN EXISTS (SELECT 1 FROM inventory_lots l WHERE l.location_id = ${pair.locationId}::uuid AND l.product_id = ${pair.productId}::uuid) THEN 'HAS_STOCK_HISTORY' END,
+      CASE WHEN EXISTS (SELECT 1 FROM sale_items i JOIN sales s ON s.id = i.sale_id WHERE s.location_id = ${pair.locationId}::uuid AND i.product_id = ${pair.productId}::uuid) THEN 'HAS_SALES' END,
+      CASE WHEN EXISTS (SELECT 1 FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.purchase_order_id WHERE o.location_id = ${pair.locationId}::uuid AND i.product_id = ${pair.productId}::uuid) THEN 'HAS_PURCHASES' END,
+      CASE WHEN EXISTS (SELECT 1 FROM payments m WHERE m.location_id = ${pair.locationId}::uuid AND m.snapshot @> jsonb_build_object('lines', jsonb_build_array(jsonb_build_object('productId', ${pair.productId}::text)))) THEN 'HAS_PAYMENTS' END,
+      CASE WHEN EXISTS (SELECT 1 FROM replenishment_recommendations r WHERE r.location_id = ${pair.locationId}::uuid AND r.product_id = ${pair.productId}::uuid)
+        OR EXISTS (SELECT 1 FROM demand_forecasts d WHERE d.location_id = ${pair.locationId}::uuid AND d.product_id = ${pair.productId}::uuid)
+        OR EXISTS (SELECT 1 FROM replenishment_monthly_bases b WHERE b.location_id = ${pair.locationId}::uuid AND b.product_id = ${pair.productId}::uuid)
+        OR EXISTS (SELECT 1 FROM inventory_alerts a WHERE a.location_id = ${pair.locationId}::uuid AND a.product_id = ${pair.productId}::uuid)
+        THEN 'HAS_PLANNING_HISTORY' END
+    ]::text[], NULL) AS reasons`);
+    result.set(pair.id, row?.reasons ?? []);
+  }
+  return result;
+}
 
 const selection = (costs: boolean) =>
   ({
@@ -91,13 +120,21 @@ export class StoreProductsService {
       async (tx) => {
         const items = await tx.storeProduct.findMany({
           where,
-          select: selection(user.role !== 'STAFF'),
+          select: selection(canSeeCost(user.role)),
           orderBy: [{ product: { sku: 'asc' } }, { id: 'asc' }],
           skip: (page - 1) * pageSize,
           take: pageSize,
         });
         const total = await tx.storeProduct.count({ where });
-        return { items, total, page, pageSize };
+        if (user.role !== 'ADMIN') return { items, total, page, pageSize };
+        const history = await configurationHistory(tx, items);
+        return {
+          items: items.map((item) => {
+            const reasons = history.get(item.id) ?? [];
+            return { ...item, deletion: reasons.length ? { mode: 'BLOCKED', reasons: ['DISCONTINUE_INSTEAD', ...reasons] } : { mode: 'HARD', reasons: [] } };
+          }),
+          total, page, pageSize,
+        };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
@@ -155,11 +192,14 @@ export class StoreProductsService {
             await confirmRemainingStock(tx, data.productId!, [locationId!], assignmentOptions(input as Record<string, unknown>).confirmDiscontinue);
           if (existing && data.isActive !== false && !existing.sellingPrice.greaterThan(0))
             throw new BadRequestException('Set a positive store price before activation.');
+          if (!existing)
+            assertThresholdPair(data.minStockLevel ?? defaults.minStockLevel, data.safetyStock ?? defaults.safetyStock);
           const saved = await tx.storeProduct.upsert({
             where: { locationId_productId: { locationId: locationId!, productId: data.productId! } },
             update: { isActive: data.isActive ?? true },
             create: { ...defaults, ...data, locationId, sellingPrice: data.sellingPrice ?? defaults.sellingPrice },
           });
+          await evaluateStock(tx, saved.locationId!, [saved.productId!], `threshold:${saved.id}:${saved.updatedAt.getTime()}`);
           return tx.storeProduct.findUniqueOrThrow({ where: { id: saved.id }, select: selection(true) });
         },
       );
@@ -194,11 +234,41 @@ export class StoreProductsService {
           );
           if (data.sellingPrice !== undefined)
             await storePriceRisk(tx, current.productId!, current.locationId!, data.sellingPrice, confirmLoss(input));
-          return tx.storeProduct.update({ where: { id }, data, select: selection(true) });
+          // Validate the effective pair only when a threshold changes, so price/name edits on a
+          // legacy configuration are not forced to rewrite history.
+          const thresholdChanged =
+            (data.minStockLevel !== undefined && !current.minStockLevel?.eq(data.minStockLevel)) ||
+            (data.safetyStock !== undefined && !current.safetyStock?.eq(data.safetyStock));
+          if (thresholdChanged)
+            assertThresholdPair(data.minStockLevel ?? current.minStockLevel, data.safetyStock ?? current.safetyStock);
+          const saved = await tx.storeProduct.update({ where: { id }, data, select: selection(true) });
+          if (thresholdChanged || (data.isActive === true && !current.isActive))
+            await evaluateStock(tx, current.locationId!, [current.productId!], `threshold:${id}:${saved.updatedAt.getTime()}`);
+          return saved;
         },
       );
     } catch (error) {
       databaseError(error, 'This product is already configured for this store.');
+    }
+  }
+  async remove(rawId: string, user: AuthenticatedUser) {
+    const id = uuidValue(rawId);
+    try {
+      return await serializable(this.prisma, async (tx) => {
+        await this.scope(tx, user, undefined, true);
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM store_products WHERE id = ${id}::uuid FOR UPDATE`);
+        const current = await tx.storeProduct.findUnique({ where: { id } });
+        if (!current) throw new NotFoundException('Store product not found.');
+        const reasons = (await configurationHistory(tx, [current])).get(id) ?? [];
+        if (reasons.length)
+          throw new ConflictException({ code: 'STORE_PRODUCT_HAS_HISTORY', reasons,
+            message: 'This product has history at the store. Discontinue it instead; the store price is kept.' });
+        await tx.storeProduct.delete({ where: { id } });
+        await audit(tx, user.id, 'STORE_PRODUCT_DELETED', id, { locationId: current.locationId, productId: current.productId });
+        return { deleted: true };
+      });
+    } catch (error) {
+      databaseError(error);
     }
   }
   async batch(input: unknown, user: AuthenticatedUser) {

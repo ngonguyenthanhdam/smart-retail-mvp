@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
   NotFoundException,
@@ -78,6 +79,7 @@ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
         provider,
         userId: user.id,
         locationId: resolveLocationScope(user),
+        customerOrderId: null,
       },
     });
     if (!payment) throw new NotFoundException();
@@ -90,6 +92,7 @@ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
         userId: user.id,
         locationId: resolveLocationScope(user),
         status: { in: open },
+        customerOrderId: null,
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -106,13 +109,22 @@ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
       where: {
         provider,
         locationId: resolveLocationScope(user),
+        customerOrderId: null,
         ...(user.role === 'STAFF' ? { userId: user.id } : {}),
       },
+      include: { location: { select: { name: true } }, sale: { select: { displayCode: true } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 26,
       ...(cursor ? { cursor: { id: uuidValue(cursor) }, skip: 1 } : {}),
     });
-    return { items: rows.slice(0, 25).map(present), next: rows.length > 25 ? rows[24]!.id : null };
+    return {
+      items: rows.slice(0, 25).map((row) => ({
+        ...present(row),
+        locationName: row.location.name,
+        saleCode: row.sale?.displayCode ?? null,
+      })),
+      next: rows.length > 25 ? rows[24]!.id : null,
+    };
   }
   async create(input: unknown, user: AuthenticatedUser) {
     if (!this.gateway.enabled)
@@ -120,6 +132,34 @@ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
     const row = await this.ledger.reserve(provider, input, user, this.gateway.appId);
     await this.process(row);
     return this.detail(row.id, user);
+  }
+  /** Customer wallet request for an order; the same reconciliation loop verifies it. */
+  async createForOrder(orderId: string, requestKey: unknown, user: AuthenticatedUser) {
+    if (!this.gateway.enabled)
+      throw new ServiceUnavailableException({ code: 'WALLET_DISABLED', message: 'ZaloPay Sandbox is disabled.' });
+    if (typeof requestKey !== 'string') throw new BadRequestException('A request key is required.');
+    const row = await this.ledger.reserveOrderPayment(provider, orderId, requestKey, user, this.gateway.appId);
+    await this.process(row);
+    return row.id;
+  }
+  async cancelForOrder(orderId: string, paymentId: string, user: AuthenticatedUser) {
+    const row = await this.db.payment.findFirst({
+      where: { id: uuidValue(paymentId), provider, customerOrderId: orderId, customerOrder: { customerId: user.id } },
+    });
+    if (!row) throw new NotFoundException();
+    if (!row.paidAt && open.includes(row.status)) {
+      await this.db.payment.updateMany({
+        where: { id: row.id, paidAt: null, status: { in: open }, cancelRequestedAt: null },
+        data: { cancelRequestedAt: new Date() },
+      });
+      const current = await this.db.payment.findUniqueOrThrow({ where: { id: row.id } });
+      await this.process(current);
+    }
+  }
+  /** Query an order payment now (customer refresh); the timer does the same in the background. */
+  async refreshOrderPayment(paymentId: string) {
+    const row = await this.db.payment.findUnique({ where: { id: paymentId } });
+    if (row?.customerOrderId && row.nextCheck <= new Date()) await this.process(row);
   }
   async detail(id: string, user: AuthenticatedUser) {
     return present(await this.owned(id, user));
@@ -183,10 +223,7 @@ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
         !reply.zp_trans_id ||
         !/^[1-9]\d*$/.test(reply.zp_trans_id)
       ) {
-        await this.db.payment.updateMany({
-          where: { id: row.id, paidAt: null, status: { in: open } },
-          data: { status: 'REVIEW_REQUIRED', qrData: null },
-        });
+        await this.ledger.requireReview(provider, row.id);
         return;
       }
       await this.ledger.settle({

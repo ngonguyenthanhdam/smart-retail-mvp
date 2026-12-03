@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { StoreProductsService } from './store-products.service';
@@ -23,6 +23,12 @@ export class StoreProductsController {
   @Header('Cache-Control', 'no-store')
   batch(@Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
     return this.service.batch(body, user);
+  }
+  @Delete(':id')
+  @Roles('ADMIN')
+  @Header('Cache-Control', 'no-store')
+  remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.remove(id, user);
   }
   @Patch(':id')
   @Header('Cache-Control', 'no-store')

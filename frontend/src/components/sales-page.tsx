@@ -5,12 +5,13 @@ import { useFormatters } from '@/i18n/formatters';
 import { Feedback } from '@/i18n/feedback';
 import { useMessages, useScreen } from '@/i18n/provider';
 import { catalogError } from '@/lib/catalog';
-import { usePaymentCopy } from '@/i18n/payments';
+import { usePaymentCopy, useWalletCopy } from '@/i18n/payments';
 import { useState } from 'react';
 import { History, ShoppingBasket, CheckCircle2 } from 'lucide-react';
 import { OperationList } from './operation-list';
 import { SaleDetail } from './sale-detail';
 import { WalletHistory } from './zalopay-checkout';
+import { RecordTabs } from './record-reference';
 import { SaleForm } from './sale-form';
 import { useAuth } from './auth-provider';
 import Link from 'next/link';
@@ -25,6 +26,7 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
   const { displayDate } = useFormatters();
   const f = useFunctionalCopy();
   const pay = usePaymentCopy();
+  const walletCopy = useWalletCopy();
   const { t, o, a } = usePageCopy();
   const { user } = useAuth();
   const canSell = user?.role === 'STAFF' && !historyOnly;
@@ -35,8 +37,10 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [newReceipt, setNewReceipt] = useState(false);
+  const [view, setView] = useSessionState<'invoices' | 'wallet'>('sales-history-view', 'invoices');
   const history = !canSell || mode === 'history';
   async function open(sale: Sale) {
+    if (busy) return;
     setNewReceipt(false);
     setBusy(true);
     setError('');
@@ -50,7 +54,6 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
   }
   return (
     <div className="page-content sales-workspace">
-      {historyOnly && <p className="field-hint">{f.salesRetention}</p>}
       <div className="page-heading">
         <div>
           <p className="eyebrow">{t.storeTransactions}</p>
@@ -81,6 +84,7 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
         </div>}
         {historyOnly && user?.role === 'STAFF' && <Link className="primary-button" href="/sales">{t.backToSales}</Link>}
       </div>
+      {historyOnly && <p className="field-hint">{f.salesRetention}</p>}
       {error && (
         <p className="form-error" role="alert">
           {<Feedback text={error} />}
@@ -107,41 +111,61 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
           }}
         />
       </div>}
-      {history && <WalletHistory />}
-      {(!canSell || mode === 'history') && (
-        <OperationList<Sale>
-          embedded
-          path="/sales"
-          paymentFilter={pay}
-          title={t.salesHistory}
-          description={t.lookUpRecordedStoreInvoices}
-          revision={revision}
-          createLabel={o.newSale}
-          onCreate={canSell ? () => setMode('pos') : undefined}
-          statuses={['COMPLETED', 'VOIDED']}
-          columns={[o.invoiceNumber, o.location, o.soldAt, a.status, pay.method, pay.paymentStatus, pay.transaction, o.total, a.actions]}
-          row={(sale) => (
-            <>
-              <th scope="row" className="operation-number">
-                {sale.invoiceNumber}
-              </th>
-              <td>{sale.location?.name ?? a.noValue}</td>
-              <td>{displayDate(sale.soldAt)}</td>
-              <td>
-                <StatusBadge tone={operationTone(sale.status)}>{o.status[sale.status]}</StatusBadge>
-              </td>
-              <td>{sale.paymentMethod === 'ZALOPAY' ? 'ZaloPay Sandbox' : sale.paymentMethod === 'CASH' ? pay.cash : (sale.paymentMethod ?? pay.unknown)}</td>
-              <td>{sale.paymentMethod && sale.status === 'COMPLETED' ? pay.paid : pay.unknown}</td>
-              <td>{sale.payment?.transId ?? '—'}</td>
-              <td className="numeric-cell">{formatMoney(sale.totalAmount)}</td>
-              <td>
-                <button className="text-button" disabled={busy} onClick={() => void open(sale)}>
-                  {o.view}
-                </button>
-              </td>
-            </>
-          )}
+      {history && (
+        <RecordTabs
+          label={t.historyViews}
+          idPrefix="sales-history"
+          value={view}
+          onChange={setView}
+          tabs={[
+            { key: 'invoices', label: o.invoicesTab },
+            { key: 'wallet', label: walletCopy.history },
+          ]}
         />
+      )}
+      {history && view === 'wallet' && (
+        <div role="tabpanel" id="sales-history-panel-wallet" aria-labelledby="sales-history-tab-wallet">
+          <WalletHistory hint={t.walletLedgerHint} />
+        </div>
+      )}
+      {history && view === 'invoices' && (
+        <div role="tabpanel" id="sales-history-panel-invoices" aria-labelledby="sales-history-tab-invoices">
+          <OperationList<Sale>
+            embedded
+            hideHeading
+            rowNumbers
+            path="/sales"
+            paymentFilter={pay}
+            title={t.salesHistory}
+            description={t.lookUpRecordedStoreInvoices}
+            revision={revision}
+            statuses={['COMPLETED', 'VOIDED']}
+            columns={[o.saleCode, o.soldAt, o.location, o.total, a.status, a.actions]}
+            row={(sale) => (
+              <>
+                <th scope="row" className="operation-number">
+                  {sale.displayCode}
+                  {sale.paymentMethod && (
+                    <span className="admin-cell-note">
+                      {sale.paymentMethod === 'ZALOPAY' ? 'ZaloPay Sandbox' : sale.paymentMethod === 'CASH' ? pay.cash : sale.paymentMethod}
+                    </span>
+                  )}
+                </th>
+                <td>{displayDate(sale.soldAt)}</td>
+                <td>{sale.location?.name ?? a.noValue}</td>
+                <td className="numeric-cell">{formatMoney(sale.totalAmount)}</td>
+                <td>
+                  <StatusBadge tone={operationTone(sale.status)}>{o.status[sale.status]}</StatusBadge>
+                </td>
+                <td>
+                  <button className="text-button" aria-disabled={busy} onClick={() => void open(sale)}>
+                    {o.view}
+                  </button>
+                </td>
+              </>
+            )}
+          />
+        </div>
       )}
       {detail && <SaleDetail record={detail} newTransaction={newReceipt} onClose={() => { setDetail(null); if (newReceipt) { setMode('pos'); setSuccess(false); } }} />}
     </div>

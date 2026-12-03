@@ -1,5 +1,6 @@
 'use client';
 import { Feedback } from '@/i18n/feedback';
+import { DEFAULT_MIN_STOCK, DEFAULT_SAFETY_STOCK } from '@/lib/stock-thresholds';
 import { useMessages } from '@/i18n/provider';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AdminDialog } from '@/components/admin-dialog';
@@ -8,6 +9,7 @@ import type { Location } from '@/lib/locations';
 import { apiRequest } from '@/lib/api';
 import { PriceWarning, useLossConfirmation } from './price-warning';
 import { useFormDraft } from '@/lib/use-session-state';
+import { useProductSimpleCopy } from '@/i18n/product-simple';
 import {
   allOptions,
   catalogError,
@@ -28,8 +30,9 @@ export function ProductForm({
   onSaved: () => void;
 }) {
   const { c, a } = usePageCopy();
+  const s = useProductSimpleCopy();
   const loss = useLossConfirmation();
-  const { restoreForm, onChange: saveDraft, clear: clearDraft, values: draftValues } = useFormDraft(`product:${id ?? 'new'}`, ['sku', 'name', 'barcode', 'baseUnitId', 'purchaseUnitId', 'purchaseToBaseRatio', 'defaultCost', 'defaultSellingPrice', 'defaultMinStockLevel', 'defaultSafetyStock', 'shelfLifeDays']);
+  const { restoreForm, onChange: saveDraft, clear: clearDraft, values: draftValues } = useFormDraft(`product:${id ?? 'new'}`, ['name', 'baseUnitId', 'defaultCost', 'defaultSellingPrice', 'defaultMinStockLevel', 'defaultSafetyStock']);
   const close = () => { clearDraft(); onClose(); };
   const [options, setOptions] = useState<{
     units: Unit[];
@@ -101,28 +104,38 @@ export function ProductForm({
     event.preventDefault();
     const f = new FormData(event.currentTarget);
     const v = (key: string) => String(f.get(key) ?? '').trim();
-    const values = {
-      sku: v('sku'),
+    const record = options?.record;
+    const active = id ? v('isActive') === 'true' : true;
+    // Simplified fields only. SKU, barcode, units/ratio, expiry and initial status are server-defined.
+    const fields: Record<string, string | boolean> = {
       name: v('name'),
-      barcode: v('barcode') || null,
-      baseUnitId: v('baseUnitId'),
-      purchaseUnitId: v('purchaseUnitId'),
-      purchaseToBaseRatio: v('purchaseToBaseRatio'),
+      ...(f.has('baseUnitId') ? { baseUnitId: v('baseUnitId') } : {}),
       defaultCost: v('defaultCost'),
-      trackExpiry: v('trackExpiry') === 'true',
-      shelfLifeDays: v('shelfLifeDays') === '' ? null : Number(v('shelfLifeDays')),
-      isActive: v('isActive') === 'true',
       ...(v('defaultSellingPrice') ? { defaultSellingPrice: v('defaultSellingPrice') } : {}),
       defaultMinStockLevel: v('defaultMinStockLevel'),
       defaultSafetyStock: v('defaultSafetyStock'),
-      ...(imagePath !== (options?.record?.imagePath ?? '') ? { imagePath: imagePath || null } : {}),
-      ...(imageKey !== (options?.record?.imageKey ?? '') ? { imageKey: imageKey || null } : {}),
-      ...((!id || assignmentChanged) && v('isActive') === 'true' ? {
+      ...(id ? { isActive: active } : {}),
+    };
+    const same = (key: string, value: string | boolean) => {
+      const before = (record as Record<string, unknown> | null | undefined)?.[key];
+      if (typeof value === 'boolean') return !!before === value;
+      return before != null && before !== '' && value !== '' && !Number.isNaN(Number(value)) && !Number.isNaN(Number(before))
+        ? Number(before) === Number(value)
+        : String(before ?? '') === value;
+    };
+    // Edit sends only what changed, so untouched legacy values are never resent or reinterpreted.
+    const changed = id ? Object.fromEntries(Object.entries(fields).filter(([key, value]) => !same(key, value))) : fields;
+    const values = {
+      ...changed,
+      ...(imagePath !== (record?.imagePath ?? '') ? { imagePath: imagePath || null } : {}),
+      ...(imageKey !== (record?.imageKey ?? '') ? { imageKey: imageKey || null } : {}),
+      ...((!id || assignmentChanged) && active ? {
         isGlobalAllStores: allStores,
         ...(!allStores ? { storeIds } : {}),
-        applyDefaultsToExisting: f.get('applyDefaults') === 'on',
+        ...(id ? { applyDefaultsToExisting: f.get('applyDefaults') === 'on' } : {}),
       } : {}),
     };
+    if (id && !Object.keys(values).length && !file) { setError(s.noChanges); return; }
     void save(values);
   }
   const record = options?.record;
@@ -162,28 +175,6 @@ export function ProductForm({
             <p className="catalog-form-hint">{c.requiredFieldsHint}</p>
             <div className="admin-form-grid">
               <h3 className="catalog-form-section admin-span-full">{c.productInformation}</h3>
-              <div className="form-field">
-                <label htmlFor="product-sku">{c.sku}</label>
-                <input
-                  id="product-sku"
-                  name="sku"
-                  required
-                  maxLength={50}
-                  defaultValue={record?.sku}
-                  autoFocus
-                />
-              </div>
-              <div className="form-field">
-                <label htmlFor="product-barcode">
-                  {c.barcode} {a.optional}
-                </label>
-                <input
-                  id="product-barcode"
-                  name="barcode"
-                  maxLength={100}
-                  defaultValue={record?.barcode ?? ''}
-                />
-              </div>
               <div className="form-field admin-span-full">
                 <label htmlFor="product-name">{c.name}</label>
                 <input
@@ -192,45 +183,21 @@ export function ProductForm({
                   required
                   maxLength={200}
                   defaultValue={record?.name}
+                  autoFocus
                 />
               </div>
-              <h3 className="catalog-form-section admin-span-full">{c.unitsAndTracking}</h3>
-              {(
-                [
-                  ['baseUnitId', c.baseUnit],
-                  ['purchaseUnitId', c.purchaseUnit],
-                ] as const
-              ).map(([field, label]) => (
-                <div className="form-field" key={field}>
-                  <label htmlFor={`product-${field}`}>{label}</label>
-                  <select
-                    id={`product-${field}`}
-                    name={field}
-                    required
-                    defaultValue={record?.[field] ?? ''}
-                  >
-                    <option value="">{c.choose}</option>
-                    {options.units.map((row) => (
-                      <option key={row.id} value={row.id}>
-                        {row.code} · {row.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ))}
               <div className="form-field">
-                <label htmlFor="product-ratio">{c.ratio}</label>
-                <input
-                  id="product-ratio"
-                  name="purchaseToBaseRatio"
-                  type="number"
-                  min="0.0001"
-                  max="9999999999.9999"
-                  step="0.0001"
-                  required
-                  defaultValue={record?.purchaseToBaseRatio ?? '1'}
-                />
-                <p className="field-hint">{c.ratioHint}</p>
+                <label htmlFor="product-baseUnitId">{s.unit}</label>
+                <select id="product-baseUnitId" name="baseUnitId" required defaultValue={record?.baseUnitId ?? ''}
+                  aria-describedby="product-unit-hint">
+                  <option value="">{c.choose}</option>
+                  {options.units.map((row) => (
+                    <option key={row.id} value={row.id}>
+                      {row.code} · {row.name}
+                    </option>
+                  ))}
+                </select>
+                <p className="field-hint" id="product-unit-hint">{id ? s.unitLocked : s.unitHint}</p>
               </div>
               <div className="form-field">
                 <label htmlFor="product-cost">{c.cost} (VND)</label>
@@ -245,30 +212,20 @@ export function ProductForm({
                   defaultValue={record?.defaultCost ?? '0'}
                 />
               </div>
-              <div className="form-field">
-                <label htmlFor="product-expiry">{c.trackExpiry}</label>
-                <select
-                  id="product-expiry"
-                  name="trackExpiry"
-                  defaultValue={String(!!record?.trackExpiry)}
-                >
-                  <option value="false">{c.no}</option>
-                  <option value="true">{c.yes}</option>
-                </select>
-              </div>
               <h3 className="catalog-form-section admin-span-full">{c.sellingAndStores}</h3>
               {([
                 ['defaultSellingPrice', c.defaultSellingPrice, '0.01'],
-                ['defaultMinStockLevel', c.defaultMinStock, '0.0001'],
-                ['defaultSafetyStock', c.defaultSafetyStock, '0.0001'],
+                ['defaultMinStockLevel', c.defaultMinStock, '1'],
+                ['defaultSafetyStock', c.defaultSafetyStock, '1'],
               ] as const).map(([field, label, step]) => (
                 <div className="form-field" key={field}>
                   <label htmlFor={`product-${field}`}>{label}{field === 'defaultSellingPrice' ? ' (VND)' : ''}</label>
-                  <input id={`product-${field}`} name={field} type="number" step={step}
+                  <input id={`product-${field}`} name={field} type="number"
+                    step={step === '1' && record?.[field] && !Number.isInteger(Number(record[field])) ? 'any' : step}
                     min={field === 'defaultSellingPrice' ? '0.01' : '0'}
-                    max={field === 'defaultSellingPrice' ? '999999999999.99' : '9999999999.9999'}
+                    max={field === 'defaultSellingPrice' ? '999999999999.99' : '999999999'}
                     required={field !== 'defaultSellingPrice' || !id || (assignmentChanged && (allStores || storeIds.length > 0))}
-                    defaultValue={record?.[field] ?? (field === 'defaultSellingPrice' ? '' : '0')} />
+                    defaultValue={record?.[field] ?? (field === 'defaultSellingPrice' ? '' : field === 'defaultMinStockLevel' ? DEFAULT_MIN_STOCK : DEFAULT_SAFETY_STOCK)} />
                 </div>
               ))}
               <p className="field-hint admin-span-full">{c.defaultsHint}</p>
@@ -334,32 +291,27 @@ export function ProductForm({
                   if (input) input.value = '';
                 }}>{c.removeImage}</button>}
               </div>
-              <h3 className="catalog-form-section admin-span-full">{c.lifecycle}</h3>
-              <div className="form-field">
-                <label htmlFor="product-shelf">
-                  {c.shelfLife} {a.optional}
-                </label>
-                <input
-                  id="product-shelf"
-                  name="shelfLifeDays"
-                  type="number"
-                  min="0"
-                  max="2147483647"
-                  step="1"
-                  defaultValue={record?.shelfLifeDays ?? ''}
-                />
-              </div>
-              <div className="form-field">
-                <label htmlFor="product-status">{a.status}</label>
-                <select
-                  id="product-status"
-                  name="isActive"
-                  defaultValue={String(record ? !!record.isActive : true)}
-                >
-                  <option value="true">{a.active}</option>
-                  <option value="false">{a.inactive}</option>
-                </select>
-              </div>
+              {record && <>
+                <h3 className="catalog-form-section admin-span-full">{c.lifecycle}</h3>
+                <div className="form-field">
+                  <label htmlFor="product-status">{a.status}</label>
+                  <select id="product-status" name="isActive" defaultValue={String(!!record.isActive)}>
+                    <option value="true">{a.active}</option>
+                    <option value="false">{a.inactive}</option>
+                  </select>
+                </div>
+                <section className="admin-span-full field-hint" aria-label={s.legacy}>
+                  <strong>{s.legacy}</strong>
+                  <dl className="decision-values">
+                    <div><dt>{s.sku}</dt><dd>{record.sku}</dd></div>
+                    <div><dt>{s.barcode}</dt><dd>{record.barcode ?? s.none}</dd></div>
+                    <div><dt>{s.conversion}</dt><dd>{s.perUnit(String(Number(record.purchaseToBaseRatio ?? 1)),
+                      options.units.find((u) => u.id === record.purchaseUnitId)?.code ?? '—',
+                      options.units.find((u) => u.id === record.baseUnitId)?.code ?? '—')}</dd></div>
+                  </dl>
+                  <p>{s.legacyHint}</p>
+                </section>
+              </>}
             </div>
           </fieldset>
           {pending && <div role="alert"><p>{c.stockWarning}</p><ul>{stock.map((s) => <li key={s.locationId}>{s.locationName}: {s.quantity}</li>)}</ul></div>}

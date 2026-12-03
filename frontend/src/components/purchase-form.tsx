@@ -106,12 +106,13 @@ export function PurchaseForm({
               ? record.orderedAt
               : `${date}T00:00:00+07:00`,
           note: String(f.get('note') ?? ''),
-          items: lines.map(({ productId, purchaseQuantity, unitCost, lotNumber, expiryDate }) => ({
+          // Expiry dates are no longer recorded; the revision rejects a stale edit.
+          ...(record ? { expectedRevision: record.revision ?? 0 } : {}),
+          items: lines.map(({ productId, purchaseQuantity, unitCost, lotNumber }) => ({
             productId,
             purchaseQuantity,
             unitCost,
             lotNumber: lotNumber || null,
-            expiryDate: expiryDate || null,
           })),
         },
         record?.id,
@@ -259,18 +260,6 @@ export function PurchaseForm({
                           maxLength={100}
                           value={line.lotNumber}
                           onChange={(e) => update(line.key, 'lotNumber', e.target.value)}
-                        />
-                      </div>
-                      <div className="form-field">
-                        <label htmlFor={`purchase-expiry-${index}`}>
-                          {vi.inventory.expiryDate}
-                          {product?.trackExpiry ? ' *' : ''}
-                        </label>
-                        <input
-                          id={`purchase-expiry-${index}`}
-                          type="date"
-                          value={line.expiryDate}
-                          onChange={(e) => update(line.key, 'expiryDate', e.target.value)}
                         />
                       </div>
                     </div>

@@ -15,26 +15,35 @@ import { databaseError } from '../common/database-errors';
 import {
   activeLocation,
   creatorSelect,
-  dateValue,
   itemArray,
   locationSelect,
   money,
   operationProductSelect,
   operationQuery,
+  referenceSearch,
   timestampValue,
   writeActor,
 } from '../common/operations';
 import { businessDate } from '../inventory/expiry';
 import { checkPriceRisk, confirmLoss } from '../common/price-risk';
 import { evaluateStock } from '../replenishment/evaluate-stock';
+import { audit } from '../common/audit';
+import { serializable } from '../common/database-errors';
+import {
+  adjustmentInput, apply, lineStates, lockPurchase, plan, presentState, record, replay, requireRevision,
+  type DesiredLine,
+} from './purchase-adjustments';
 
 const summarySelect = {
   id: true,
   orderNumber: true,
+  displayCode: true,
   importJobId: true,
   replenishmentRecommendationId: true,
   locationId: true,
   status: true,
+  revision: true,
+  cancelledAt: true,
   orderedAt: true,
   receivedAt: true,
   totalCost: true,
@@ -58,8 +67,14 @@ const detailSelect = {
       lotNumber: true,
       expiryDate: true,
       lineTotal: true,
+      reversedAt: true,
       product: { select: operationProductSelect },
     },
+  },
+  adjustments: {
+    orderBy: { createdAt: 'asc' },
+    select: { id: true, kind: true, reason: true, createdAt: true, revisionBefore: true, revisionAfter: true,
+      before: true, after: true, delta: true, actor: { select: creatorSelect } },
   },
 } as const;
 
@@ -73,7 +88,7 @@ export class PurchasesService {
       ...(locationId ? { locationId } : {}),
       ...(q.status ? { status: q.status } : {}),
       orderedAt: q.timestampRange,
-      ...(q.search ? { orderNumber: { contains: q.search, mode: 'insensitive' } } : {}),
+      ...(q.search ? (referenceSearch(q.search, 'PN', 'orderNumber') as Prisma.PurchaseOrderWhereInput) : {}),
     };
     return this.prisma.$transaction(
       async (tx) => {
@@ -97,7 +112,62 @@ export class PurchasesService {
       select: detailSelect,
     });
     if (!row) throw new NotFoundException('Purchase order not found.');
-    return row;
+    // What can still be changed on a received purchase, per line and its own lot.
+    const adjustability = row.status === 'RECEIVED'
+      ? (await this.prisma.$transaction((tx) => lineStates(tx, row.id, false))).map(presentState)
+      : null;
+    return { ...row, adjustability };
+  }
+  /** Validate one purchase line; whole units for countable units, no expiry (retired). */
+  private async parseLine(
+    tx: Prisma.TransactionClient,
+    value: unknown,
+    locationId: string,
+    confirmed: boolean,
+    allowUnknownCost = false,
+    keys: string[] = [],
+  ) {
+    const item = bodyObject(value, ['productId', 'purchaseQuantity', 'unitCost', 'lotNumber', 'expiryDate', ...keys]);
+    if (item.expiryDate != null && item.expiryDate !== '')
+      throw new BadRequestException({ code: 'EXPIRY_TRACKING_RETIRED', message: 'Expiry dates are no longer recorded on purchases.' });
+    const productId = uuidValue(item.productId);
+    const product = await tx.product.findFirst({
+      where: { id: productId, isActive: true, deletedAt: null },
+      include: { purchaseUnit: true, baseUnit: true },
+    });
+    if (!product?.purchaseToBaseRatio || !product.baseUnitId || !product.purchaseUnitId)
+      throw new BadRequestException(
+        'Select an active product with valid units and conversion ratio.',
+      );
+    const purchaseQuantity = decimalValue(item.purchaseQuantity, 'Purchase quantity', 4, true);
+    if (product.purchaseUnit?.allowFraction === false && !purchaseQuantity.isInteger())
+      throw new BadRequestException({ code: 'WHOLE_QUANTITY_REQUIRED', field: 'purchaseQuantity', message: 'This unit is counted in whole numbers.' });
+    const baseQuantity = decimalValue(
+      purchaseQuantity.mul(product.purchaseToBaseRatio).toFixed(),
+      'Converted base quantity',
+      4,
+      true,
+    );
+    if (product.baseUnit?.allowFraction === false && !baseQuantity.isInteger())
+      throw new BadRequestException({ code: 'WHOLE_QUANTITY_REQUIRED', field: 'purchaseQuantity', message: 'The converted quantity must be a whole number of base units.' });
+    const costPending = allowUnknownCost && item.unitCost == null;
+    const unitCost = costPending ? new Prisma.Decimal(0) : decimalValue(item.unitCost, 'Cost per purchase unit', 2);
+    const setting = await tx.storeProduct.findUnique({ where: { locationId_productId: { locationId, productId } } });
+    if (!costPending) checkPriceRisk(setting?.sellingPrice, unitCost.div(product.purchaseToBaseRatio), confirmed);
+    return {
+      raw: item,
+      ratio: product.purchaseToBaseRatio,
+      line: {
+        productId,
+        purchaseQuantity,
+        baseQuantity,
+        unitCost,
+        costPending,
+        lotNumber: optionalText(item.lotNumber ?? null, 'Lot number', 100),
+        expiryDate: null,
+        lineTotal: money(purchaseQuantity.mul(unitCost), 'Line total'),
+      },
+    };
   }
   async prepareDraft(
     tx: Prisma.TransactionClient,
@@ -105,7 +175,7 @@ export class PurchasesService {
     actor: Pick<AuthenticatedUser, 'role' | 'locationId'>,
     allowUnknownCost = false,
   ) {
-    const body = bodyObject(input, ['locationId', 'orderedAt', 'note', 'items', 'confirmLoss']);
+    const body = bodyObject(input, ['locationId', 'orderedAt', 'note', 'items', 'confirmLoss', 'expectedRevision']);
     const confirmed = confirmLoss(body);
     const locationId = await activeLocation(
       tx,
@@ -115,52 +185,16 @@ export class PurchasesService {
     const orderedAt = timestampValue(body.orderedAt, 'Order date');
     const note = optionalText(body.note ?? null, 'Note', 4000);
     const items = [];
-    for (const value of itemArray(body.items)) {
-      const item = bodyObject(value, [
-        'productId',
-        'purchaseQuantity',
-        'unitCost',
-        'lotNumber',
-        'expiryDate',
-      ]);
-      const productId = uuidValue(item.productId);
-      const product = await tx.product.findFirst({
-        where: { id: productId, isActive: true, deletedAt: null },
-      });
-      if (!product?.purchaseToBaseRatio || !product.baseUnitId || !product.purchaseUnitId)
-        throw new BadRequestException(
-          'Select an active product with valid units and conversion ratio.',
-        );
-      const purchaseQuantity = decimalValue(item.purchaseQuantity, 'Purchase quantity', 4, true);
-      const baseQuantity = decimalValue(
-        purchaseQuantity.mul(product.purchaseToBaseRatio).toFixed(),
-        'Converted base quantity',
-        4,
-        true,
-      );
-      const costPending = allowUnknownCost && item.unitCost == null;
-      const unitCost = costPending ? new Prisma.Decimal(0) : decimalValue(item.unitCost, 'Cost per purchase unit', 2);
-      const setting = await tx.storeProduct.findUnique({ where: { locationId_productId: { locationId, productId } } });
-      if (!costPending) checkPriceRisk(setting?.sellingPrice, unitCost.div(product.purchaseToBaseRatio), confirmed);
-      items.push({
-        productId,
-        purchaseQuantity,
-        baseQuantity,
-        unitCost,
-        costPending,
-        lotNumber: optionalText(item.lotNumber ?? null, 'Lot number', 100),
-        expiryDate:
-          item.expiryDate == null || item.expiryDate === ''
-            ? null
-            : dateValue(item.expiryDate, 'Expiry date'),
-        lineTotal: money(purchaseQuantity.mul(unitCost), 'Line total'),
-      });
-    }
+    for (const value of itemArray(body.items))
+      items.push((await this.parseLine(tx, value, locationId, confirmed, allowUnknownCost)).line);
     const totalCost = items.some((i) => i.costPending) ? null : money(
       items.reduce((sum, item) => sum.add(item.lineTotal), new Prisma.Decimal(0)),
       'Total cost',
     );
-    return { locationId, orderedAt, note, totalCost, items };
+    const expectedRevision = body.expectedRevision === undefined ? undefined : Number(body.expectedRevision);
+    if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || expectedRevision < 0))
+      throw new BadRequestException('Expected revision must be a whole number.');
+    return { locationId, orderedAt, note, totalCost, items, expectedRevision };
   }
   async create(input: unknown, user: AuthenticatedUser) {
     try {
@@ -184,11 +218,14 @@ export class PurchasesService {
   }
   async saveDraft(
     tx: Prisma.TransactionClient,
-    { items, ...data }: Awaited<ReturnType<PurchasesService['prepareDraft']>>,
+    draft: Awaited<ReturnType<PurchasesService['prepareDraft']>>,
     userId: string,
     orderNumber: string,
     replenishmentRecommendationId?: string,
   ) {
+    // The revision check happens in update(); saving only needs the document fields.
+    const { items, locationId, orderedAt, note, totalCost } = draft;
+    const data = { locationId, orderedAt, note, totalCost };
     const order = await tx.purchaseOrder.create({
       data: {
         ...data,
@@ -216,8 +253,9 @@ export class PurchasesService {
             include: { items: true },
           });
           if (!current) throw new NotFoundException('Purchase order not found.');
-          this.requireDraft(current.status, current.importJobId);
-          const { items, ...data } = await this.prepareDraft(tx, input, actor);
+          this.requireDraft(current.status);
+          const { items, expectedRevision, ...data } = await this.prepareDraft(tx, input, actor);
+          if (expectedRevision !== undefined) requireRevision(current.revision, expectedRevision);
           if (current.replenishmentRecommendationId) {
             const recommendation = await tx.replenishmentRecommendation.findUniqueOrThrow({
               where: { id: current.replenishmentRecommendationId },
@@ -235,7 +273,7 @@ export class PurchasesService {
           await tx.purchaseOrderItem.deleteMany({ where: { purchaseOrderId: id } });
           const saved = await tx.purchaseOrder.update({
             where: { id },
-            data: { ...data, items: { create: items } },
+            data: { ...data, revision: { increment: 1 }, items: { create: items } },
             select: detailSelect,
           });
           await evaluateStock(tx, data.locationId, items.map((i) => i.productId), `draft:${id}:${saved.updatedAt.getTime()}`);
@@ -248,11 +286,8 @@ export class PurchasesService {
       databaseError(error);
     }
   }
-  private requireDraft(status: string, importJobId: string | null) {
-    if (importJobId)
-      throw new ConflictException(
-        'Historical imported purchases cannot be edited, cancelled or received.',
-      );
+  // Provenance (imported or not) no longer locks a document; its real state and lots decide.
+  private requireDraft(status: string) {
     if (status !== 'DRAFT')
       throw new ConflictException({
         code: status === 'RECEIVED' ? 'PURCHASE_ALREADY_RECEIVED' : 'PURCHASE_NOT_DRAFT',
@@ -273,7 +308,7 @@ export class PurchasesService {
             include: { items: { orderBy: { id: 'asc' } } },
           });
           if (!order) throw new NotFoundException('Purchase order not found.');
-          this.requireDraft(order.status, order.importJobId);
+          this.requireDraft(order.status);
           const locationId = await activeLocation(tx, actor, order.locationId ?? undefined);
           if (!order.items.length)
             throw new BadRequestException('A purchase order requires at least one item.');
@@ -281,7 +316,7 @@ export class PurchasesService {
           const today = new Date(businessDate(now));
           const claimed = await tx.purchaseOrder.updateMany({
             where: { id, status: 'DRAFT' },
-            data: { status: 'RECEIVED', receivedAt: now },
+            data: { status: 'RECEIVED', receivedAt: now, revision: { increment: 1 } },
           });
           if (claimed.count !== 1)
             throw new ConflictException({
@@ -300,16 +335,6 @@ export class PurchasesService {
               throw new BadRequestException('All purchase items must reference existing products.');
             const setting = await tx.storeProduct.findUnique({ where: { locationId_productId: { locationId, productId: product.id } } });
             checkPriceRisk(setting?.sellingPrice, item.unitCost.mul(item.purchaseQuantity).div(item.baseQuantity), confirmed);
-            if (
-              (product.trackExpiry && !item.expiryDate) ||
-              (item.expiryDate && item.expiryDate < today)
-            ) {
-              throw new BadRequestException({
-                code: 'INVALID_EXPIRY_DATE',
-                message:
-                  'Tracked products require an expiry date. Received goods cannot already be expired.',
-              });
-            }
             const lotNumber = item.lotNumber ?? `LOT-${item.id}`;
             const unitCost = money(
               item.unitCost.mul(item.purchaseQuantity).div(item.baseQuantity),
@@ -340,9 +365,13 @@ export class PurchasesService {
       databaseError(error);
     }
   }
+  /** DRAFT: cancel without stock effect. RECEIVED: reverse every line, only if all are provable. */
   async cancel(rawId: string, input: unknown, user: AuthenticatedUser) {
-    bodyObject(input ?? {}, []);
     const id = uuidValue(rawId);
+    const body = (input ?? {}) as Record<string, unknown>;
+    const received = body.reason !== undefined || body.idempotencyKey !== undefined || body.expectedRevision !== undefined;
+    if (received) return this.reverseReceived(id, input, user);
+    bodyObject(input ?? {}, []);
     try {
       return await this.prisma.$transaction(
         async (tx) => {
@@ -352,10 +381,12 @@ export class PurchasesService {
             where: { id, ...(locationId ? { locationId } : {}) },
           });
           if (!current) throw new NotFoundException('Purchase order not found.');
-          this.requireDraft(current.status, current.importJobId);
+          if (current.status === 'RECEIVED')
+            throw new BadRequestException({ code: 'REASON_REQUIRED', message: 'Cancelling a received purchase requires a reason, request key and revision.' });
+          this.requireDraft(current.status);
           const cancelled = await tx.purchaseOrder.update({
             where: { id },
-            data: { status: 'CANCELLED' },
+            data: { status: 'CANCELLED', cancelledAt: new Date(), revision: { increment: 1 } },
             select: detailSelect,
           });
           if (current.locationId) await evaluateStock(tx, current.locationId, cancelled.items.flatMap((i) => i.productId ? [i.productId] : []), `cancel:${id}`);
@@ -365,6 +396,121 @@ export class PurchasesService {
       );
     } catch (error) {
       databaseError(error);
+    }
+  }
+
+  /** Hard delete an unlinked draft (no stock, no recommendation link); linked drafts are cancelled instead. */
+  async remove(rawId: string, user: AuthenticatedUser) {
+    const id = uuidValue(rawId);
+    try {
+      return await serializable(this.prisma, async (tx) => {
+        const actor = await writeActor(tx, user);
+        const scope = resolveLocationScope(actor);
+        await lockPurchase(tx, id);
+        const current = await tx.purchaseOrder.findFirst({ where: { id, ...(scope ? { locationId: scope } : {}) }, include: { items: true } });
+        if (!current) throw new NotFoundException('Purchase order not found.');
+        if (current.status !== 'DRAFT')
+          throw new ConflictException({ code: 'PURCHASE_NOT_DRAFT', message: 'Only a draft can be deleted. Received purchases are adjusted or cancelled with a reason.' });
+        if (current.replenishmentRecommendationId)
+          throw new ConflictException({ code: 'PURCHASE_LINKED_TO_RECOMMENDATION', message: 'This draft comes from an approved recommendation. Cancel it instead so the decision keeps its history.' });
+        if (current.importJobId)
+          throw new ConflictException({ code: 'PURCHASE_HAS_PROVENANCE', message: 'This draft keeps import provenance. Cancel it instead.' });
+        await tx.purchaseOrderItem.deleteMany({ where: { purchaseOrderId: id } });
+        await tx.purchaseOrder.delete({ where: { id } });
+        await audit(tx, user.id, 'PURCHASE_DRAFT_DELETED', id, {
+          orderNumber: current.orderNumber, locationId: current.locationId,
+          items: current.items.map((i) => ({ productId: i.productId, purchaseQuantity: i.purchaseQuantity.toFixed(), unitCost: i.unitCost.toFixed() })),
+        });
+        return { deleted: true };
+      });
+    } catch (error) {
+      databaseError(error);
+    }
+  }
+
+  /** Adjust a received purchase by signed deltas on each line's own lot. */
+  async adjust(rawId: string, input: unknown, user: AuthenticatedUser) {
+    const id = uuidValue(rawId);
+    const request = adjustmentInput(input, false);
+    const confirmed = confirmLoss(request.body);
+    return this.runAdjustment(id, user, request, 'ADJUST', async (tx, order, states) => {
+      const desired: DesiredLine[] = [];
+      const ratios = new Map<string, Prisma.Decimal>();
+      for (const value of itemArray(request.body.items)) {
+        const parsed = await this.parseLine(tx, value, order.locationId!, confirmed, false, ['id']);
+        const lineId = parsed.raw.id === undefined || parsed.raw.id === null ? undefined : uuidValue(parsed.raw.id);
+        desired.push({ id: lineId, productId: parsed.line.productId, purchaseQuantity: parsed.line.purchaseQuantity, unitCost: parsed.line.unitCost });
+        ratios.set(parsed.line.productId, parsed.ratio);
+      }
+      const note = request.body.note === undefined ? order.note : optionalText(request.body.note ?? null, 'Note', 4000);
+      return { ...plan(states, desired, ratios), ratios, note };
+    });
+  }
+
+  private reverseReceived(id: string, input: unknown, user: AuthenticatedUser) {
+    const request = adjustmentInput(input, true);
+    return this.runAdjustment(id, user, request, 'CANCEL', (_tx, order, states) =>
+      Promise.resolve({ ...plan(states, [], new Map()), ratios: new Map<string, Prisma.Decimal>(), note: order.note }));
+  }
+
+  private async runAdjustment(
+    id: string,
+    user: AuthenticatedUser,
+    request: ReturnType<typeof adjustmentInput>,
+    kind: 'ADJUST' | 'CANCEL',
+    build: (tx: Prisma.TransactionClient, order: { id: string; locationId: string | null; note: string | null },
+      states: Awaited<ReturnType<typeof lineStates>>) => Promise<ReturnType<typeof plan> & { ratios: Map<string, Prisma.Decimal>; note: string | null }>,
+  ) {
+    try {
+      return await serializable(this.prisma, async (tx) => {
+        const actor = await writeActor(tx, user);
+        const scope = resolveLocationScope(actor);
+        const previous = await replay(tx, request.idempotencyKey, id, request.requestHash);
+        if (previous) return tx.purchaseOrder.findUniqueOrThrow({ where: { id }, select: detailSelect });
+        await lockPurchase(tx, id);
+        const order = await tx.purchaseOrder.findFirst({ where: { id, ...(scope ? { locationId: scope } : {}) } });
+        if (!order) throw new NotFoundException('Purchase order not found.');
+        if (order.status !== 'RECEIVED')
+          throw new ConflictException({ code: 'PURCHASE_NOT_RECEIVED', message: 'Only a received purchase can be adjusted with a reason.' });
+        requireRevision(order.revision, request.expectedRevision);
+        const locationId = await activeLocation(tx, actor, order.locationId ?? undefined);
+        const before = await lineStates(tx, id, true);
+        const result = await build(tx, order, before);
+        if (result.problems.length)
+          throw new ConflictException({
+            code: 'PURCHASE_ADJUSTMENT_UNSAFE',
+            message: 'Some lines cannot be changed safely. Nothing was changed.',
+            lines: result.problems,
+            adjustability: before.map(presentState),
+          });
+        const changes = result.lines.filter((l) => l.action !== 'KEEP');
+        if (!changes.length && result.note === order.note)
+          throw new BadRequestException({ code: 'NO_CHANGES', message: 'Nothing changed in this purchase.' });
+        if (kind === 'ADJUST' && !result.lines.some((l) => l.action !== 'REVERSE'))
+          throw new BadRequestException({ code: 'USE_CANCEL', message: 'To reverse every line, cancel the purchase with a reason.' });
+        const now = new Date();
+        const delta = await apply(tx, id, locationId, result.lines, result.ratios, new Date(businessDate(now)), now);
+        const active = await tx.purchaseOrderItem.findMany({ where: { purchaseOrderId: id, reversedAt: null } });
+        await tx.purchaseOrder.update({ where: { id }, data: {
+          note: result.note,
+          revision: { increment: 1 },
+          ...(kind === 'CANCEL'
+            ? { status: 'CANCELLED', cancelledAt: now }
+            : { totalCost: money(active.reduce((sum, i) => sum.add(i.lineTotal), new Prisma.Decimal(0)), 'Total cost') }),
+        } });
+        const after = await lineStates(tx, id, false);
+        const adjustment = await record(tx, {
+          purchaseOrderId: id, kind, reason: request.reason, actorId: user.id, idempotencyKey: request.idempotencyKey,
+          requestHash: request.requestHash, revisionBefore: order.revision, before, after, delta,
+          note: { before: order.note, after: result.note },
+        });
+        const products = [...new Set([...before, ...after].flatMap((l) => (l.productId ? [l.productId] : []))
+          .concat(result.lines.flatMap((l) => (l.desired ? [l.desired.productId] : []))))];
+        await evaluateStock(tx, locationId, products, `adjust:${adjustment.id}`);
+        return tx.purchaseOrder.findUniqueOrThrow({ where: { id }, select: detailSelect });
+      });
+    } catch (error) {
+      databaseError(error, 'This request key was already used.');
     }
   }
 }

@@ -34,8 +34,8 @@ export class ProductsController {
     return this.products.priceReference(id, query, user);
   }
   @Delete(':id')
-  remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.products.remove(id, user.id);
+  remove(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
+    return this.products.remove(id, user.id, body);
   }
 
   @Post()

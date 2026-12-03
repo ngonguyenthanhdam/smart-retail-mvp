@@ -20,7 +20,8 @@ import {
 import type { Location } from '@/lib/locations';
 
 import { StatusBadge, StatusValue } from './status-value';
-import { expiryTone, stockTone } from '@/lib/presentation-status';
+import { stockTone } from '@/lib/presentation-status';
+import { useStockStatusCopy } from '@/i18n/stock-status';
 import { formatMoney, formatQuantity } from '@/lib/format';
 
 function StockQuantity({ row }: { row: InventoryRow }) {
@@ -48,6 +49,7 @@ export function InventoryPage() {
   const f = useFunctionalCopy();
   const { formatQuantityWithUnit } = useFormatters();
   const { c, a, i, s } = usePageCopy();
+  const k = useStockStatusCopy();
   const { user } = useAuth();
   const admin = user?.role === 'ADMIN';
   const [query, setQuery] = useSessionState('filters', {
@@ -219,8 +221,7 @@ export function InventoryPage() {
                     <th className="numeric-cell">{c.sellingPrice}</th>
                     <th className="numeric-cell">{c.safetyStock}</th>
                     <th className="numeric-cell">{c.minStock}</th>
-                    <th>{i.earliestExpiry}</th>
-                    <th>{i.expiry}</th>
+                    <th className="numeric-cell">{k.blocked}</th>
                     <th>{a.actions}</th>
                   </tr>
                 </thead>
@@ -254,11 +255,10 @@ export function InventoryPage() {
                           ? a.noValue
                           : formatQuantityWithUnit(row.minStockLevel, row.baseUnitCode)}
                       </td>
-                      <td>{row.trackExpiry ? (row.earliestExpiry ?? a.noValue) : a.noValue}</td>
-                      <td>
-                        <StatusBadge tone={expiryTone(row.expiryStatus)}>
-                          {i.statuses[row.expiryStatus]}
-                        </StatusBadge>
+                      <td className="numeric-cell">
+                        {Number(row.blockedQuantity) > 0
+                          ? <StatusBadge tone="warning">{formatQuantityWithUnit(row.blockedQuantity, row.baseUnitCode)}</StatusBadge>
+                          : a.noValue}
                       </td>
                       <td>
                         <button
@@ -307,9 +307,7 @@ export function InventoryPage() {
       <p className="field-hint">
         {s.stockLegend} {i.physicalHint}
       </p>
-      {data && (
-        <p className="field-hint">{i.expiryHint(data.expiryWarningDays, data.businessDate)}</p>
-      )}
+      {data && <p className="field-hint">{k.blockedHint}</p>}
       {selected && <InventoryLotsDialog row={selected} onClose={() => setSelected(null)} />}
     </div>
   );

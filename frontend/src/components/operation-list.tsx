@@ -9,6 +9,9 @@ import { useAuth } from '@/components/auth-provider';
 import { apiRequest } from '@/lib/api';
 import { catalogError, allOptions, type Page } from '@/lib/catalog';
 import type { Location } from '@/lib/locations';
+import { operationRowMeta, pageCount, type OperationRowMeta } from '@/lib/row-number';
+
+export type { OperationRowMeta };
 
 import { Plus } from 'lucide-react';
 
@@ -25,6 +28,8 @@ export function OperationList<T extends { id: string }>({
   row,
   embedded = false,
   paymentFilter,
+  rowNumbers = false,
+  hideHeading = false,
 }: {
   path: string;
   title: string;
@@ -37,7 +42,9 @@ export function OperationList<T extends { id: string }>({
   defaultStatusLabel?: string;
   statuses?: (keyof typeof vi.operations.status)[];
   columns: string[];
-  row: (record: T) => ReactNode;
+  row: (record: T, meta: OperationRowMeta) => ReactNode;
+  rowNumbers?: boolean;
+  hideHeading?: boolean;
 }) {
   const { vi, statusCopy, o, a } = usePageCopy();
   const { user } = useAuth();
@@ -64,7 +71,7 @@ export function OperationList<T extends { id: string }>({
     apiRequest<Page<T>>(`${path}?${params}`, { signal: abort.signal })
       .then((value) => {
         if (!abort.signal.aborted) {
-          const lastPage = Math.max(1, Math.ceil(value.total / value.pageSize));
+          const lastPage = pageCount(value.total, value.pageSize);
           if (query.page > lastPage) {
             setQuery({ ...query, page: lastPage });
             return;
@@ -91,21 +98,23 @@ export function OperationList<T extends { id: string }>({
     return () => abort.abort();
   }, [admin, retry]);
   const Heading = embedded ? 'h2' : 'h1';
-  const pages = Math.max(1, Math.ceil((data?.total ?? 0) / 20));
+  const pages = data ? pageCount(data.total, data.pageSize) : 1;
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <Heading>{title}</Heading>
-          <p className="page-description">{description}</p>
+      {!hideHeading && (
+        <div className="page-heading">
+          <div>
+            <Heading>{title}</Heading>
+            <p className="page-description">{description}</p>
+          </div>
+          {onCreate && (
+            <button className="primary-button" onClick={onCreate}>
+              <Plus size={17} aria-hidden="true" />
+              {createLabel}
+            </button>
+          )}
         </div>
-        {onCreate && (
-          <button className="primary-button" onClick={onCreate}>
-            <Plus size={17} aria-hidden="true" />
-            {createLabel}
-          </button>
-        )}
-      </div>
+      )}
       {error && (
         <p className="form-error admin-notice" role="alert">
           {<Feedback text={error} />}{' '}
@@ -209,6 +218,11 @@ export function OperationList<T extends { id: string }>({
             <table className="admin-table">
               <thead>
                 <tr>
+                  {rowNumbers && (
+                    <th scope="col" className="row-number-cell">
+                      {o.rowNumber}
+                    </th>
+                  )}
                   {columns.map((column) => (
                     <th
                       key={column}
@@ -225,9 +239,15 @@ export function OperationList<T extends { id: string }>({
                 </tr>
               </thead>
               <tbody>
-                {data.items.map((record) => (
-                  <tr key={record.id}>{row(record)}</tr>
-                ))}
+                {data.items.map((record, index) => {
+                  const meta = operationRowMeta(data.page, data.pageSize, index);
+                  return (
+                    <tr key={record.id}>
+                      {rowNumbers && <td className="row-number-cell">{meta.rowNumber}</td>}
+                      {row(record, meta)}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

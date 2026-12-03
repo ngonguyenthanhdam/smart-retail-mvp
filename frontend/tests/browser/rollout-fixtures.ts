@@ -13,7 +13,7 @@ export const recommendation: Recommendation = {
 };
 const purchase = { id: 'purchase-1', orderNumber: 'PO-001', locationId: store.id, location: store,
   status: 'DRAFT', orderedAt: '2026-11-08', receivedAt: null, totalCost: '7500.375', note: 'Review draft', creator: account,
-  replenishmentRecommendationId: null, importJobId: null,
+  replenishmentRecommendationId: null, importJobId: null, revision: 0,
   items: [{ id: 'line-1', productId: product.id, product, purchaseQuantity: '1.5', baseQuantity: '1.5', unitCost: '5000.25', lineTotal: '7500.375', lotNumber: null, expiryDate: null }],
 };
 const sale = { id: 'sale-1', invoiceNumber: 'SALE-001', locationId: store.id, location: store,
@@ -21,13 +21,12 @@ const sale = { id: 'sale-1', invoiceNumber: 'SALE-001', locationId: store.id, lo
   items: [{ id: 'line-1', productId: product.id, product, quantity: '1.5', unitPrice: '10000.50', discountAmount: '0', lineTotal: '15000.75', costOfGoodsSold: '7500.375' }],
 };
 const expense = { id: 'expense-1', locationId: store.id, location: store, expenseType: 'RENT', amount: '5000000', expenseDate: '2026-11-08', description: 'Store rent', creator: account };
-const importJob = { id: 'import-1', importType: 'PRODUCT', fileName: 'catalog-review.csv', status: 'FAILED', totalRows: 2, successRows: 0, failedRows: 2, createdAt: '2026-11-08', errorReport: [{ row: 2, error: 'Missing SKU' }], columns: ['sku', 'name'], validRows: 0, invalidRows: 2, previewAvailable: false };
 const alert = { id: 'alert-1', alertType: 'STOCKOUT_RISK', severity: 'HIGH', status: 'OPEN', message: 'Low stock', detectedAt: '2026-11-08', resolvedAt: null, locationId: store.id, productId: product.id, demandForecastId: 'forecast-1', location: store, product, lot: null };
 
 export async function mockRollout(page: Page, options: { role?: string; authenticated?: boolean } = {}) {
   const api = await mockApi(page, { ...options, recommendations: [recommendation] });
   const employee = { ...account, id: 'employee-2', fullName: 'Nhân viên cửa hàng', role: 'STAFF', locationId: store.id, location: store };
-  const records: Record<string, unknown> = { '/users': employee, '/purchases': purchase, '/sales': sale, '/expenses': expense, '/imports': importJob, '/alerts': alert };
+  const records: Record<string, unknown> = { '/users': employee, '/purchases': purchase, '/sales': sale, '/expenses': expense, '/alerts': alert };
   await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url());
     // Only override the existing isolated API fixtures, never Next's page requests.

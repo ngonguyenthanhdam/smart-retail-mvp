@@ -8,9 +8,11 @@ import { useState, type FormEvent } from 'react';
 import { useAuth } from '@/components/auth-provider';
 
 import { AuthRequestError } from '@/lib/auth';
+import { useShopCopy } from '@/i18n/shop';
 
 export function LoginForm() {
   const { vi } = usePageCopy();
+  const { t } = useShopCopy();
   const { signIn } = useAuth();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -133,6 +135,10 @@ export function LoginForm() {
           </form>
         </section>
 
+        <p className="auth-links">
+          {t.newCustomer} <Link className="auth-link" href="/register">{t.register}</Link> ·{' '}
+          <Link className="auth-link" href="/shop">{t.browse}</Link>
+        </p>
         <p className="login-footer">{vi.auth.footer}</p>
       </div>
     </main>

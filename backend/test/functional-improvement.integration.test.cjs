@@ -25,7 +25,8 @@ test('Functional improvement: recommendation cycles, prices, retention and scope
     purchaseUnitId: box.id, purchaseToBaseRatio: 10, defaultSellingPrice: 19500, defaultCost: 10000, createdAt: new Date() });
   const unassigned = await f.fixture('product', { sku: f.code(), name: 'Unassigned', baseUnitId: unit.id,
     purchaseUnitId: unit.id, purchaseToBaseRatio: 1, defaultSellingPrice: 19500, createdAt: new Date() });
-  const setting = await f.fixture('storeProduct', { locationId: f.storeA.id, productId: product.id, sellingPrice: 19500, minStockLevel: 10, safetyStock: 5 });
+  // Valid contract pair 0 <= min < safety (the previous fixture used min 10 > safety 5).
+  const setting = await f.fixture('storeProduct', { locationId: f.storeA.id, productId: product.id, sellingPrice: 19500, minStockLevel: 5, safetyStock: 10 });
   await f.fixture('inventoryLot', { locationId: f.storeA.id, productId: product.id, quantityOnHand: 20,
     unitCost: 10000, receivedDate: new Date('2026-01-01'), createdAt: new Date() });
   await f.fixture('inventoryLot', { locationId: f.storeB.id, productId: product.id, quantityOnHand: 20,
@@ -49,7 +50,7 @@ test('Functional improvement: recommendation cycles, prices, retention and scope
     const results = await Promise.all(Array.from({ length: 3 }, () => request('/replenishment/generate', { forecastRunId: run.id }, manager)));
     for (const r of results) assert.equal(r.status, 201, JSON.stringify(r.body));
     const page = await get('/replenishment'); assert.equal(page.items.length, 1);
-    rec = page.items[0]; assert.equal(rec.productId, product.id); assert.equal(rec.recommendedQuantity, '15');
+    rec = page.items[0]; assert.equal(rec.productId, product.id); assert.equal(rec.recommendedQuantity, '20');
     assert.equal(rec.suggestedUnitCost, '100000'); assert.equal(rec.sellingPrice, '19500');
     assert.equal(rec.priceSource.scope, 'STORE'); assert.equal(rec.priceSource.location.id, f.storeA.id);
     await get('/replenishment'); await get('/replenishment');
@@ -71,7 +72,9 @@ test('Functional improvement: recommendation cycles, prices, retention and scope
     assert.equal(received.status, 201, JSON.stringify(received.body)); assert.equal(await stock(), '25');
     await sell(20); assert.equal(await stock(), '5');
     const rows = (await get('/replenishment')).items; assert.equal(rows.length, 1);
-    assert.notEqual(rows[0].id, rec.id); assert.equal(rows[0].source, 'STOCK_THRESHOLD'); assert.equal(rows[0].recommendedQuantity, '10');
+    // C=5 <= min 5, I=0: T = safety 10 - 5 - 0 = 5 (the min+safety rule was replaced).
+    assert.notEqual(rows[0].id, rec.id); assert.equal(rows[0].source, 'STOCK_THRESHOLD'); assert.equal(rows[0].recommendedQuantity, '5');
+    assert.equal(rows[0].thresholdQuantity, '5'); assert.equal(rows[0].basis, 'THRESHOLD');
     const rejected = await request(`/replenishment/${rows[0].id}/decision`, { decision: 'REJECTED' }, manager);
     assert.equal(rejected.status, 201);
     assert.equal((await get('/replenishment?view=history')).total, 2);
@@ -94,7 +97,10 @@ test('Functional improvement: recommendation cycles, prices, retention and scope
     assert.doesNotThrow(() => checkPriceRisk(d(19500), d(10000), false));
     assert.throws(() => checkPriceRisk(d(19500), d(22000), false), (e) => e.getResponse().grossDifference === '-2500');
     assert.doesNotThrow(() => checkPriceRisk(d(19500), null, false));
-    assert.equal(thresholdQuantity(d(10), d(0), d(10), d(0), d(1)).toString(), '1');
+    // The one-purchase-unit fallback at the floor was removed; T = max(0, safety - C - I).
+    assert.equal(thresholdQuantity(d(10), d(0), d(10), d(0)).toString(), '0');
+    assert.equal(thresholdQuantity(d(5), d(10), d(5), d(0)).toString(), '5');
+    assert.equal(thresholdQuantity(d(0), d(1), d(0), d(0)).toString(), '1');
     const body = { locationId: f.storeA.id, orderedAt: new Date().toISOString(), items: [{ productId: product.id, purchaseQuantity: 1, unitCost: 220000 }] };
     const rejected = await request('/purchases', body, manager);
     assert.equal(rejected.status, 409); assert.equal(rejected.body.baseCost, '22000');
@@ -124,15 +130,17 @@ test('Functional improvement: recommendation cycles, prices, retention and scope
     assert.equal(ref.suggestedUnitCost, '12345'); assert.equal(ref.priceSource.scope, 'SYSTEM');
     assert.equal(ref.priceSource.location.id, f.storeB.id);
   });
-  await t.test('Safe unit deletion and expense archiving enforce role/store and retain accounting', async () => {
+  await t.test('Safe unit deletion and expense voiding enforce role/store and retain accounting', async () => {
     assert.equal((await request(`/units/${unit.id}`, undefined, staff, 'DELETE')).status, 403);
     assert.equal((await request(`/units/${unit.id}`, undefined, admin, 'DELETE')).status, 409);
     const unused = await f.fixture('unit', { code: f.code(), name: 'Unused' });
     assert.equal((await request(`/units/${unused.id}`, undefined, admin, 'DELETE')).status, 200);
     for (const location of [f.storeA, f.storeB]) {
       const expense = await f.fixture('expense', { locationId: location.id, expenseType: 'OTHER', amount: 100, expenseDate: new Date(today), createdAt: new Date() });
-      assert.equal((await request(`/expenses/${expense.id}/archive`, {}, staff)).status, 403);
-      assert.equal((await request(`/expenses/${expense.id}/archive`, {}, manager)).status, location.id === f.storeA.id ? 201 : 404);
+      // Archive retired: no endpoint for any role; voiding stays scoped (staff 403, other store 404).
+      assert.equal((await request(`/expenses/${expense.id}/archive`, {}, manager)).status, 404);
+      assert.equal((await request(`/expenses/${expense.id}`, undefined, staff, 'DELETE')).status, 403);
+      assert.equal((await request(`/expenses/${expense.id}`, undefined, manager, 'DELETE')).status, location.id === f.storeA.id ? 200 : 404);
       assert.equal((await f.prisma.expense.findUnique({ where: { id: expense.id } })).amount.toString(), '100');
     }
     assert.equal((await get('/expenses')).total, 0);
@@ -155,7 +163,7 @@ test('Functional improvement: recommendation cycles, prices, retention and scope
   await t.test('Legacy duplicate pending records stay intact but only the newest cycle is actionable', async () => {
     const legacyProduct = await f.fixture('product', { sku: f.code(), name: 'Legacy duplicate', baseUnitId: unit.id,
       purchaseUnitId: unit.id, purchaseToBaseRatio: 1, defaultSellingPrice: 19500, createdAt: new Date() });
-    await f.fixture('storeProduct', { locationId: f.storeA.id, productId: legacyProduct.id, sellingPrice: 19500, minStockLevel: 10 });
+    await f.fixture('storeProduct', { locationId: f.storeA.id, productId: legacyProduct.id, sellingPrice: 19500, minStockLevel: 10, safetyStock: 15 });
     const migratedAt = new Date('2026-01-03');
     const legacy = [];
     for (const day of [1, 2]) {

@@ -33,6 +33,22 @@ test('sanitizer removes account identifiers and free text while preserving stock
   validate(result);
 });
 
+test('customer accounts and customer order tables never enter the public snapshot', () => {
+  const { excluded } = require('../../scripts/demo-snapshot.cjs');
+  for (const table of ['customer_orders', 'customer_order_items', 'customer_order_holds', 'customer_order_events'])
+    assert.ok(excluded.includes(table), table);
+  const tables = structuredClone(load().tables);
+  for (const rows of Object.values(tables)) for (const row of rows)
+    for (const key of ['created_by','requested_by','decided_by','confirmed_by']) if (row[key] != null) row[key] = 'd5202699-0000-4000-8000-000000000003';
+  const result = sanitize(tables, [
+    { id: 'd5202699-0000-4000-8000-000000000002', role_code: 'CUSTOMER', location_id: null },
+    { id: 'd5202699-0000-4000-8000-000000000003', role_code: 'ADMIN' },
+  ]);
+  assert.equal(result.accounts.length, 0);
+  assert.ok(!JSON.stringify(result).includes('d5202699-0000-4000-8000-000000000002'));
+  validate(result);
+});
+
 test('unreviewed snapshot columns are rejected before database work', () => {
   const data = load(); data.tables.products[0].private_note = 'unreviewed';
   assert.throws(() => validate(data), /Unexpected columns/);

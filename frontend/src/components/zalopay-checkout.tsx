@@ -1,12 +1,15 @@
 'use client';
-import { useEffect, useEffectEvent, useState } from 'react';
+import { Fragment, useEffect, useEffectEvent, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { apiRequest, ApiRequestError } from '@/lib/api';
 import { formatMoney } from '@/lib/format';
-import { useWalletCopy, walletStatus } from '@/i18n/payments';
-import { useLocale } from '@/i18n/provider';
+import { usePaymentCopy, useWalletCopy, walletStatus } from '@/i18n/payments';
+import { useLocale, useMessages } from '@/i18n/provider';
 import type { SaleDetail } from '@/lib/operations';
 import { AdminDialog } from './admin-dialog';
+import { CopyValue } from './record-reference';
+import { StatusBadge } from './status-value';
+import type { StatusTone } from '@/lib/presentation-status';
 
 export type WalletOrder = {
   id: string;
@@ -198,19 +201,33 @@ export function WalletCheckout({
   );
 }
 
-export function WalletHistory() {
+type WalletLedgerRow = WalletOrder & { transId: string | null; locationName: string; saleCode: string | null };
+
+function walletTone(status: string): StatusTone {
+  if (status === 'PAID') return 'success';
+  if (status === 'FAILED' || status === 'EXPIRED' || status === 'CANCELLED') return 'danger';
+  if (status === 'REVIEW_REQUIRED' || status === 'PENDING') return 'warning';
+  return 'neutral';
+}
+
+/**
+ * Sổ giao dịch ZaloPay Sandbox: phân trang theo con trỏ (không có tổng số/số trang),
+ * vì vậy không đánh STT. Mã yêu cầu và mã giao dịch dài nằm trong phần chi tiết có nút sao chép.
+ */
+export function WalletHistory({ hint }: { hint?: string }) {
   const en = useLocale().locale === 'en';
   const copy = useWalletCopy();
-  const [show, setShow] = useState(false),
-    [cursor, setCursor] = useState(''),
+  const payment = usePaymentCopy();
+  const { statusCopy } = useMessages();
+  const [cursor, setCursor] = useState(''),
     [next, setNext] = useState<string | null>(null);
-  const [rows, setRows] = useState<WalletOrder[]>([]),
+  const [rows, setRows] = useState<WalletLedgerRow[] | null>(null),
     [error, setError] = useState('');
   const [reload, setReload] = useState(0);
+  const [openId, setOpenId] = useState('');
   useEffect(() => {
-    if (!show) return;
     const abort = new AbortController();
-    apiRequest<{ items: WalletOrder[]; next: string | null }>(
+    apiRequest<{ items: WalletLedgerRow[]; next: string | null }>(
       walletPath + '/history' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
       { signal: abort.signal },
     )
@@ -225,44 +242,91 @@ export function WalletHistory() {
         if (!abort.signal.aborted) setError(copy.historyError);
       });
     return () => abort.abort();
-  }, [show, cursor, copy, reload]);
+  }, [cursor, copy, reload]);
   return (
-    <section className="admin-card">
-      <button
-        type="button"
-        className="secondary-button"
-        aria-expanded={show}
-        onClick={() => {
-          setShow(!show);
-          setCursor('');
-        }}
-      >
-        {copy.history}
-      </button>
-      {show && (
-        <>
-          <button className="text-button" onClick={() => setReload((v) => v + 1)}>
-            {copy.refresh}
-          </button>
-          {error && <p role="alert">{error}</p>}
-          {!error && rows.length === 0 && <p>{copy.noRows}</p>}
-          {rows.map((r) => (
-            <p key={r.id}>
-              <time>{new Date(r.createdAt).toLocaleString(en ? 'en-GB' : 'vi-VN')}</time> ·{' '}
-              {r.reference} · {formatMoney(r.amount)} · {walletStatus(r.status, en)}
-            </p>
-          ))}
-          {cursor && (
-            <button className="text-button" onClick={() => setCursor('')}>
+    <section className="admin-card wallet-ledger" aria-label={copy.history}>
+      <div className="wallet-ledger-head">
+        {hint && <p className="field-hint">{hint}</p>}
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => {
+            setRows(null);
+            setReload((v) => v + 1);
+          }}
+        >
+          {copy.refresh}
+        </button>
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {!error && rows === null && <p className="admin-loading" role="status">{copy.loading}</p>}
+      {!error && rows?.length === 0 && <p>{copy.noRows}</p>}
+      {!!rows?.length && <p className="table-scroll-hint">{statusCopy.tableHint}</p>}
+      {!!rows?.length && (
+        <div className="admin-table-scroll" tabIndex={0} role="region" aria-label={copy.history}>
+          <table className="admin-table">
+            <thead>
+              <tr>
+                <th scope="col">{copy.time}</th>
+                <th scope="col">{copy.store}</th>
+                <th scope="col" className="numeric-cell">{copy.amount}</th>
+                <th scope="col">{copy.status}</th>
+                <th scope="col">{copy.invoice}</th>
+                <th scope="col">{copy.detail}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <Fragment key={r.id}>
+                  <tr>
+                    <td>
+                      <time dateTime={r.createdAt}>{new Date(r.createdAt).toLocaleString(en ? 'en-GB' : 'vi-VN')}</time>
+                    </td>
+                    <td>{r.locationName}</td>
+                    <td className="numeric-cell">{formatMoney(r.amount)}</td>
+                    <td>
+                      <StatusBadge tone={walletTone(r.status)}>{walletStatus(r.status, en)}</StatusBadge>
+                    </td>
+                    <td className="operation-number">{r.saleCode ?? '—'}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="text-button"
+                        aria-expanded={openId === r.id}
+                        aria-controls={`wallet-ref-${r.id}`}
+                        onClick={() => setOpenId(openId === r.id ? '' : r.id)}
+                      >
+                        {openId === r.id ? copy.hide : copy.detail}
+                      </button>
+                    </td>
+                  </tr>
+                  {openId === r.id && (
+                    <tr id={`wallet-ref-${r.id}`} className="wallet-ledger-detail">
+                      <td colSpan={6}>
+                        <dl className="reference-list">
+                          <CopyValue label={copy.reference} value={r.reference} />
+                          {r.transId && <CopyValue label={payment.transaction} value={r.transId} />}
+                        </dl>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {(cursor || next) && (
+        <div className="admin-pagination">
+          <div>
+            <button className="secondary-button" disabled={!cursor} onClick={() => { setRows(null); setCursor(''); }}>
               {copy.latest}
             </button>
-          )}
-          {next && (
-            <button className="text-button" onClick={() => setCursor(next)}>
+            <button className="secondary-button" disabled={!next} onClick={() => { setRows(null); setCursor(next ?? ''); }}>
               {copy.older}
             </button>
-          )}
-        </>
+          </div>
+        </div>
       )}
     </section>
   );

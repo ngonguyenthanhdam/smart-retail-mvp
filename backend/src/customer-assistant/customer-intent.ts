@@ -1,0 +1,121 @@
+/**
+ * Deterministic reading of a customer's question. It decides which data the backend loads (never
+ * the whole database) and lets basic questions be answered without Gemini.
+ */
+export type Intent = 'ORDER' | 'BASKET' | 'PRODUCT' | 'HELP' | 'GREETING' | 'OTHER';
+export type Reading = {
+  intent: Intent;
+  budget: number | null;
+  maxPrice: number | null;
+  keywords: string[];
+  concept: 'DRINK' | null;
+  substitute: boolean;
+  orderNumber: string | null;
+  language: 'vi' | 'en';
+};
+
+export const fold = (s: string) =>
+  s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+
+const STOP = new Set(`toi minh em anh chi ban co the mua gi nao nhung cac loai cho voi duoi tren khong ko k nhe a oi cua hang
+  san pham mat hang gia bao nhieu con het o dau dang nen va hay hoac la mot may it nhieu duoc can muon xem tim kiem giup nay do kia
+  dong nghin ngan vnd tien re dat hon nhat thay the vay sao roi chua nua thi khi tai ve tu den di lam gi ai khac nhau ban hang
+  khoang tam chi ngan sach dung du hien hom nay sang trua toi bua gia dinh nguoi an uong nhe
+  what which where is are the a an do does you have sell sold price prices of in at store stores shop buy can i my for with under
+  below any there how much available cost costs me some get need want please show find please item items product products`
+  .split(/\s+/).filter(Boolean));
+
+/** Amounts written as 50.000đ, 50k, 50 nghìn, 100 ngàn, 1 triệu, 1,5tr, 50000 VND. */
+export function amounts(text: string): { value: number; index: number; explicit: boolean }[] {
+  const t = fold(text);
+  const out: { value: number; index: number; explicit: boolean }[] = [];
+  for (const m of t.matchAll(/(\d+(?:[.,]\d+)*)\s*(k|nghin|ngan|trieu|tr|d|dong|vnd)?(?![a-z0-9])/g)) {
+    const raw = m[1]!;
+    const unit = m[2] ?? '';
+    let value: number;
+    if (/^\d{1,3}([.,]\d{3})+$/.test(raw)) value = Number(raw.replace(/[.,]/g, ''));
+    else value = Number(raw.replace(',', '.'));
+    if (!Number.isFinite(value)) continue;
+    if (['k', 'nghin', 'ngan'].includes(unit)) value *= 1000;
+    else if (['trieu', 'tr'].includes(unit)) value *= 1_000_000;
+    const explicit = unit !== '';
+    if (!explicit && value < 1000) continue; // "2 hộp", "top 5": not money
+    if (value < 500 || value > 50_000_000) continue;
+    out.push({ value: Math.round(value), index: m.index ?? 0, explicit });
+  }
+  return out;
+}
+
+export function language(text: string, hint?: string): 'vi' | 'en' {
+  if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(text)) return 'vi';
+  const t = fold(text);
+  if (/\b(what|which|where|how|my|order|price|store|buy|have|is|are|do|can|the|any)\b/.test(t)) return 'en';
+  if (/\b(toi|cua|khong|hang|mua|gi|nao|bao nhieu|don)\b/.test(t)) return 'vi';
+  return hint === 'en' ? 'en' : 'vi';
+}
+
+const ORDER = /(don hang|don cua toi|don toi|ma don|\bdh\d{6}|hang cua toi|giao (den|toi) dau|dang o dau|di den dau|toi dau roi|giai doan|xac nhan chua|duoc xac nhan|thanh toan (don )?chua|da thanh toan|tinh trang don|trang thai don|theo doi don|my order|order status|where is my|been confirmed|have i paid|did i pay|track)/;
+const HELP = /(lam sao|lam the nao|cach (dat|mua|thanh toan|tim|nhan|huy|dung)|huong dan|nhu the nao|the nao de|how (do|can|to)|zalopay|thanh toan khi nhan|\bcod\b|nhan tai cua hang|giao hang (nhu the nao|ra sao|mat bao lau)|dang ky|dang nhap|tai khoan|phuong thuc thanh toan|payment method)/;
+const MAX_PRICE = /(duoi|khong qua|toi da|re hon|it hon|nho hon|thap hon|under|below|less than|cheaper than|<)\s*$/;
+const BUY = /(mua (duoc )?(gi|nhung gi|nhung san pham nao|nhung mon nao)|nen mua|goi y|tu van|de xuat|bua sang|bua trua|bua toi|an sang|gia dinh|ngan sach|di cho|combo|what can i buy|suggest|recommend|budget|breakfast|lunch|dinner|family)/;
+const DRINK = /(nuoc uong|do uong|thuc uong|giai khat|nuoc giai khat|drink|beverage)/;
+
+export function read(text: string, hint?: string): Reading {
+  const t = fold(text);
+  const lang = language(text, hint);
+  const money = amounts(text);
+  let maxPrice: number | null = null;
+  let budget: number | null = null;
+  for (const a of money) {
+    if (MAX_PRICE.test(t.slice(Math.max(0, a.index - 16), a.index))) maxPrice ??= a.value;
+    else budget ??= a.value;
+  }
+  const orderNumber = text.toUpperCase().match(/\bDH\d{6}-[0-9A-F]{8}\b/)?.[0] ?? null;
+  const concept = DRINK.test(t) ? 'DRINK' as const : null;
+  const substitute = /(thay the|thay vi|tuong tu|substitut|alternative|instead)/.test(t);
+  const keywords = t.replace(/[^a-z0-9 ]/g, ' ').split(' ')
+    .filter((w) => w.length >= 2 && !STOP.has(w) && !/^\d/.test(w) && !/^(dh\d+)$/.test(w));
+  let intent: Intent;
+  if (orderNumber || ORDER.test(t)) intent = 'ORDER';
+  else if (budget !== null && (BUY.test(t) || !keywords.length || /\b(co|voi|have|with)\b/.test(t))) intent = 'BASKET';
+  else if (HELP.test(t)) intent = 'HELP';
+  else if (/^(xin chao|chao|hello|hi|hey|alo|cam on|thanks|thank you)\b/.test(t) && t.length <= 40) intent = 'GREETING';
+  else if (keywords.length || maxPrice !== null || concept || substitute || /(cua hang|store|con hang|het hang|gia)/.test(t)) intent = 'PRODUCT';
+  else intent = 'OTHER';
+  return { intent, budget: intent === 'BASKET' ? budget : null, maxPrice, keywords, concept, substitute, orderNumber, language: lang };
+}
+
+/** A short follow-up ("còn cửa hàng khác thì sao?") keeps the topic of the previous question. */
+export function followUp(current: Reading, previous: Reading | null, text: string): Reading {
+  if (!previous || fold(text).length > 70) return current;
+  if (current.intent === 'ORDER' || current.intent === 'HELP' || current.intent === 'GREETING') return current;
+  if (current.intent === 'BASKET' && previous.intent === 'BASKET' && !current.keywords.length)
+    return { ...previous, budget: current.budget, language: current.language };
+  if ((current.intent === 'OTHER' || (current.intent === 'PRODUCT' && !current.keywords.length && !current.concept))
+      && (previous.intent === 'PRODUCT' || previous.intent === 'BASKET')) {
+    return { ...previous, maxPrice: current.maxPrice ?? previous.maxPrice, substitute: current.substitute || previous.substitute, language: current.language,
+      budget: current.budget ?? previous.budget };
+  }
+  if (current.intent === 'OTHER' && previous.intent === 'ORDER') return { ...current, intent: 'ORDER' };
+  return current;
+}
+
+/** Product names matching the question's words (diacritics ignored); best matches only. */
+export function matchNames<T extends { folded: string }>(items: T[], reading: Pick<Reading, 'keywords' | 'concept'>): T[] {
+  if (reading.concept === 'DRINK') {
+    const drink = /(nuoc khoang|nuoc cam|nuoc ngot|nuoc suoi|nuoc ep|nuoc tinh khiet|sua|tra|ca phe|bia|soda|nuoc tang luc|cola)/;
+    const notDrink = /(rua|giat|lau|tay|xa vai|chua hop|dac)/;
+    const found = items.filter((i) => drink.test(i.folded) && !notDrink.test(i.folded));
+    if (found.length || !reading.keywords.length) return found;
+  }
+  if (!reading.keywords.length) return [];
+  const scored = items.map((item) => {
+    const words = item.folded.split(/[^a-z0-9]+/);
+    const score = reading.keywords.filter((k) => words.includes(k) || (k.length >= 4 && item.folded.includes(k))).length;
+    return { item, score };
+  });
+  const best = Math.max(0, ...scored.map((s) => s.score));
+  // "nước khoáng" must not return every "nước ..." product: all words must match, or at least two of them.
+  if (!best || (best < reading.keywords.length && best < 2)) return [];
+  return scored.filter((s) => s.score === best).map((s) => s.item);
+}

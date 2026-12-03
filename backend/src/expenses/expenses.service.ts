@@ -76,6 +76,7 @@ function parse(input: unknown, partial: boolean) {
 export class ExpensesService {
   constructor(private readonly prisma: PrismaService) {}
   async list(input: unknown, user: AuthenticatedUser) {
+    // status=ARCHIVED remains a technical history lookup; the UI no longer offers archiving.
     const q = operationQuery(input, ['ARCHIVED', 'VOIDED'], ['expenseType']);
     const locationId = resolveLocationScope(user, q.requestedLocation);
     const where: Prisma.ExpenseWhereInput = {
@@ -121,25 +122,19 @@ export class ExpensesService {
     if (!row) throw new NotFoundException('Expense not found.');
     return row;
   }
-  async changeStatus(rawId: string, user: AuthenticatedUser, action: 'archive' | 'void') {
+  /** Void with audit. Archiving was retired; archivedAt stays as a historical marker only. */
+  async changeStatus(rawId: string, user: AuthenticatedUser, action: 'void') {
     const id = uuidValue(rawId);
     return serializable(this.prisma, async (tx) => {
       const scope = resolveLocationScope(await writeActor(tx, user));
       const row = await tx.expense.findFirst({ where: { id, ...(scope ? { locationId: scope } : {}) } });
       if (!row) throw new NotFoundException('Expense not found.');
-      if (action === 'void') {
-        if (!row.voidedAt) {
-          await tx.expense.update({ where: { id }, data: { voidedAt: new Date() } });
-          await audit(tx, user.id, 'EXPENSE_VOIDED', id, { amount: row.amount, locationId: row.locationId });
-        }
-        return { voided: true };
+      void action;
+      if (!row.voidedAt) {
+        await tx.expense.update({ where: { id }, data: { voidedAt: new Date() } });
+        await audit(tx, user.id, 'EXPENSE_VOIDED', id, { amount: row.amount, locationId: row.locationId });
       }
-      if (row.voidedAt) throw new ConflictException({ code: 'EXPENSE_VOIDED', message: 'This expense has been voided.' });
-      if (!row.archivedAt) {
-        await tx.expense.update({ where: { id }, data: { archivedAt: new Date() } });
-        await audit(tx, user.id, 'EXPENSE_ARCHIVED', id);
-      }
-      return { archived: true };
+      return { voided: true };
     });
   }
   private async location(

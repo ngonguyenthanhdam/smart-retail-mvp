@@ -18,7 +18,7 @@ test('Product defaults, assignment lifecycle, strict RBAC and real image uploads
   const category = await f.fixture('category', { code: f.code(), name: 'Catalog', createdAt: new Date() });
   const values = (extra = {}) => ({ sku: f.code(), name: 'Shared product', categoryId: category.id,
     baseUnitId: unit.id, purchaseUnitId: unit.id, defaultCost: '4.25',
-    defaultSellingPrice: '12.50', defaultMinStockLevel: '2.5', defaultSafetyStock: '6', ...extra });
+    defaultSellingPrice: '12.50', defaultMinStockLevel: '2', defaultSafetyStock: '6', ...extra });
   const create = (extra) => f.create('/products', 'product', admin, values(extra));
   const batch = async (productId, extra = {}, cookie = admin) => {
     const response = await f.request('/store-products/batch', cookie, 'POST', { productId, ...extra });
@@ -36,11 +36,11 @@ test('Product defaults, assignment lifecycle, strict RBAC and real image uploads
     manual = result.body;
     assert.equal(manual.imagePath, null);
     assert.equal(manual.defaultSellingPrice, '12.5');
-    assert.equal(manual.defaultMinStockLevel, '2.5');
+    assert.equal(manual.defaultMinStockLevel, '2');
     assert.equal(manual.defaultSafetyStock, '6');
     const rows = await settings(manual.id);
     assert.equal(rows.length, 2);
-    assert.ok(rows.every((s) => s.sellingPrice.eq('12.5') && s.minStockLevel.eq('2.5') && s.safetyStock.eq(6)));
+    assert.ok(rows.every((s) => s.sellingPrice.eq('12.5') && s.minStockLevel.eq('2') && s.safetyStock.eq(6)));
     assert.equal(await f.prisma.inventoryLot.count(), before);
     const created = await f.create('/locations', 'location', admin, { code: f.code(), name: 'New store C', locationType: 'STORE' });
     assert.equal(created.status, 201);
@@ -110,7 +110,7 @@ test('Product defaults, assignment lifecycle, strict RBAC and real image uploads
     assert.equal(created.status, 201);
     const row = await created.json();
     assert.equal(row.sellingPrice, '12.5');
-    assert.equal(row.minStockLevel, '2.5');
+    assert.equal(row.minStockLevel, '2');
     assert.equal(row.safetyStock, '6');
     assert.equal((await f.request(`/store-products/${row.id}`, manager, 'PATCH', { sellingPrice: 30 })).status, 200);
     const repeated = await f.request('/store-products', admin, 'POST', { ...payload, sellingPrice: 10 });
@@ -170,7 +170,7 @@ test('Product defaults, assignment lifecycle, strict RBAC and real image uploads
     const before = await settings(manual.id);
     assert.equal((await batch(manual.id, { storeIds: [randomUUID()] })).status, 400);
     assert.deepEqual(await settings(manual.id), before);
-    for (const extra of [{ defaultSellingPrice: 0 }, { defaultSellingPrice: -1 }, { defaultMinStockLevel: -1 }, { defaultSafetyStock: '1.00001' }])
+    for (const extra of [{ defaultSellingPrice: 0 }, { defaultSellingPrice: -1 }, { defaultMinStockLevel: -1 }, { defaultSafetyStock: '1.00001' }, { defaultMinStockLevel: '2.5' }, { defaultMinStockLevel: '6', defaultSafetyStock: '6' }])
       assert.equal((await create(extra)).status, 400);
   });
   await t.test('Outstanding purchase remains receivable after master and store discontinuation', async () => {

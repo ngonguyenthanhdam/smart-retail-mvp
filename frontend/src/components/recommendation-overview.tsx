@@ -6,6 +6,53 @@ import { ProductImage } from './product-image';
 import type { Recommendation } from '@/lib/decision';
 import { formatPlanningQuantity } from '@/lib/planning-format';
 import { isForecastValue } from '@/lib/forecast-format';
+import { useReplenishmentRuleCopy } from '@/i18n/replenishment-rules';
+
+/** Explains which rule produced the quantity, with the period, stock, thresholds and incoming. */
+export function RuleBasis({ record: r }: { record: Recommendation }) {
+  const { unitLabel } = useFormatters();
+  const k = useReplenishmentRuleCopy();
+  if (r.incomingPolicy !== 'COMMITTED_LINKED_DRAFTS') return null;
+  const unit = unitLabel(r.product.baseUnit);
+  const q = (value: string | null | undefined) => (value == null ? '—' : `${formatPlanningQuantity(value, 1)} ${unit}`);
+  const month = r.monthlyBasis?.periodStart ? r.monthlyBasis.periodStart.slice(0, 7).split('-').reverse().join('/') : null;
+  const rows: [string, string][] = [
+    ...(r.monthlyBasis && month
+      ? ([
+          [k.period, month],
+          [k.received, q(r.monthlyBasis.receivedQuantity)],
+          [k.sold, q(r.monthlyBasis.soldQuantity)],
+          [k.monthlyBase, q(r.monthlyBasis.baseQuantity)],
+          [k.monthlyRemaining, q(r.monthlyRemainingQuantity)],
+        ] as [string, string][])
+      : []),
+    [k.stock, q(r.currentStockSnapshot)],
+    [k.min, q(r.minStockSnapshot)],
+    [k.safety, q(r.safetyStockSnapshot)],
+    [k.incoming, q(r.incomingStockSnapshot)],
+    [k.threshold, q(r.thresholdQuantity)],
+    [k.final, q(r.recommendedQuantity)],
+  ];
+  return (
+    <section className="planning-calculation" data-rule-basis={r.basis ?? 'NONE'} aria-label={k.title}>
+      <p>
+        <strong>{k.title}:</strong> {k.basis[r.basis ?? 'NONE'] ?? r.basis}
+      </p>
+      <dl className="decision-values">
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {r.monthlyBasis?.revisedAt && r.monthlyBasis.revisedSoldQuantity != null && (
+        <p className="planning-caption">{k.revised(q(r.monthlyBasis.revisedSoldQuantity), q(r.monthlyBasis.revisedBaseQuantity))}</p>
+      )}
+      <p className="planning-caption">{k.ruleNote} {k.incomingPolicy}</p>
+    </section>
+  );
+}
 
 export function RecommendationOverview({ record: r }: { record: Recommendation }) {
   const { unitLabel, displayDate } = useFormatters();

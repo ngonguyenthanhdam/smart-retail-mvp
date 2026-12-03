@@ -13,6 +13,62 @@ function validateUrl(value: unknown, name: string, protocols: string[]): string 
   throw new Error(`${name} must be a valid ${protocols.join(' or ')} URL`);
 }
 
+const LOOPBACK_HOSTS = ['127.0.0.1', '::1'];
+
+/**
+ * Opt-in public demo settings (Prompt 06). Defaults keep the existing localhost behaviour:
+ * one trusted FRONTEND_ORIGIN, Secure cookies only when NODE_ENV=production, and the bind
+ * interface chosen by the profile. PUBLIC_ORIGIN adds exactly one HTTPS browser origin
+ * (the tunnel hostname) and then requires Secure cookies and a loopback-only backend,
+ * so the API is reachable only through the same-origin proxy.
+ */
+function validatePublicDemo(environment: Record<string, unknown>, frontendOrigin: string, nodeEnv: string) {
+  const cookieSetting = String(environment.AUTH_COOKIE_SECURE ?? '').trim();
+  if (cookieSetting && !['true', 'false'].includes(cookieSetting))
+    throw new Error('AUTH_COOKIE_SECURE must be true or false');
+  const secureCookie = cookieSetting ? cookieSetting === 'true' : nodeEnv === 'production';
+
+  const sandbox = environment.RETAILSENSE_SANDBOX === 'true';
+  const bindSetting = String(environment.BIND_HOST ?? '').trim();
+  if (bindSetting && ![...LOOPBACK_HOSTS, '0.0.0.0'].includes(bindSetting))
+    throw new Error('BIND_HOST must be 127.0.0.1, ::1 or 0.0.0.0');
+  const bindHost = bindSetting || (sandbox ? '127.0.0.1' : '0.0.0.0');
+
+  const rawPublic = String(environment.PUBLIC_ORIGIN ?? '').trim();
+  let publicOrigin = '';
+  if (rawPublic) {
+    let url: URL;
+    try {
+      url = new URL(rawPublic);
+    } catch {
+      throw new Error('PUBLIC_ORIGIN must be an https origin');
+    }
+    if (
+      url.protocol !== 'https:' ||
+      url.username ||
+      url.password ||
+      url.pathname !== '/' ||
+      url.search ||
+      url.hash ||
+      url.hostname.includes('*')
+    )
+      throw new Error('PUBLIC_ORIGIN must contain only one https origin');
+    if (!secureCookie) throw new Error('PUBLIC_ORIGIN requires AUTH_COOKIE_SECURE=true');
+    if (!LOOPBACK_HOSTS.includes(bindHost))
+      throw new Error('PUBLIC_ORIGIN requires a loopback BIND_HOST behind the same-origin proxy');
+    publicOrigin = url.origin;
+  }
+  const allowedOrigins = [frontendOrigin, ...(publicOrigin && publicOrigin !== frontendOrigin ? [publicOrigin] : [])];
+  return {
+    AUTH_COOKIE_SECURE: secureCookie,
+    BIND_HOST: bindHost,
+    PUBLIC_ORIGIN: publicOrigin,
+    ALLOWED_ORIGINS: allowedOrigins,
+    /** Origin used in e-mailed links such as password recovery. */
+    LINK_ORIGIN: publicOrigin || frontendOrigin,
+  };
+}
+
 export function validateEnvironment(environment: Record<string, unknown>) {
   const port = Number(environment.PORT ?? 3001);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -49,6 +105,7 @@ export function validateEnvironment(environment: Record<string, unknown>) {
   if (!['development', 'test', 'production'].includes(String(nodeEnv))) {
     throw new Error('NODE_ENV must be development, test, or production');
   }
+  const publicDemo = validatePublicDemo(environment, frontend.origin, String(nodeEnv));
   const smtpHost = String(environment.SMTP_HOST ?? '').trim();
   const smtpPort = Number(environment.SMTP_PORT ?? 587);
   if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535)
@@ -76,6 +133,7 @@ export function validateEnvironment(environment: Record<string, unknown>) {
     JWT_SECRET: secret,
     JWT_EXPIRES_SECONDS: seconds,
     FRONTEND_ORIGIN: frontend.origin,
+    ...publicDemo,
     SMTP_HOST: smtpHost,
     SMTP_PORT: smtpPort,
     SMTP_SECURE: smtpSecure === 'true',

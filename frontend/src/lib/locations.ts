@@ -5,6 +5,7 @@ export type RecordStatus = 'all' | 'active' | 'inactive';
 
 export type Location = {
   canDelete?: boolean;
+  deletion?: { mode: 'HARD' | 'SOFT' | 'BLOCKED'; reasons: string[]; confirm?: 'STOCK_ON_HAND' };
   id: string;
   code: string;
   name: string;

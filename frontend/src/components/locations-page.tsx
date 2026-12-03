@@ -541,7 +541,7 @@ export function LocationsPage() {
                               ? common.deactivate
                               : common.activate}
                         </button>
-                        {location.canDelete && <RecordAction name={location.name}
+                        {location.deletion && <RecordAction name={location.name} deletion={location.deletion}
                           path={`/locations/${location.id}`} method="DELETE" onSaved={() => { setQuery({ ...query, page: 1 }); saved(f.recordDeleted); }} />}
                       </div>
                     </td>

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 require('./test-database.cjs').prepareTestEnvironment();
 const { catalogFixture } = require('./catalog-fixture.cjs');
-const { businessDate, addDays } = require('../dist/src/inventory/expiry.js');
+const { businessDate } = require('../dist/src/inventory/expiry.js');
 
 test('Purchase to receipt to sale to expense uses the same inventory and respects reassignment', async (t) => {
   const f = await catalogFixture(t);
@@ -13,18 +13,18 @@ test('Purchase to receipt to sale to expense uses the same inventory and respect
     ['Milk', 12, true, '10.50'],
     ['Rice', 1, false, '5'],
   ]) {
+    // Simplified create (generated SKU, one unit, ratio 1). Milk is then turned into a legacy
+    // 12-per-pack product, as older catalog rows still are.
     const created = await f.create('/products', 'product', f.cookies.ADMIN, {
-      sku: f.code(),
       name,
       baseUnitId: unit.id,
-      purchaseUnitId: unit.id,
-      purchaseToBaseRatio: ratio,
-      trackExpiry: expiry,
       defaultSellingPrice: price,
       storeIds: [f.storeA.id],
     });
-    assert.equal(created.status, 201);
+    assert.equal(created.status, 201, JSON.stringify(created.body));
     assert.equal(created.body.categoryId, null);
+    if (ratio !== 1 || expiry)
+      await f.prisma.product.update({ where: { id: created.body.id }, data: { purchaseToBaseRatio: ratio, trackExpiry: expiry } });
     products.push(created.body);
   }
   const [milk, rice] = products;
@@ -36,7 +36,6 @@ test('Purchase to receipt to sale to expense uses the same inventory and respect
         purchaseQuantity: '2',
         unitCost: '25',
         lotNumber: 'LOOP-MILK',
-        expiryDate: addDays(businessDate(), 5),
       },
       { productId: rice.id, purchaseQuantity: '3', unitCost: '4' },
     ],

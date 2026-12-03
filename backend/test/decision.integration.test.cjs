@@ -59,7 +59,7 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
     });
   await lot(0, 200, 31);
   await lot(0, 50, 0);
-  const expired = await lot(0, 500, -1);
+  await lot(0, 500, -1); // expired legacy lot: blocked stock, never sold
   await lot(0, 0, -5);
   await lot(0, 999, 20, f.storeB.id);
   await lot(1, 200, null);
@@ -154,12 +154,14 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
       recs = (await get('/replenishment?view=all', manager)).items;
       const r = recs.find((r) => r.productId === products[0].id);
       assert.equal(r.currentStockSnapshot, '250');
-      assert.equal(r.incomingStockSnapshot, '50');
+      // Contract 01: a manually typed draft is not committed incoming (only drafts created
+      // from an approved recommendation are). The 50-unit manual draft is therefore excluded.
+      assert.equal(r.incomingStockSnapshot, '0');
       assert.equal(r.safetyStockSnapshot, '100');
-      assert.equal(r.recommendedQuantity, '300');
-      assert.equal(r.expectedPurchaseQuantity, '13');
-      assert.equal(r.expectedBaseQuantity, '312');
-      assert.equal(r.incomingPolicy, 'DRAFT_INCLUDED');
+      assert.equal(r.recommendedQuantity, '350');
+      assert.equal(r.expectedPurchaseQuantity, '15');
+      assert.equal(r.expectedBaseQuantity, '360');
+      assert.equal(r.incomingPolicy, 'COMMITTED_LINKED_DRAFTS');
       assert.equal(r.demandQuantitySnapshot, '500');
       assert.equal(recs.find((r) => r.productId === products[1].id).recommendedQuantity, '0');
       assert.equal(
@@ -311,9 +313,9 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
       assert.equal(result.status, 201);
       acceptedOrder = await get(`/purchases/${result.body.id}`, manager);
       assert.equal(result.body.status, 'DRAFT');
-      assert.equal(acceptedOrder.items[0].purchaseQuantity, '13');
-      assert.equal(acceptedOrder.items[0].baseQuantity, '312');
-      assert.equal(acceptedOrder.totalCost, '3126.5');
+      assert.equal(acceptedOrder.items[0].purchaseQuantity, '15');
+      assert.equal(acceptedOrder.items[0].baseQuantity, '360');
+      assert.equal(acceptedOrder.totalCost, '3607.5');
       assert.equal(await f.prisma.inventoryLot.count(), before);
       assert.equal(
         (await request(`/replenishment/${rec(0).id}/purchase`, { unitCost: 1 }, manager)).body.id,
@@ -403,8 +405,11 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
     },
   );
   await t.test(
-    'Stockout, planning overstock and expiry boundaries; no duplicate active alerts',
+    'Stockout and planning overstock stay; expiry alerts are no longer raised; no duplicate active alerts',
     async () => {
+      // A legacy open expiry alert from before the retirement is resolved, never deleted.
+      const legacy = await f.prisma.inventoryAlert.create({ data: { locationId: f.storeA.id, productId: products[5].id,
+        alertType: 'EXPIRY_RISK', severity: 'HIGH', message: 'Legacy expiry alert', status: 'OPEN', detectedAt: new Date('2026-01-01') } });
       await request('/alerts/evaluate', {}, manager);
       const before = await get('/alerts?pageSize=100', manager);
       assert.ok(before.items.some((a) => a.alertType === 'STOCKOUT_RISK'));
@@ -413,47 +418,27 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
           (a) => a.alertType === 'OVERSTOCK_RISK' && /kế hoạch 90 ngày/.test(a.message),
         ),
       );
-      const expiry = before.items.find(
-        (a) => a.productId === products[0].id && a.alertType === 'EXPIRY_RISK',
-      );
-      assert.equal(expiry.severity, 'HIGH');
-      assert.equal(expiry.inventoryLotId, expired.id);
-      assert.match(
-        before.items.find((a) => a.productId === products[5].id && a.alertType === 'EXPIRY_RISK')
-          .message,
-        /1 lô còn hàng/,
-      );
+      assert.equal(before.items.filter((a) => a.alertType === 'EXPIRY_RISK' && a.status === 'OPEN').length, 0);
+      const history = await f.prisma.inventoryAlert.findUnique({ where: { id: legacy.id } });
+      assert.equal(history.status, 'RESOLVED');
+      assert.equal(history.message, 'Legacy expiry alert');
+      const stockout = before.items.find((a) => a.alertType === 'STOCKOUT_RISK');
       await request('/alerts/evaluate', {}, manager);
       const after = await get('/alerts?pageSize=100', manager);
       assert.equal(after.total, before.total);
       assert.ok(after.items.every((a) => a.locationId === f.storeA.id));
-      assert.equal(after.items.find((a) => a.id === expiry.id).detectedAt, expiry.detectedAt);
+      assert.equal(after.items.find((a) => a.id === stockout.id).detectedAt, stockout.detectedAt);
     },
   );
   await t.test(
-    'Resolving and reopening expiry reuses the same alert, including unconfigured stock',
+    'Expiry history stays filterable; an expired legacy lot is blocked stock, not a new alert',
     async () => {
-      const original = (await get('/alerts?pageSize=100', manager)).items.find(
-        (a) => a.productId === products[5].id && a.alertType === 'EXPIRY_RISK',
-      );
-      await f.prisma.inventoryLot.updateMany({
-        where: { productId: products[5].id },
-        data: { quantityOnHand: 0 },
-      });
+      const history = await get('/alerts?pageSize=100&alertType=EXPIRY_RISK&status=RESOLVED', manager);
+      assert.ok(history.items.length >= 1);
+      assert.ok(history.items.every((a) => a.alertType === 'EXPIRY_RISK' && a.status === 'RESOLVED'));
+      await lot(5, 2, -3);
       await request('/alerts/evaluate', {}, manager);
-      assert.equal(
-        (await f.prisma.inventoryAlert.findUnique({ where: { id: original.id } })).status,
-        'RESOLVED',
-      );
-      await f.prisma.storeProduct.updateMany({
-        where: { productId: products[5].id },
-        data: { isActive: false },
-      });
-      await lot(5, 2, 7);
-      await request('/alerts/evaluate', {}, manager);
-      const reopened = await f.prisma.inventoryAlert.findUnique({ where: { id: original.id } });
-      assert.equal(reopened.status, 'OPEN');
-      assert.equal(reopened.resolvedAt, null);
+      assert.equal((await get('/alerts?pageSize=100&alertType=EXPIRY_RISK&status=OPEN', manager)).items.length, 0);
     },
   );
   await t.test(
@@ -469,7 +454,6 @@ test('Decision support: snapshots, human decisions, purchase drafts and alerts',
             productId: item.productId,
             purchaseQuantity: 13,
             unitCost: '240.50',
-            expiryDate: addDays(today, 60),
           },
         ],
       };

@@ -11,6 +11,7 @@ frontend/next-env.d.ts
 /docs/*
 !/docs/PORTABLE_SETUP_GUIDE.md
 **/.next-sandbox/
+**/.next-demo/
 !/docs/CSV_IMPORT_GUIDE.md
 !/docs/TASK_05_REPORT.md
 !/docs/FINAL_REGRESSION_REPORT.md
@@ -92,3 +93,8 @@ desktop.ini
 *.swp
 *.swo
 *~
+
+# ZaloPay Sandbox settings are committed on purpose (owner-approved test credentials).
+!backend/.env.zalopay
+# Local assistant work notes.
+Claude outputs/

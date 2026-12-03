@@ -41,9 +41,25 @@ export type Recommendation = {
     createdAt: string;
     run: { modelVersion: string };
   };
-  purchaseOrder: { id: string; orderNumber: string; status: string } | null;
+  purchaseOrder: { id: string; orderNumber: string; displayCode: string; status: string } | null;
   expectedPurchaseQuantity: string | null;
   expectedBaseQuantity: string | null;
+  /** Rule explanation (null on records created before the monthly/threshold rules). */
+  basis?: 'MONTHLY' | 'THRESHOLD' | 'MONTHLY_AND_THRESHOLD' | 'FORECAST' | 'NONE';
+  incomingPolicy?: 'COMMITTED_LINKED_DRAFTS' | 'DRAFT_INCLUDED';
+  minStockSnapshot?: string | null;
+  thresholdQuantity?: string | null;
+  monthlyRemainingQuantity?: string | null;
+  monthlyBasis?: {
+    periodStart: string;
+    receivedQuantity: string;
+    soldQuantity: string;
+    baseQuantity: string | null;
+    rule: 'INCREASE' | 'DECREASE' | 'NO_RECEIPTS';
+    revisedSoldQuantity: string | null;
+    revisedBaseQuantity: string | null;
+    revisedAt: string | null;
+  } | null;
 };
 export type InventoryAlert = {
   id: string;

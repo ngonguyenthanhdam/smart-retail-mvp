@@ -5,6 +5,7 @@ import { sourceColumns, sourceTitles } from '@/i18n/source-columns';
 import { useLocale } from '@/i18n/provider';
 import { useDynamic } from '@/i18n/dynamic';
 import { useScreen } from '@/i18n/provider';
+import { useChatExtra } from '@/i18n/chat-extra';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   MessageSquarePlus,
@@ -20,11 +21,21 @@ import {
   X,
   MessageCircle,
 } from 'lucide-react';
-import Link from 'next/link';
 import type { CurrentUser } from '@/lib/auth';
 import type { ChatSession, Config, Source } from './types';
 import { aiGet, aiPost, DataTable, ErrorBox, messageOf } from './shared';
-type Status = { available: boolean; model: string; state: string; help: string };
+type Status = {
+  available: boolean;
+  /** Gemini only: false while the API is unavailable (answers then come from the source tables). */
+  aiReady?: boolean;
+  provider?: 'GEMINI' | 'OLLAMA';
+  model: string;
+  state: string;
+  help: string;
+  checkedBy?: string;
+  lastInference?: { at: string; model: string | null; latencyMs: number | null; mode: string | null } | null;
+};
+const SPECIAL = ['NO_RECORDS', 'ZERO', 'NOT_ALLOWED', 'SOURCE_ERROR'];
 
 function SafeText({ text }: { text: string }) {
   return (
@@ -66,8 +77,9 @@ function SourceCard({ source }: { source: Source }) {
   const { dateText } = useFormatters();
   const dynamic = useDynamic();
   const { t } = usePageCopy();
+  const extra = useChatExtra();
   const state = availability(dynamic, source);
-  const empty = state?.state === 'NO_RECORDS';
+  const empty = !!state && state.state !== 'AVAILABLE' && !source.rows.length;
   const key =
     source.tool === 'getSalesSummary'
       ? 'Doanh thu (VND)'
@@ -81,7 +93,7 @@ function SourceCard({ source }: { source: Source }) {
       <summary>
         <Database size={13} />
         {sourceTitles[source.tool]?.[locale] ?? source.label}
-        <span>{empty ? t.noRecordsInThisPeriod : t.viewSource}</span>
+        <span>{empty ? (extra.availability[state!.state] ?? t.noRecordsInThisPeriod) : t.viewSource}</span>
       </summary>
       <div className="ai-source-content">
         <p className="field-hint">
@@ -94,18 +106,23 @@ function SourceCard({ source }: { source: Source }) {
             {key ? (columns[key]?.label ?? key) : null}
           </p>
         )}
-        {empty ? (
+        {empty && state!.state === 'NO_RECORDS' && !state!.message ? (
           <p>
             {state?.lastDate
               ? dynamic.latestRecord(state.lastDate)
               : t.noMatchingRecordsCheckTheDatesStore}{' '}
             {t.thereIsNotEnoughEvidenceToConclude}
           </p>
+        ) : empty ? (
+          <p>{state!.message}</p>
         ) : (
           <DataTable rows={source.rows} columns={columns} />
         )}
+        {source.shown && source.shown.total > source.shown.rows && (
+          <p className="field-hint">{extra.shown(source.shown.rows, source.shown.total)}</p>
+        )}
         <p className="field-hint">
-          {source.kind} · {source.tool}
+          {extra.kinds[source.kind] ?? source.kind} · {source.tool}
         </p>
         {source.note && <p className="field-hint">{source.note}</p>}
       </div>
@@ -119,7 +136,7 @@ function replyText(
   const sources = message.sources ?? [];
   return message.role !== 'USER' &&
     sources.length &&
-    sources.every((s) => availability(dynamic, s)?.state === 'NO_RECORDS')
+    sources.every((s) => SPECIAL.includes(availability(dynamic, s)?.state ?? '') && !s.rows.length)
     ? [...new Set(sources.map((s) => availability(dynamic, s)!.message))].join('\n')
     : message.content;
 }
@@ -127,6 +144,7 @@ export function ChatPanel({ user, config }: { user: CurrentUser; config: Config 
   const { dateText } = useFormatters();
   const dynamic = useDynamic();
   const { t } = usePageCopy();
+  const extra = useChatExtra();
   const [status, setStatus] = useState<Status | null>(null);
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [session, setSession] = useState<ChatSession | null>(null);
@@ -197,12 +215,8 @@ export function ChatPanel({ user, config }: { user: CurrentUser; config: Config 
   const scope =
     stores.find((s) => s.id === location)?.name ??
     (user.role === 'ADMIN' && !location ? t.allStores : (user.location?.name ?? t.assignedStore));
-  const suggestions = [
-    [t.label7DayRevenue, t.whatWasRevenueOverTheLast7],
-    [t.bestSellingProducts, t.whatAreTheTop5BestSelling],
-    [t.inventoryAlerts, t.whichProductsHaveLowStockAlerts],
-    [t.nextWeekSForecast, t.showMeTheSavedForecastForThe],
-  ];
+  const suggestions = (['today', ...(user.role === 'ADMIN' && !location ? ['stores'] : []), 'top', 'stock', 'replenish', 'orders', 'forecast'])
+    .map((key) => extra.suggestions[key]!);
   function suggest(value: string) {
     setInput(value);
     setPanel(null);
@@ -255,11 +269,14 @@ export function ChatPanel({ user, config }: { user: CurrentUser; config: Config 
       setPending('');
       await refresh();
     } catch (e) {
+      // The question stays in the composer: the user can retry or edit it.
       setError(messageOf(e));
+      void aiGet<Status>('/chat/status').then(setStatus).catch(() => undefined);
     } finally {
       sending.current = false;
       setBusy(false);
       setPending('');
+      requestAnimationFrame(() => composer.current?.focus());
     }
   }
   return (
@@ -272,9 +289,12 @@ export function ChatPanel({ user, config }: { user: CurrentUser; config: Config 
           <div>
             <h2 id="ai-chat-title">{t.businessAssistant}</h2>
             <div className="ai-model-status">
-              <span className={`ai-dot ${status?.available ? 'ready' : ''}`} />
-              <span title={status?.model}>
-                {status ? (status.available ? t.ready : t.disconnected) : t.connecting}
+              <span className={`ai-dot ${status?.available && status.aiReady !== false ? 'ready' : ''}`} />
+              <span title={status ? `${status.model} · ${status.help}` : undefined}>
+                {status
+                  ? ((status.provider === 'GEMINI' ? extra.geminiStates[status.state] : extra.states[status.state]) ??
+                    (status.available ? t.ready : t.disconnected))
+                  : t.connecting}
               </span>
               <span>· {scope}</span>
             </div>
@@ -317,7 +337,7 @@ export function ChatPanel({ user, config }: { user: CurrentUser; config: Config 
           </button>
         </div>
       </header>
-      {status && !status.available && (
+      {status && (!status.available || status.aiReady === false) && (
         <p className="ai-notice" role="status">
           {status.help}
         </p>
@@ -408,17 +428,16 @@ export function ChatPanel({ user, config }: { user: CurrentUser; config: Config 
           {panel === 'source' && (
             <div className="ai-chat-data-note">
               <p>{t.theAssistantReadsBusinessRecordsAndSaved}</p>
-              <p>
-                {t.toAskAboutSampleFiguresImportThe} <code>datasets/chatbot-business</code> {t.at}{' '}
-                <Link className="ai-link" href="/imports">
-                  {t.importData}
-                </Link>
-                {t.thenAskAbout518October2026}
-              </p>
               <p className="field-hint">
                 {status?.model} · {scope}
                 {t.supportingSourcesAppearBelowEachAnswer}
               </p>
+              <p className="field-hint">
+                {status?.lastInference
+                  ? extra.lastInference(dateText(status.lastInference.at), status.lastInference.latencyMs)
+                  : extra.noInference}
+              </p>
+              {extra.languageNote && status?.provider !== 'GEMINI' && <p className="field-hint">{extra.languageNote}</p>}
             </div>
           )}
         </div>
@@ -475,6 +494,11 @@ export function ChatPanel({ user, config }: { user: CurrentUser; config: Config 
         )}
       </div>
       <ErrorBox error={error} />
+      {error && input.trim() && status?.available && (
+        <button type="button" className="secondary-button ai-retry" disabled={busy} onClick={() => void send()}>
+          <RefreshCw size={14} /> {extra.retry}
+        </button>
+      )}
       <form
         className="ai-composer"
         onSubmit={(e) => {

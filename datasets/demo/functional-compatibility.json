@@ -1,7 +1,7 @@
 {
   "fromSchemaSha256": "b8758f51cfa650c8d3e9432ebd2a76f879bca01dec33807a19f4d42db5a143d2",
   "beforeExpenseVoidSha256": "f3fdc8926f002a825155e5065cd767d8f369fe0e4fc4fa259e78ce7951b63707",
-  "toSchemaSha256": "50cd3e593109e57e347fcbfb1bb261ee496074ed0378389a10136e0f651d7f59",
+  "toSchemaSha256": "a943469482299a074926b66c3b477f82054491225bbadd2f578a92208abea591",
   "additionalMigrations": [
     {
       "name": "20261115010000_replenishment_cycles",
@@ -30,9 +30,27 @@
     {
       "name": "20261128010000_zalopay_sandbox",
       "sha256": "91d12f3a9d2f91006f368f3048f174610bc3307735f6f716ed1a0cb1fbbee58b"
+    },
+    {
+      "name": "20261201010000_replenishment_monthly_rules",
+      "sha256": "9b0afdbf3523c16f8a5aca905f31b02f3ac99e3d13e2a98ccd5c2bf7fe57bd14"
+    },
+    {
+      "name": "20261202010000_master_data_receipt_adjustments",
+      "sha256": "e0ab877e573b1aa23afc7255076e4253d66f2baceea896347dbcddab33abd7bf"
+    },
+    {
+      "name": "20261203010000_customer_orders",
+      "sha256": "2458e43be2329dc2ca6eecb4067be1ce86eb4cdfab0716222deffae3cc38ca6a"
+    },
+    {
+      "name": "20261204010000_display_codes",
+      "sha256": "9bbe4f5b200cab054dc15f1204c424ebb56ce7375fb864a14c03ac4aba3293a7"
     }
   ],
   "beforeCsvSha256": "ea335af9ed0b378f063bfe9ef898aec9baf795e6a5d8d3a428a19e9a2469454b",
   "beforePaymentLedgerSha256": "df2c5ccdedbaaebabf94285a8ede4ceee912233de5699eff6e1468ac8b2cbbce",
-  "beforeZaloPaySha256": "fcf1d3c6b58068ca06f6dbdd07f4d081f03cfa3243e53d75b9913f9675ef2084"
+  "beforeZaloPaySha256": "fcf1d3c6b58068ca06f6dbdd07f4d081f03cfa3243e53d75b9913f9675ef2084",
+  "beforeReplenishmentRulesSha256": "50cd3e593109e57e347fcbfb1bb261ee496074ed0378389a10136e0f651d7f59",
+  "beforeMasterDataSha256": "10fc7aa245b0c38f643ea02ae7e534cc69699cda584b14b9b70ae5dfab0d58fd"
 }

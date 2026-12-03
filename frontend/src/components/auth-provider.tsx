@@ -30,6 +30,7 @@ type AuthContextValue = AuthState & {
   signOut: () => Promise<void>;
   retry: () => void;
   refresh: () => void;
+  adopt: (user: CurrentUser) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -89,14 +90,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ status: 'unauthenticated', user: null });
   }, []);
 
+  const adopt = useCallback((user: CurrentUser) => {
+    ++requestVersion.current;
+    clearUiSession();
+    setState({ status: 'authenticated', user });
+  }, []);
+
   const retry = useCallback(() => {
     setState({ status: 'loading', user: null });
     loadCurrentUser();
   }, [loadCurrentUser]);
 
   const value = useMemo(
-    () => ({ ...state, signIn, signOut, retry, refresh: loadCurrentUser }),
-    [state, signIn, signOut, retry, loadCurrentUser],
+    () => ({ ...state, signIn, signOut, retry, refresh: loadCurrentUser, adopt }),
+    [state, signIn, signOut, retry, loadCurrentUser, adopt],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

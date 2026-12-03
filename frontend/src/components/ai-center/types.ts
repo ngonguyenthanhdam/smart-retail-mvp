@@ -195,8 +195,9 @@ export type Source = {
   label: string;
   rows: Record<string, unknown>[];
   note?: string;
+  shown?: { rows: number; total: number };
   availability?: {
-    state: 'AVAILABLE' | 'NO_RECORDS';
+    state: 'AVAILABLE' | 'ZERO' | 'NO_RECORDS' | 'NOT_ALLOWED' | 'SOURCE_ERROR';
     records: number;
     firstDate: string | null;
     lastDate: string | null;

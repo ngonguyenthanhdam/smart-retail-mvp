@@ -2,6 +2,8 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Prisma, type Product } from '../../generated/prisma/client';
 import { booleanValue, uuidValue } from '../common/validation';
 import { confirmLoss, storePriceRisk } from '../common/price-risk';
+import { effectiveDefaults } from '../replenishment/replenishment-rules';
+import { evaluateStock } from '../replenishment/evaluate-stock';
 
 export function assignmentOptions(body: Record<string, unknown>) {
   if (body.storeIds !== undefined && (!Array.isArray(body.storeIds) || body.storeIds.length > 10000))
@@ -17,10 +19,10 @@ export function assignmentOptions(body: Record<string, unknown>) {
 export function productDefaults(product: Product) {
   if (!product.defaultSellingPrice?.greaterThan(0))
     throw new BadRequestException({ code: 'DEFAULT_PRICE_REQUIRED', message: 'Set a positive default selling price before assigning this product.' });
+  // Legacy product defaults outside 0 <= min < safety are not copied into new store rows.
   return {
     sellingPrice: product.defaultSellingPrice,
-    minStockLevel: product.defaultMinStockLevel,
-    safetyStock: product.defaultSafetyStock,
+    ...effectiveDefaults(product.defaultMinStockLevel, product.defaultSafetyStock),
   };
 }
 
@@ -81,7 +83,10 @@ export async function syncAssignments(tx: Prisma.TransactionClient, product: Pro
   for (const store of stores) {
     const existing = await tx.storeProduct.findUnique({ where: { locationId_productId: { locationId: store.id, productId: product.id } } });
     if (!existing || options.applyDefaultsToExisting) await storePriceRisk(tx, product.id, store.id, productDefaults(product).sellingPrice, options.confirmLoss);
-    await assignAtStore(tx, product, store.id, options.applyDefaultsToExisting);
+    const saved = await assignAtStore(tx, product, store.id, options.applyDefaultsToExisting);
+    // A newly assigned or reactivated pair is evaluated at once, including existing stock.
+    if (!existing?.isActive || options.applyDefaultsToExisting)
+      await evaluateStock(tx, store.id, [product.id], `threshold:${saved.id}:${saved.updatedAt.getTime()}`);
   }
 }
 

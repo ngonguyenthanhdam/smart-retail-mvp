@@ -16,8 +16,8 @@ export function ExpensesPage() {
   const { o, a } = usePageCopy();
   const [editing, setEditing] = useState<Expense | 'new' | null>(null);
   const [revision, setRevision] = useState(0);
-  const [success, setSuccess] = useState<'' | 'saved' | 'expenseVoided' | 'expenseArchived'>('');
-  function saved(message: 'saved' | 'expenseVoided' | 'expenseArchived') {
+  const [success, setSuccess] = useState<'' | 'saved' | 'expenseVoided'>('');
+  function saved(message: 'saved' | 'expenseVoided') {
     setSuccess(message);
     setRevision((value) => value + 1);
   }
@@ -34,7 +34,8 @@ export function ExpensesPage() {
         description={o.expenseDescription}
         revision={revision}
         defaultStatusLabel={f.activeExpenses}
-        statuses={['ARCHIVED', 'VOIDED']}
+        // Archiving was retired; archived history stays out of the active list (technical lookup only).
+        statuses={['VOIDED']}
         createLabel={o.newExpense}
         onCreate={() => {
           setSuccess('');
@@ -54,8 +55,6 @@ export function ExpensesPage() {
                 <button className="text-button" onClick={() => { setSuccess(''); setEditing(r); }}>
                   {a.edit}
                 </button>
-                {!r.archivedAt && <RecordAction name={name} path={`/expenses/${r.id}/archive`}
-                  method="POST" action="archive" onSaved={() => saved('expenseArchived')} />}
                 <RecordAction name={name} path={`/expenses/${r.id}`}
                   method="DELETE" action="voidExpense" onSaved={() => saved('expenseVoided')} />
               </div>}

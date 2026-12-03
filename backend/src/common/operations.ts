@@ -49,6 +49,21 @@ export function itemArray(value: unknown): unknown[] {
     throw new BadRequestException('Provide between 1 and 100 items.');
   return value;
 }
+/**
+ * Search for a sale/purchase list: an exact display code (HD0001 / PN0001) finds exactly that row;
+ * any other text matches the original invoice/order number, and for sales also the full provider transaction id.
+ */
+export function referenceSearch(search: string, prefix: 'HD' | 'PN', numberField: 'invoiceNumber' | 'orderNumber') {
+  const code = search.trim().toUpperCase();
+  if (new RegExp(`^${prefix}\\d{4,}$`).test(code)) return { displayCode: code };
+  return {
+    OR: [
+      { [numberField]: { contains: search, mode: 'insensitive' as const } },
+      { displayCode: { contains: code, mode: 'insensitive' as const } },
+      ...(prefix === 'HD' && /^\d{6,40}$/.test(search.trim()) ? [{ payment: { transId: search.trim() } }] : []),
+    ],
+  };
+}
 export function operationQuery(
   input: unknown,
   statuses: readonly string[] = [],

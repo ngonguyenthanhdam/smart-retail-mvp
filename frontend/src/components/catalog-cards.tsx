@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 import { useFormatters } from '@/i18n/formatters';
 import { useMessages, useScreen } from '@/i18n/provider';
-import { LayoutGrid, List, Pencil, Package, CalendarClock } from 'lucide-react';
+import { LayoutGrid, List, Pencil, Package } from 'lucide-react';
 import { ProductImage } from './product-image';
 import type { Product } from '@/lib/catalog';
 import { formatMoney } from '@/lib/format';
@@ -62,11 +62,6 @@ export function CatalogCard({
           <span>
             <Package size={14} /> {unitLabel(product.baseUnit)}
           </span>
-          {product.trackExpiry && (
-            <span>
-              <CalendarClock size={14} /> {t.expiryTracked}
-            </span>
-          )}
         </div>
         <div className="catalog-product-footer">
           <div>

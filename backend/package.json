@@ -42,8 +42,6 @@
     "bcrypt": "6.0.0",
     "csv-parse": "7.0.3",
     "dotenv": "18.0.3",
-    "exceljs": "4.4.0",
-    "fflate": "0.8.3",
     "nodemailer": "10.0.10",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
@@ -64,9 +62,6 @@
     "typescript-eslint": "8.70.1"
   },
   "overrides": {
-    "exceljs": {
-      "uuid": "11.1.1"
-    },
     "@prisma/config": {
       "deepmerge-ts": "8.0.2"
     },

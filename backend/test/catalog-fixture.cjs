@@ -35,7 +35,19 @@ async function catalogFixture(t) {
     try {
       const payments = await prisma.payment.findMany({ where: { userId: { in: ids.user } }, select: { saleId: true } });
       ids.sale.push(...payments.flatMap(p => p.saleId ? [p.saleId] : []));
-      await prisma.payment.deleteMany({ where: { userId: { in: ids.user } } });
+      const orders = await prisma.customerOrder.findMany({
+        where: { OR: [{ customerId: { in: ids.user } }, { locationId: { in: ids.location } }] },
+        select: { id: true, saleId: true },
+      });
+      const orderIds = orders.map((o) => o.id);
+      ids.sale.push(...orders.flatMap((o) => (o.saleId ? [o.saleId] : [])));
+      const orderPayments = await prisma.payment.findMany({ where: { customerOrderId: { in: orderIds } }, select: { saleId: true } });
+      ids.sale.push(...orderPayments.flatMap((p) => (p.saleId ? [p.saleId] : [])));
+      await prisma.payment.deleteMany({ where: { OR: [{ userId: { in: ids.user } }, { customerOrderId: { in: orderIds } }] } });
+      await prisma.customerOrderEvent.deleteMany({ where: { orderId: { in: orderIds } } });
+      await prisma.customerOrderHold.deleteMany({ where: { orderId: { in: orderIds } } });
+      await prisma.customerOrderItem.deleteMany({ where: { orderId: { in: orderIds } } });
+      await prisma.customerOrder.deleteMany({ where: { id: { in: orderIds } } });
       await prisma.aiChatMessage.deleteMany({ where: { session: { ownerId: { in: ids.user } } } });
       await prisma.aiChatSession.deleteMany({ where: { ownerId: { in: ids.user } } });
       await prisma.aiAuditEvent.deleteMany({ where: { actorId: { in: ids.user } } });
@@ -51,6 +63,7 @@ async function catalogFixture(t) {
         where: {
           OR: [
             { locationId: { in: ids.location } },
+            { productId: { in: ids.product } },
             { forecast: { forecastRunId: { in: runs.map((r) => r.id) } } },
           ],
         },
@@ -65,6 +78,7 @@ async function catalogFixture(t) {
         where: {
           OR: [
             { locationId: { in: ids.location } },
+            { productId: { in: ids.product } },
             { forecast: { forecastRunId: { in: runs.map((r) => r.id) } } },
           ],
         },
@@ -81,6 +95,7 @@ async function catalogFixture(t) {
       await prisma.replenishmentRecommendation.deleteMany({
         where: { id: { in: ownedRecommendations.map((r) => r.id) } },
       });
+      await prisma.replenishmentMonthlyBasis.deleteMany({ where: { OR: [{ locationId: { in: ids.location } }, { productId: { in: ids.product } }] } });
       await prisma.demandForecast.deleteMany({
         where: { forecastRunId: { in: runs.map((r) => r.id) } },
       });
@@ -129,6 +144,9 @@ async function catalogFixture(t) {
         );
       }
 
+      await prisma.purchaseAdjustment.deleteMany({
+        where: { OR: [{ purchaseOrderId: { in: ids.purchaseOrder } }, { actorId: { in: ids.user } }] },
+      });
       await prisma.inventoryLot.deleteMany({
         where: { purchaseOrderItem: { purchaseOrderId: { in: ids.purchaseOrder } } },
       });
@@ -200,8 +218,15 @@ async function catalogFixture(t) {
   const password = randomBytes(18).toString('hex');
   const passwordHash = await bcrypt.hash(password, 10);
   const cookies = {};
+  // A brand-new _test database has no seeded roles yet (seed runs in auth.integration, which
+  // sorts after the ai-* suites). Upsert them so a fresh checkout passes on its first run.
+  const roleNames = { ADMIN: 'Administrator', STORE_MANAGER: 'Store Manager', STAFF: 'Staff' };
   for (const role of ['ADMIN', 'STORE_MANAGER', 'STAFF']) {
-    const roleRow = await prisma.role.findUniqueOrThrow({ where: { code: role } });
+    const roleRow = await prisma.role.upsert({
+      where: { code: role },
+      create: { code: role, name: roleNames[role] },
+      update: {},
+    });
     const name = code();
     await fixture('user', {
       username: name,
@@ -216,20 +241,6 @@ async function catalogFixture(t) {
     if (response.status !== 200) throw new Error('Fixture login failed.');
     cookies[role] = response.headers.get('set-cookie').split(';')[0];
   }
-  const upload = async (type, data, name = 'data.csv', cookie = cookies.ADMIN, options = {}, endpoint = 'preview') => {
-    const form = new FormData();
-    form.set('importType', type);
-    for (const [key, value] of Object.entries(options)) form.set(key, typeof value === 'string' ? value : JSON.stringify(value));
-    form.set('file', new Blob([data]), name);
-    const response = await fetch(`${base}/imports/${endpoint}`, {
-      method: 'POST',
-      headers: { Origin: process.env.FRONTEND_ORIGIN, Cookie: cookie },
-      body: form,
-    });
-    const body = await response.json();
-    if (response.status === 201 && body.id && !ids.importJob.includes(body.id)) ids.importJob.push(body.id);
-    return { status: response.status, body };
-  };
-  return { prisma, request, fixture, create, code, ids, cookies, storeA, storeB, upload, app };
+  return { prisma, request, fixture, create, code, ids, cookies, storeA, storeB, app };
 }
 module.exports = { catalogFixture };

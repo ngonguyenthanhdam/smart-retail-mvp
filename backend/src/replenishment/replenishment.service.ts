@@ -25,6 +25,7 @@ import { PurchasesService } from '../purchases/purchases.service';
 import { recommendedQuantity, stockSnapshot } from './stock-snapshot';
 import { demandWindow } from '../forecasts/forecast-period';
 import { currentRecommendation, recommendationOrder } from './current-recommendation';
+import { evaluateStock, lockPair } from './evaluate-stock';
 
 const include = {
   location: { select: locationSelect },
@@ -49,7 +50,13 @@ const include = {
       run: { select: { modelVersion: true, metrics: true } },
     },
   },
-  purchaseOrder: { select: { id: true, orderNumber: true, status: true } },
+  purchaseOrder: { select: { id: true, orderNumber: true, displayCode: true, status: true } },
+  monthlyBasis: {
+    select: {
+      id: true, periodStart: true, receivedQuantity: true, soldQuantity: true, baseQuantity: true, rule: true,
+      receiptsWithoutDate: true, revisedReceivedQuantity: true, revisedSoldQuantity: true, revisedBaseQuantity: true, revisedAt: true,
+    },
+  },
 } as const;
 type Row = Prisma.ReplenishmentRecommendationGetPayload<{ include: typeof include }>;
 function present(row: Row) {
@@ -71,10 +78,22 @@ function present(row: Row) {
       periodStart: row.demandPeriodStart ?? row.forecast?.periodStart ?? row.createdAt,
       periodEnd: row.demandPeriodEnd ?? row.forecast?.periodEnd ?? row.createdAt,
     },
-    incomingPolicy: 'DRAFT_INCLUDED',
+    incomingPolicy: row.incomingPolicy ?? 'DRAFT_INCLUDED',
+    // Which rule produced the actionable quantity. Rules are not AI forecasts.
+    basis: basisOf(row),
     expectedPurchaseQuantity: purchaseQuantity?.toFixed() ?? null,
     expectedBaseQuantity: purchaseQuantity && ratio ? purchaseQuantity.mul(ratio).toFixed() : null,
   };
+}
+function basisOf(row: Pick<Row, 'source' | 'recommendedQuantity' | 'thresholdQuantity' | 'monthlyRemainingQuantity' | 'incomingPolicy'>) {
+  if (!row.incomingPolicy) return row.source === 'FORECAST' ? 'FORECAST' : 'THRESHOLD';
+  const quantity = row.recommendedQuantity;
+  const monthly = !!row.monthlyRemainingQuantity?.gt(0) && row.monthlyRemainingQuantity.eq(quantity);
+  const threshold = !!row.thresholdQuantity?.gt(0) && row.thresholdQuantity.eq(quantity);
+  if (monthly && threshold) return 'MONTHLY_AND_THRESHOLD';
+  if (monthly) return 'MONTHLY';
+  if (threshold) return 'THRESHOLD';
+  return row.source === 'FORECAST' && quantity.gt(0) ? 'FORECAST' : 'NONE';
 }
 @Injectable()
 export class ReplenishmentService {
@@ -243,7 +262,7 @@ export class ReplenishmentService {
               demand.quantity,
               safety,
               stock.current,
-              stock.provisionalIncoming,
+              stock.committedIncoming,
             );
             const recommendation =
               config.product.baseUnit?.allowFraction === false
@@ -256,7 +275,7 @@ export class ReplenishmentService {
                 locationId: forecast.locationId,
                 productId: forecast.productId,
                 currentStockSnapshot: stock.current,
-                incomingStockSnapshot: stock.provisionalIncoming,
+                incomingStockSnapshot: stock.committedIncoming,
                 safetyStockSnapshot: safety,
                 demandQuantitySnapshot: demand.quantity,
                 demandPeriodStart: new Date(demand.start),
@@ -265,6 +284,9 @@ export class ReplenishmentService {
                 decisionStatus: 'PENDING',
               },
             });
+            // The forecast stays a reference; the actionable quantity never drops below the
+            // threshold/monthly rules (no additive double counting).
+            await evaluateStock(tx, forecast.locationId, [forecast.productId], `forecast:${forecast.id}`);
             created++;
           }
           await this.alerts.evaluateTx(tx, scope);
@@ -273,7 +295,7 @@ export class ReplenishmentService {
             reused,
             skipped,
             operationalDays: 30,
-            incomingPolicy: 'DRAFT_INCLUDED',
+            incomingPolicy: 'COMMITTED_LINKED_DRAFTS',
           };
         },
       );
@@ -283,7 +305,8 @@ export class ReplenishmentService {
   }
   async decide(rawId: string, input: unknown, user: AuthenticatedUser) {
     const id = uuidValue(rawId);
-    const body = bodyObject(input, ['decision', 'managerQuantity', 'reason', 'unitCost', 'confirmLoss']);
+    const body = bodyObject(input, ['decision', 'managerQuantity', 'reason', 'unitCost', 'confirmLoss', 'expectedQuantity']);
+    const expectedQuantity = body.expectedQuantity === undefined ? null : decimalValue(body.expectedQuantity, 'Expected quantity', 4);
     const decisionStatus = choiceValue(
       body.decision,
       ['ACCEPTED', 'ADJUSTED', 'REJECTED'],
@@ -300,6 +323,17 @@ export class ReplenishmentService {
         ? requiredText(body.reason, 'Adjustment reason', 4000)
         : optionalText(body.reason ?? null, 'Reason', 4000);
     try {
+      if (decisionStatus !== 'REJECTED') {
+        // Re-check stock, committed incoming and the monthly basis before approval. Committed
+        // separately so a changed quantity stays visible after the approval is refused.
+        await serializable(this.prisma, async (tx) => {
+          const scope = resolveLocationScope(await writeActor(tx, user));
+          const row = await tx.replenishmentRecommendation.findFirst({ where: { id, ...(scope ? { locationId: scope } : {}) } });
+          if (row?.decisionStatus !== 'PENDING') return;
+          if ((await currentRecommendation(tx, row.locationId, row.productId))?.id === row.id)
+            await evaluateStock(tx, row.locationId, [row.productId], `decision:${row.id}`);
+        });
+      }
       return await serializable(this.prisma,
         async (tx) => {
           const actor = await writeActor(tx, user);
@@ -309,6 +343,8 @@ export class ReplenishmentService {
             include,
           });
           if (!row) throw new NotFoundException('Recommendation not found.');
+          // Same lock order as stock evaluation (pair lock before recommendation rows): no deadlock.
+          await lockPair(tx, row.locationId, row.productId);
           await activeLocation(tx, actor, row.locationId, true);
           if (
             managerQuantity &&
@@ -331,6 +367,10 @@ export class ReplenishmentService {
           const current = await currentRecommendation(tx, row.locationId, row.productId);
           if (current?.id !== row.id)
             throw new ConflictException('A newer recommendation supersedes this record. Refresh the pending list.');
+          if (decisionStatus === 'ACCEPTED' && !row.recommendedQuantity.gt(0))
+            throw new ConflictException({ code: 'RECOMMENDATION_SATISFIED', message: 'Nhu cầu đã được đáp ứng bởi tồn hoặc hàng đang về. Làm mới danh sách.' });
+          if (decisionStatus === 'ACCEPTED' && expectedQuantity && !expectedQuantity.eq(row.recommendedQuantity))
+            throw new ConflictException({ code: 'RECOMMENDATION_CHANGED', message: 'Số đề xuất đã thay đổi theo tồn mới. Làm mới và xem lại trước khi duyệt.', recommendedQuantity: row.recommendedQuantity.toFixed() });
           await tx.replenishmentRecommendation.update({
               where: { id },
               data: {
@@ -366,6 +406,7 @@ export class ReplenishmentService {
           });
           if (!row) throw new NotFoundException('Recommendation not found.');
           if (row.purchaseOrder) return row.purchaseOrder;
+          await lockPair(tx, row.locationId, row.productId);
           if (!['ACCEPTED', 'ADJUSTED'].includes(row.decisionStatus))
             throw new ConflictException(
               'Accept or adjust this recommendation before creating a purchase draft.',

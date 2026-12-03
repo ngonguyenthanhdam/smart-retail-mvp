@@ -8,13 +8,13 @@ import {
   LayoutDashboard,
   Package,
   ReceiptText,
+  ShoppingBag,
   RefreshCw,
   Store,
-  Upload,
   Users,
 } from 'lucide-react';
 
-import type { UserRole } from '@/lib/auth';
+import type { AccountRole } from '@/lib/auth';
 
 export const navigation = [
   { id: 'dashboard', group: 'overview', icon: LayoutDashboard },
@@ -24,8 +24,8 @@ export const navigation = [
   { id: 'inventory', group: 'operations', icon: Boxes },
   { id: 'purchases', group: 'operations', icon: ClipboardList },
   { id: 'sales', group: 'operations', icon: ReceiptText },
+  { id: 'orders', group: 'operations', icon: ShoppingBag },
   { id: 'expenses', group: 'operations', icon: CircleDollarSign },
-  { id: 'imports', group: 'operations', icon: Upload },
   { id: 'forecasts', group: 'planning', icon: BarChart3 },
   { id: 'ai-center', group: 'planning', icon: BrainCircuit },
   { id: 'replenishment', group: 'planning', icon: RefreshCw },
@@ -41,15 +41,18 @@ export function findSection(value: string) {
   return navigation.find((section) => section.id === value);
 }
 
-export function canAccessSection(role: UserRole, section: SectionId): boolean {
+export function canAccessSection(role: AccountRole, section: SectionId): boolean {
+  if (role === 'CUSTOMER') return false;
   if (role === 'ADMIN') return true;
   if (role === 'STORE_MANAGER')
     return section !== 'stores' && section !== 'users';
   return (
-    role === 'STAFF' && (section === 'products' || section === 'inventory' || section === 'sales')
+    role === 'STAFF' && (section === 'products' || section === 'inventory' || section === 'sales' || section === 'orders')
   );
 }
 
-export function defaultRoute(role: UserRole): string {
-  return role === 'STAFF' ? '/sales' : '/dashboard';
+export function defaultRoute(role: AccountRole): string {
+  return role === 'CUSTOMER' ? '/shop' : role === 'STAFF' ? '/sales' : '/dashboard';
 }
+
+export { CUSTOMER_PATHS, PUBLIC_SHOP_PATHS, isCustomerPath, isPublicShopPath, safeNext } from '@/lib/shop-routes';

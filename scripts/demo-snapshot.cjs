@@ -34,7 +34,9 @@ const functionalDefaults = {
 };
 for (const [table, defaults] of Object.entries(functionalDefaults)) columns[table].push(...Object.keys(defaults));
 const excluded = ['ai_datasets', 'ai_dataset_files', 'ai_training_jobs', 'ai_deployments',
-  'ai_chat_sessions', 'ai_chat_messages', 'ai_audit_events', 'payments', 'payment_reservations'];
+  'ai_chat_sessions', 'ai_chat_messages', 'ai_audit_events', 'payments', 'payment_reservations',
+  // Customer orders carry names, phone numbers and addresses: never published.
+  'customer_orders', 'customer_order_items', 'customer_order_holds', 'customer_order_events'];
 const userReferences = ['created_by', 'requested_by', 'decided_by', 'confirmed_by'];
 const jsonColumns = new Set(['metrics', 'daily_predictions', 'error_report']);
 const snapshotFile = path.join(root, 'datasets/demo/snapshot.json');
@@ -51,6 +53,8 @@ function sanitize(data, accounts) {
   const users = [], userIds = new Map();
   for (const account of accounts) {
     if (account.role_code === 'ADMIN') { userIds.set(account.id, '@admin'); continue; }
+    // Customer accounts are personal data and own only excluded order tables: drop them.
+    if (account.role_code === 'CUSTOMER') continue;
     assert.ok(['STORE_MANAGER', 'STAFF'].includes(account.role_code), 'Unknown role; review before publishing.');
     const number = users.length + 1;
     const id = `d5202611-1400-4000-8000-${String(number).padStart(12, '0')}`;
@@ -184,7 +188,11 @@ function load() {
     const compatibility = JSON.parse(fs.readFileSync(path.join(root, 'datasets/demo/functional-compatibility.json'), 'utf8'));
     const from = manifest.schemaSha256;
     let firstMissing;
-    if (from === compatibility.beforeZaloPaySha256) {
+    if (from === compatibility.beforeMasterDataSha256) {
+      firstMissing = '20261202010000';
+    } else if (from === compatibility.beforeReplenishmentRulesSha256) {
+      firstMissing = '20261201010000';
+    } else if (from === compatibility.beforeZaloPaySha256) {
       firstMissing = '20261128010000';
     } else if (from === compatibility.beforePaymentLedgerSha256) {
       firstMissing = '20261127010000';
@@ -266,6 +274,14 @@ async function emptyTarget(db) {
       throw Object.assign(new Error('Restore requires an empty database or one active bootstrap ADMIN only. Existing users were preserved.'), { code: 'NONEMPTY_DEMO_TARGET' });
   }
 }
+const sortBy = (rows, keys) => [...rows].sort((a, b) => {
+  for (const key of keys) {
+    const x = new Date(a[key]).getTime() || String(a[key]), y = new Date(b[key]).getTime() || String(b[key]);
+    if (x < y) return -1;
+    if (x > y) return 1;
+  }
+  return 0;
+});
 async function insertRows(db, table, rows, names) {
   for (let start = 0; start < rows.length; start += 200) {
     const values = [];
@@ -324,7 +340,11 @@ async function restoreSnapshot() {
       if (table === 'locations') continue;
       // This snapshot's category tree fits in one statement, with FK checks at statement end.
       if (table === 'categories' && rows.length > 200) throw new Error('Review category ordering before restoring a larger catalog.');
-      await insertRows(db, table, rows.map((row) => remap(row, admin.id)), columns[table]);
+      // Display codes (HD/PN) come from database sequences on insert: insert in business order, as the
+      // 20261204010000 backfill numbers existing rows, so a restore always yields the same codes.
+      const ordered = table === 'sales' ? sortBy(rows, ['sold_at', 'created_at', 'id'])
+        : table === 'purchase_orders' ? sortBy(rows, ['ordered_at', 'created_at', 'id']) : rows;
+      await insertRows(db, table, ordered.map((row) => remap(row, admin.id)), columns[table]);
     }
     await verify(db, snapshot, admin.id);
     for (const table of excluded) assert.equal(Number((await db.query(`SELECT COUNT(*) FROM ${quote(table)}`)).rows[0].count), 0);

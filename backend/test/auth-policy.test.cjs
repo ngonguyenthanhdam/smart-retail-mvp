@@ -209,3 +209,16 @@ test('Integration database safety rejects application databases and misleading U
     'postgresql://localhost/retailsense_test',
   );
 });
+
+test('RolesGuard keeps routes without @Roles internal: CUSTOMER is denied, staff roles pass', () => {
+  const guard = new RolesGuard(new Reflector());
+  assert.throws(() => guard.canActivate(roleContext('CUSTOMER')), hasStatus(403));
+  for (const role of ['ADMIN', 'STORE_MANAGER', 'STAFF']) assert.equal(guard.canActivate(roleContext(role)), true);
+  assert.throws(() => guard.canActivate(roleContext('CUSTOMER', ['ADMIN', 'STORE_MANAGER', 'STAFF'])), hasStatus(403));
+  assert.equal(guard.canActivate(roleContext('CUSTOMER', ['CUSTOMER'])), true);
+});
+
+test('A CUSTOMER never resolves to a store scope', () => {
+  assert.throws(() => resolveLocationScope({ role: 'CUSTOMER', locationId: null }), hasStatus(403));
+  assert.throws(() => resolveLocationScope({ role: 'CUSTOMER', locationId: '00000000-0000-4000-8000-000000000000' }), hasStatus(403));
+});

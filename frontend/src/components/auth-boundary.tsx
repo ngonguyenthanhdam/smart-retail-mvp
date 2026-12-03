@@ -5,10 +5,25 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 
 import { AppShell } from '@/components/app-shell';
+import { CustomerShell } from '@/components/customer-shell';
 import { LanguageSwitcher } from './language-switcher';
 import { useAuth } from '@/components/auth-provider';
 
-import { canAccessSection, defaultRoute, findSection } from '@/lib/navigation';
+import {
+  canAccessSection,
+  defaultRoute,
+  findSection,
+  isCustomerPath,
+  isPublicShopPath,
+  safeNext,
+} from '@/lib/navigation';
+import type { AccountRole } from '@/lib/auth';
+
+function allowedAfterLogin(role: AccountRole, path: string) {
+  const section = findSection(path.split('?')[0]!.split('/')[1] ?? '');
+  if (role === 'CUSTOMER') return isCustomerPath(path) || isPublicShopPath(path);
+  return !isCustomerPath(path) && (section === undefined || canAccessSection(role, section.id));
+}
 
 export function AuthBoundary({ children }: { children: ReactNode }) {
   const { vi } = usePageCopy();
@@ -16,19 +31,33 @@ export function AuthBoundary({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const isLogin = pathname === '/login';
+  const isRegister = pathname === '/register';
   const isRecovery = pathname === '/forgot-password' || pathname === '/reset-password';
+  const customerPath = isCustomerPath(pathname);
+  const publicShop = isPublicShopPath(pathname) && !isRegister;
   const section = findSection(pathname.split('/')[1]);
   const masterPage = pathname.startsWith('/products/units');
-  const deniedPos = user !== null && user.role !== 'STAFF' && pathname === '/sales';
+  const customer = user?.role === 'CUSTOMER';
+  const deniedPos = user !== null && !customer && user.role !== 'STAFF' && pathname === '/sales';
+  // A customer never sees the back office; staff never use the customer-only pages.
   const denied =
     user !== null &&
-    ((section !== undefined && !canAccessSection(user.role, section.id)) ||
-      (masterPage && user.role !== 'ADMIN') || deniedPos);
+    (customer
+      ? !(customerPath || publicShop)
+      : customerPath ||
+        (section !== undefined && !canAccessSection(user.role, section.id)) ||
+        (masterPage && user.role !== 'ADMIN') || deniedPos);
 
   useEffect(() => {
-    if (status === 'unauthenticated' && !isLogin && !isRecovery) router.replace('/login');
-    if (user && (isLogin || denied)) router.replace(deniedPos ? '/sales/history' : defaultRoute(user.role));
-  }, [status, user, isLogin, isRecovery, denied, deniedPos, router]);
+    if (status === 'unauthenticated') {
+      if (customerPath) router.replace(`/login?next=${encodeURIComponent(pathname)}`);
+      else if (!isLogin && !isRecovery && !isRegister && !publicShop) router.replace('/login');
+    }
+    if (user && (isLogin || isRegister)) {
+      const next = safeNext(new URLSearchParams(window.location.search).get('next'));
+      router.replace(next && allowedAfterLogin(user.role, next) ? next : defaultRoute(user.role));
+    } else if (user && denied) router.replace(deniedPos ? '/sales/history' : defaultRoute(user.role));
+  }, [status, user, isLogin, isRegister, isRecovery, publicShop, customerPath, denied, deniedPos, pathname, router]);
 
   if (isRecovery)
     return (
@@ -54,7 +83,15 @@ export function AuthBoundary({ children }: { children: ReactNode }) {
     );
   }
 
-  if (status === 'loading' || denied || (user && isLogin) || (!user && !isLogin)) {
+  // The public storefront renders for visitors while the session is still being checked.
+  if (publicShop && !denied && (status !== 'loading' || !user)) return <CustomerShell>{children}</CustomerShell>;
+
+  if (
+    status === 'loading' ||
+    denied ||
+    (user && (isLogin || isRegister)) ||
+    (!user && !isLogin && !isRegister)
+  ) {
     return (
       <main className="auth-screen">
         <LanguageSwitcher standalone />
@@ -66,6 +103,7 @@ export function AuthBoundary({ children }: { children: ReactNode }) {
     );
   }
 
+  if (user && customer) return <CustomerShell>{children}</CustomerShell>;
   return user ? (
     <AppShell key={`${user.id}/${user.role}/${user.locationId ?? ''}`}>{children}</AppShell>
   ) : (

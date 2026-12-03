@@ -4,7 +4,7 @@ import { ChevronRight, LogOut, Menu, X } from 'lucide-react';
 import { LanguageSwitcher } from './language-switcher';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import {
   canAccessSection,
@@ -20,6 +20,18 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { user, signOut } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    // Menu di động: Escape đóng menu và trả focus về nút mở.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+      setMenuOpen(false);
+      toggleRef.current?.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
   const activeSection = findSection(pathname.split('/')[1]);
@@ -73,6 +85,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </span>
           </Link>
           <button
+            ref={toggleRef}
             type="button"
             className="menu-toggle"
             aria-label={vi.shell.toggleNavigation}

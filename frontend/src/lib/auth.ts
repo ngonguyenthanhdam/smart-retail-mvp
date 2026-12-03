@@ -1,11 +1,16 @@
+import { apiUrl } from './api';
+
+/** Internal back-office roles. */
 export type UserRole = 'ADMIN' | 'STORE_MANAGER' | 'STAFF';
+/** Every signed-in account; CUSTOMER uses the storefront only. */
+export type AccountRole = UserRole | 'CUSTOMER';
 
 export type CurrentUser = {
   id: string;
   username: string;
   email: string;
   fullName: string;
-  role: UserRole;
+  role: AccountRole;
   locationId: string | null;
   location: { id: string; code: string; name: string } | null;
 };
@@ -19,7 +24,6 @@ export class AuthRequestError extends Error {
   }
 }
 
-const apiUrl = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001').replace(/\/$/, '');
 
 async function authRequest(path: string, options?: RequestInit): Promise<Response> {
   const response = await fetch(`${apiUrl}/auth/${path}`, {
@@ -44,6 +48,15 @@ export async function login(credentials: LoginCredentials): Promise<CurrentUser>
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(credentials),
+  });
+  return response.json();
+}
+
+export async function register(input: { fullName: string; email: string; password: string }): Promise<CurrentUser> {
+  const response = await authRequest('register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
   });
   return response.json();
 }

@@ -67,7 +67,11 @@ export function useDecisionList<T>(
     setData(null);
     setRevision((v) => v + 1);
   }
-  return { user, admin, stores, query, setQuery, data, setData, error, setError, refresh };
+  /** Background re-read that keeps the current rows on screen (no loading flash). */
+  function reload() {
+    setRevision((v) => v + 1);
+  }
+  return { user, admin, stores, query, setQuery, data, setData, error, setError, refresh, reload };
 }
 export function DecisionList<T extends { id: string }>({
   state,

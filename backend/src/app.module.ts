@@ -12,12 +12,16 @@ import { InventoryModule } from './inventory/inventory.module';
 import { PurchasesModule } from './purchases/purchases.module';
 import { SalesModule } from './sales/sales.module';
 import { ExpensesModule } from './expenses/expenses.module';
-import { ImportsModule } from './imports/imports.module';
 import { ReportsModule } from './reports/reports.module';
 import { ForecastsModule } from './forecasts/forecasts.module';
 import { ReplenishmentModule } from './replenishment/replenishment.module';
 import { AlertsModule } from './alerts/alerts.module';
 import { AiCenterModule } from './ai-center/ai-center.module';
+import { CustomerAssistantModule } from './customer-assistant/customer-assistant.module';
+import { loadZaloPaySandboxEnv } from './config/zalopay-env';
+
+// Committed ZaloPay Sandbox settings (backend/.env.zalopay) fill in only what the local configuration leaves empty.
+loadZaloPaySandboxEnv();
 
 @Module({
   imports: [
@@ -37,12 +41,12 @@ import { AiCenterModule } from './ai-center/ai-center.module';
     PurchasesModule,
     SalesModule,
     ExpensesModule,
-    ImportsModule,
     ReportsModule,
     ForecastsModule,
     ReplenishmentModule,
     AlertsModule,
     AiCenterModule,
+    CustomerAssistantModule,
   ],
 })
 export class AppModule {}

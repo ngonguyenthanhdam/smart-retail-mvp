@@ -3704,3 +3704,134 @@ summary {
     justify-content: center;
   }
 }
+
+/* P05: STT, mã chứng từ ngắn, tham chiếu dài có nút sao chép, tab lịch sử bán hàng. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.admin-table .row-number-cell {
+  width: 3.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: #69806c;
+  white-space: nowrap;
+}
+.operation-code {
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.record-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--rs-line, #e1e5d9);
+}
+.record-tabs button {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: #5c6d5b;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.record-tabs button[aria-selected='true'] {
+  color: #245b43;
+  border-bottom-color: #245b43;
+  font-weight: 700;
+}
+.record-tabs button:focus-visible {
+  outline: 2px solid #245b43;
+  outline-offset: 2px;
+}
+.reference-title {
+  margin: 12px 0 6px;
+  font-size: 0.95rem;
+}
+.reference-list {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.reference-row {
+  display: grid;
+  grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
+  gap: 4px 12px;
+  align-items: center;
+}
+.reference-row dt {
+  color: #5c6d5b;
+  font-size: 13px;
+}
+.reference-row dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.reference-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.reference-copy {
+  width: 32px;
+  height: 32px;
+}
+.wallet-ledger-head {
+  padding: 16px 18px 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+.wallet-ledger-head .field-hint {
+  margin: 0;
+  flex: 1 1 18rem;
+}
+.wallet-ledger-detail td {
+  background: #f7f8f3;
+}
+.wallet-ledger > .form-error,
+.wallet-ledger > .admin-loading,
+.wallet-ledger > p:not([class]) {
+  padding: 0 18px;
+}
+@media (max-width: 480px) {
+  .reference-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* Mã dài (phiên bản mô hình, tham chiếu) được xuống dòng thay vì đẩy tràn bố cục. */
+code,
+.ai-version {
+  overflow-wrap: anywhere;
+}
+/* Mã ngắn và nhãn trạng thái trong bảng không bị bẻ giữa chừng (ví dụ "HD044 / 1"). */
+.admin-table .operation-number,
+.admin-table .semantic-badge {
+  white-space: nowrap;
+}
+/* Hàng chi tiết sổ ZaloPay: phần tham chiếu bám mép trái vùng cuộn để luôn nhìn thấy trên màn hình hẹp. */
+.wallet-ledger-detail .reference-list {
+  position: sticky;
+  left: 12px;
+  width: min(36rem, calc(100vw - 72px));
+  margin: 0;
+}

@@ -1,11 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../database/prisma.service';
-import type { AuthenticatedUser } from '../auth/auth.types';
+import { canSeeCost, type AuthenticatedUser } from '../auth/auth.types';
 import { resolveLocationScope } from '../auth/location-scope';
 import { listQuery, uuidValue } from '../common/validation';
-import { businessDate, expiryStatus } from './expiry';
+import { businessDate } from './expiry';
+import { lotConsumptionOrder, lotStatus, sellableLotSql } from './lot-eligibility';
 
 type BalanceRow = {
   locationId: string;
@@ -25,15 +25,12 @@ type BalanceRow = {
   safetyStock: string | null;
   minStockLevel: string | null;
   lowStock: boolean;
-  trackExpiry: boolean | null;
-  earliestExpiry: string | null;
+  /** Physical stock that can never be sold: quarantined or past a legacy expiry date. */
+  blockedQuantity: string;
 };
 @Injectable()
 export class InventoryService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
   async list(input: unknown, user: AuthenticatedUser) {
     const { query, search, page, pageSize } = listQuery(input, [
       'locationId',
@@ -68,32 +65,28 @@ export class InventoryService {
       LEFT JOIN store_products sp ON sp.location_id = k.location_id AND sp.product_id = k.product_id
       WHERE ${Prisma.join(conditions, ' AND ')}`;
     const today = businessDate();
-    const warningDays = this.config.getOrThrow<number>('INVENTORY_EXPIRY_WARNING_DAYS');
     return this.prisma.$transaction(
       async (tx) => {
         const rows = await tx.$queryRaw<BalanceRow[]>(Prisma.sql`SELECT
         l.id AS "locationId", l.code AS "locationCode", l.name AS "locationName", l.location_type AS "locationType",
         p.id AS "productId", p.sku, p.name AS "productName", p.image_key AS "imageKey", p.image_path AS "imagePath", (COALESCE(sp.is_active,false) AND COALESCE(p.is_active,false)) AS "isActive", u.code AS "baseUnitCode",
         COALESCE(b.current_quantity,0)::text AS "currentQuantity", sp.selling_price::text AS "sellingPrice", sp.safety_stock::text AS "safetyStock", sp.min_stock_level::text AS "minStockLevel",
-        (SELECT COALESCE(SUM(il.quantity_on_hand - COALESCE((SELECT SUM(r.quantity) FROM payment_reservations r WHERE r.lot_id = il.id), 0)),0)::text FROM inventory_lots il
-         WHERE il.location_id=l.id AND il.product_id=p.id AND il.quantity_on_hand>0
-           AND (il.expiry_date >= ${today}::date OR (il.expiry_date IS NULL AND COALESCE(p.track_expiry,false)=false))) AS "sellableQuantity",
-        (sp.id IS NOT NULL AND COALESCE(b.current_quantity,0) <= COALESCE(sp.min_stock_level,0)) AS "lowStock", p.track_expiry AS "trackExpiry",
-        (SELECT MIN(il.expiry_date)::text FROM inventory_lots il WHERE il.location_id = l.id AND il.product_id = p.id AND il.quantity_on_hand > 0) AS "earliestExpiry"
+        (SELECT COALESCE(SUM(il.quantity_on_hand - COALESCE((SELECT SUM(r.quantity) FROM payment_reservations r WHERE r.lot_id = il.id), 0)
+          - COALESCE((SELECT SUM(h.quantity) FROM customer_order_holds h WHERE h.lot_id = il.id), 0)),0)::text FROM inventory_lots il
+         WHERE il.location_id=l.id AND il.product_id=p.id AND ${sellableLotSql('il', today)}) AS "sellableQuantity",
+        (SELECT COALESCE(SUM(il.quantity_on_hand),0)::text FROM inventory_lots il
+         WHERE il.location_id=l.id AND il.product_id=p.id AND il.quantity_on_hand > 0 AND NOT (${sellableLotSql('il', today)})) AS "blockedQuantity",
+        (sp.id IS NOT NULL AND COALESCE(b.current_quantity,0) <= COALESCE(sp.min_stock_level,0)) AS "lowStock"
         ${from} ORDER BY l.code, p.sku, l.id, p.id LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`);
         const totals = await tx.$queryRaw<{ total: number }[]>(
           Prisma.sql`SELECT COUNT(*)::int AS total ${from}`,
         );
         return {
-          items: rows.map((row) => ({
-            ...row,
-            expiryStatus: expiryStatus(row.trackExpiry, row.earliestExpiry, today, warningDays),
-          })),
+          items: rows,
           total: totals[0]!.total,
           page,
           pageSize,
           businessDate: today,
-          expiryWarningDays: warningDays,
         };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
@@ -134,36 +127,26 @@ export class InventoryService {
             quantityOnHand: true,
             receivedDate: true,
             expiryDate: true,
-            ...(user.role !== 'STAFF' ? { unitCost: true } : {}),
+            quarantinedAt: true,
+            quarantineReason: true,
+            ...(canSeeCost(user.role) ? { unitCost: true } : {}),
           },
-          orderBy: [
-            ...(product.trackExpiry
-              ? [{ expiryDate: { sort: 'asc' as const, nulls: 'last' as const } }]
-              : []),
-            { receivedDate: 'asc' },
-            { id: 'asc' },
-          ],
+          orderBy: lotConsumptionOrder(product.trackExpiry),
         });
         if (!lots.length && !(await tx.storeProduct.count({ where: { locationId, productId } })))
           throw new NotFoundException('Inventory not found.');
         const today = businessDate();
-        const warningDays = this.config.getOrThrow<number>('INVENTORY_EXPIRY_WARNING_DAYS');
         return {
           location,
           product,
-          ordering: product.trackExpiry ? 'FEFO' : 'FIFO',
+          ordering: product.trackExpiry ? 'LEGACY_FEFO' : 'FIFO',
           businessDate: today,
-          expiryWarningDays: warningDays,
           items: lots.map((lot) => ({
             ...lot,
             receivedDate: lot.receivedDate.toISOString().slice(0, 10),
+            // Historical only: kept so old lots remain traceable after expiry tracking was retired.
             expiryDate: lot.expiryDate?.toISOString().slice(0, 10) ?? null,
-            expiryStatus: expiryStatus(
-              product.trackExpiry,
-              lot.expiryDate?.toISOString().slice(0, 10) ?? null,
-              today,
-              warningDays,
-            ),
+            status: lotStatus(lot, today),
           })),
         };
       },

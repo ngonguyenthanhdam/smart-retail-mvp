@@ -231,7 +231,7 @@ test('Location administration and store access boundaries', { timeout: 90_000 },
         first.total,
         await prisma.location.count({ where: { id: { in: locationIds }, deletedAt: null } }),
       );
-      for (const item of first.items) assert.deepEqual(Object.keys(item).sort(), [...safeKeys, 'canDelete'].sort());
+      for (const item of first.items) assert.deepEqual(Object.keys(item).sort(), [...safeKeys, 'canDelete', 'deletion'].sort());
       const secondResponse = await request(`/locations?search=${namespace}&page=2&pageSize=2`, {
         cookie: adminCookie,
       });

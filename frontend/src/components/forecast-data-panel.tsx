@@ -4,8 +4,7 @@ import { useDynamic } from '@/i18n/dynamic';
 import { useScreen } from '@/i18n/provider';
 import { catalogError } from '@/lib/catalog';
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2, Download, Database, Upload } from 'lucide-react';
-import Link from 'next/link';
+import { CheckCircle2, Download, Database } from 'lucide-react';
 import { apiRequest, downloadCsv } from '@/lib/api';
 import type { ForecastReadiness } from '@/lib/forecasts';
 import { localDate } from '@/lib/operations';
@@ -111,9 +110,6 @@ export function ForecastDataPanel({
         )}
         {admin && (
           <>
-            <Link href="/imports" className="secondary-button">
-              <Upload size={16} /> {t.openDataImports}
-            </Link>
             <details className="coverage-editor">
               <summary>{t.confirmCompleteImportedHistory}</summary>
               {!locationId ? (

@@ -443,7 +443,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     await tool('Phạm vi cửa hàng');
     await fill('[aria-label="Phạm vi hội thoại"]', fixture.storeA.id);
     await aria('Đóng tùy chọn');
-    await button('Doanh thu 7 ngày↗');
+    await button('Doanh thu hôm nay↗');
     assert.equal(await evaluate('document.activeElement.id'), 'ai-question');
     assert.equal(
       await fixture.prisma.aiChatMessage.count({

@@ -112,7 +112,7 @@ test('Expense management and location isolation', async (t) => {
     assert.equal((await f.request('/expenses?expenseType=INVALID', admin)).status, 400);
     assert.equal((await f.request(`/expenses/${own.body.id}`, manager, 'PATCH', {})).status, 400);
   });
-  await t.test('Corrections, archive and void reconcile with dashboard and audit', async () => {
+  await t.test('Corrections, legacy archived amounts and void reconcile with dashboard and audit', async () => {
     const path = `/expenses/${own.body.id}`;
     const report = async () => {
       const r = await f.request('/reports/dashboard?from=2026-09-25&to=2026-09-25', manager);
@@ -125,8 +125,12 @@ test('Expense management and location isolation', async (t) => {
     assert.equal(edited.status, 200);
     assert.equal((await edited.json()).expenseType, 'WATER');
     assert.equal(Number((await report()).expenses), 98.75);
-    assert.equal((await f.request(path + '/archive', manager, 'POST', {})).status, 201);
+    // Archiving was retired: the endpoint is gone. A legacy archived, non-voided amount keeps
+    // its contribution to totals and stays out of the active list (history lookup via status).
+    assert.equal((await f.request(path + '/archive', manager, 'POST', {})).status, 404);
+    await f.prisma.expense.update({ where: { id: own.body.id }, data: { archivedAt: new Date() } });
     assert.equal(Number((await report()).estimatedOperatingProfit), -98.75);
+    assert.equal(Number((await report()).expenses), 98.75);
     assert.equal((await (await f.request('/expenses?status=ARCHIVED', manager)).json()).total, 1);
     assert.equal((await (await f.request('/expenses', manager)).json()).total, 0);
     const results = await Promise.all([f.request(path, manager, 'DELETE'), f.request(path, manager, 'DELETE')]);
@@ -141,7 +145,7 @@ test('Expense management and location isolation', async (t) => {
     assert.equal(voided[0].id, own.body.id);
     assert.equal(voided[0].creator.id, own.body.creator.id);
     assert.equal((await f.request(path, manager, 'PATCH', { amount: '1' })).status, 409);
-    assert.equal((await f.request(path + '/archive', manager, 'POST', {})).status, 409);
+    assert.equal((await f.request(path + '/archive', manager, 'POST', {})).status, 404);
     const events = await f.prisma.aiAuditEvent.findMany({ where: { recordId: own.body.id, actorId: own.body.creator.id } });
     assert.equal(events.filter(e => e.action === 'EXPENSE_VOIDED').length, 1);
     assert.ok(events.some(e => e.action === 'EXPENSE_UPDATED' && e.detail.after.expenseType === 'WATER'));

@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { ROLE_CODES, type RoleCode } from '../auth/auth.types';
+import { INTERNAL_ROLE_CODES, type InternalRoleCode } from '../auth/auth.types';
 import {
   bodyObject,
   booleanValue,
@@ -14,7 +14,7 @@ import {
 export interface UserChanges {
   email: string;
   fullName: string;
-  role: RoleCode;
+  role: InternalRoleCode;
   locationId: string | null;
   isActive: boolean;
 }
@@ -31,7 +31,7 @@ export function parseUserChanges(input: unknown): Partial<UserChanges> {
   const data: Partial<UserChanges> = {};
   if ('email' in body) data.email = emailAddress(body.email);
   if ('fullName' in body) data.fullName = requiredText(body.fullName, 'Full name', 150);
-  if ('role' in body) data.role = choiceValue(body.role, ROLE_CODES, 'Role');
+  if ('role' in body) data.role = choiceValue(body.role, INTERNAL_ROLE_CODES, 'Role');
   if ('locationId' in body)
     data.locationId = body.locationId === null ? null : uuidValue(body.locationId);
   if ('isActive' in body) data.isActive = booleanValue(body.isActive);
@@ -45,7 +45,7 @@ export function parseCreateUser(input: unknown): CreateUserInput {
     password: passwordValue(body.password),
     email: emailAddress(body.email),
     fullName: requiredText(body.fullName, 'Full name', 150),
-    role: choiceValue(body.role, ROLE_CODES, 'Role'),
+    role: choiceValue(body.role, INTERNAL_ROLE_CODES, 'Role'),
     locationId:
       body.locationId === undefined || body.locationId === null ? null : uuidValue(body.locationId),
     isActive: body.isActive === undefined ? true : booleanValue(body.isActive),
@@ -56,6 +56,6 @@ export function userQuery(input: unknown) {
   const { query, ...common } = listQuery(input, ['role']);
   return {
     ...common,
-    role: query.role === undefined ? undefined : choiceValue(query.role, ROLE_CODES, 'Role'),
+    role: query.role === undefined ? undefined : choiceValue(query.role, INTERNAL_ROLE_CODES, 'Role'),
   };
 }

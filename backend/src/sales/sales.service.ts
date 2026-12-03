@@ -7,7 +7,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../database/prisma.service';
-import type { AuthenticatedUser } from '../auth/auth.types';
+import { canSeeCost, type AuthenticatedUser } from '../auth/auth.types';
 import { resolveLocationScope } from '../auth/location-scope';
 import { choiceValue, uuidValue } from '../common/validation';
 import {
@@ -15,16 +15,18 @@ import {
   locationSelect,
   operationProductSelect,
   operationQuery,
+  referenceSearch,
 } from '../common/operations';
 import { assertRegisterAvailable, checkoutContext, parseCheckout, priceCheckout, type SaleQuote } from './checkout';
 import { databaseError, serializable } from '../common/database-errors';
-import { consumeStock } from '../inventory/consume-stock';
+import { consumeStock, type StockHold } from '../inventory/consume-stock';
 import { evaluateStock } from '../replenishment/evaluate-stock';
 import { businessDate } from '../inventory/expiry';
 
 const summarySelect = {
   id: true,
   invoiceNumber: true,
+  displayCode: true,
   paymentMethod: true,
   isSandbox: true,
   payment: { select: { transId: true } },
@@ -86,7 +88,7 @@ export class SalesService {
             }
             return tx.sale.findUniqueOrThrow({
               where: { id: previous.id },
-              select: saleDetailSelect(actor.role !== 'STAFF'),
+              select: saleDetailSelect(canSeeCost(actor.role)),
             });
           }
         }
@@ -110,7 +112,7 @@ export class SalesService {
     clientRequestId?: string,
     requestHash?: string,
     now = new Date(),
-    reservedPaymentId?: string,
+    hold?: StockHold,
   ) {
     const items = [];
     const today = new Date(businessDate());
@@ -121,7 +123,7 @@ export class SalesService {
         product,
         new Prisma.Decimal(line.quantity),
         today,
-        reservedPaymentId ? { captureFor: reservedPaymentId } : undefined,
+        hold,
       );
       items.push({ ...line, discountAmount: 0, promotionFlag: false, costOfGoodsSold });
     }
@@ -162,7 +164,7 @@ export class SalesService {
       ...(locationId ? { locationId } : {}),
       ...(q.status ? { status: q.status } : {}),
       soldAt: q.timestampRange,
-      ...(q.search ? { invoiceNumber: { contains: q.search, mode: 'insensitive' } } : {}),
+      ...(q.search ? (referenceSearch(q.search, 'HD', 'invoiceNumber') as Prisma.SaleWhereInput) : {}),
     };
     return this.prisma.$transaction(
       async (tx) => {
@@ -183,7 +185,7 @@ export class SalesService {
     const locationId = resolveLocationScope(user);
     const row = await this.prisma.sale.findFirst({
       where: { id: uuidValue(rawId), ...(locationId ? { locationId } : {}) },
-      select: saleDetailSelect(user.role !== 'STAFF'),
+      select: saleDetailSelect(canSeeCost(user.role)),
     });
     if (!row) throw new NotFoundException('Sale not found.');
     return row;

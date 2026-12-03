@@ -2,12 +2,15 @@ export type Dashboard = {
   from: string;
   to: string;
   locationId: string | null;
+  paymentMethod?: 'CASH' | 'ZALOPAY' | null;
+  scope?: { revenue: string; sandboxWallet: string; expenses: 'PERIOD' | 'PERIOD_ALL_METHODS' };
   metrics: {
     revenue: string;
     cogs: string;
     expenses: string;
     grossProfit: string;
-    estimatedOperatingProfit: string;
+    /** null when a payment-method filter is applied: expenses are not attributed to methods. */
+    estimatedOperatingProfit: string | null;
     invoices: number;
     quantity: string;
   };
@@ -27,8 +30,8 @@ export type Dashboard = {
     value: string;
     activeProducts: number;
     lowStockPairs: number;
-    expiredLots: number;
-    expiringLots: number;
+    blockedLots: number;
+    blockedQuantity: string;
   };
 };
 

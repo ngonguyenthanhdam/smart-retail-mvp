@@ -12,12 +12,11 @@ test('Global products, precision and legacy category compatibility', async (t) =
     createdAt: new Date(),
   });
   const unit = await f.fixture('unit', { code: f.code(), name: 'Can' });
+  const otherUnit = await f.fixture('unit', { code: f.code(), name: 'Carton' });
+  // Simplified create contract: name, one unit, prices, thresholds, stores. SKU is generated.
   const values = (extra = {}) => ({
-    sku: f.code(),
     name: 'Sparkling water',
     baseUnitId: unit.id,
-    purchaseUnitId: unit.id,
-    purchaseToBaseRatio: '24',
     defaultCost: '1.25',
     defaultSellingPrice: '2.50',
     ...extra,
@@ -28,12 +27,18 @@ test('Global products, precision and legacy category compatibility', async (t) =
       '/products',
       'product',
       admin,
-      values({ barcode: f.code(), trackExpiry: true, shelfLifeDays: 30 }),
+      values({ barcode: f.code() }),
     );
-    assert.equal(r.status, 201);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
     product = r.body;
+    assert.match(product.sku, /^SP\d{6,}$/);
     assert.equal(product.categoryId, null);
-    assert.equal(product.purchaseToBaseRatio, '24');
+    assert.equal(product.purchaseToBaseRatio, '1');
+    assert.equal(product.purchaseUnitId, unit.id);
+    assert.equal(product.trackExpiry, false);
+    assert.equal(product.isActive, true);
+    assert.equal(product.defaultMinStockLevel, '5');
+    assert.equal(product.defaultSafetyStock, '10');
     assert.equal(product.defaultCost, '1.25');
     assert.equal(product.baseUnit.id, unit.id);
     assert.equal('quantity' in product, false);
@@ -43,6 +48,8 @@ test('Global products, precision and legacy category compatibility', async (t) =
       await f.request(`/products?search=${product.sku}`, admin)
     ).json();
     assert.equal(result.total, 1);
+    // Legacy carton product (24 cans per carton) kept as it was for the following checks.
+    await f.prisma.product.update({ where: { id: product.id }, data: { purchaseUnitId: otherUnit.id, purchaseToBaseRatio: 24 } });
   });
   await t.test('Purchase options suggest a cost per purchase unit for admins and managers', async () => {
     for (const role of ['ADMIN', 'STORE_MANAGER']) {
@@ -88,7 +95,7 @@ test('Global products, precision and legacy category compatibility', async (t) =
               '/products',
               'product',
               admin,
-              values({ barcode: null, isActive: false }),
+              values({ barcode: null }),
             )
           ).status,
           201,
@@ -108,6 +115,13 @@ test('Global products, precision and legacy category compatibility', async (t) =
         { defaultCost: '1000000000000' },
         { shelfLifeDays: -1 },
         { shelfLifeDays: 1.2 },
+        // Retired on create: second unit, ratio other than 1, expiry tracking, inactive start.
+        { purchaseToBaseRatio: '24' },
+        { purchaseUnitId: otherUnit.id },
+        { trackExpiry: true },
+        { shelfLifeDays: 30 },
+        { isActive: false },
+        { defaultMinStockLevel: '10', defaultSafetyStock: '10' },
         { quantity: 5 },
         { categoryId: randomUUID() },
         { baseUnitId: randomUUID() },

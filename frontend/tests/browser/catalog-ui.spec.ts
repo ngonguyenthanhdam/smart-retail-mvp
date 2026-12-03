@@ -3,8 +3,9 @@ import { mockApi, product, unit, storeProduct } from './fixtures';
 
 test('Only unused units offer deletion and a new reference is explained in the confirmation dialog', async ({ page }) => {
   await mockApi(page);
-  const used = { ...unit, name: 'Referenced unit', canDelete: false };
-  const unused = { ...unit, id: 'new-unit', name: 'Spare unit', canDelete: true };
+  // P02 deletion contract: the server describes per-row deletion capability.
+  const used = { ...unit, name: 'Referenced unit', deletion: { mode: 'BLOCKED', reasons: ['UNIT_IN_USE'] } };
+  const unused = { ...unit, id: 'new-unit', name: 'Spare unit', deletion: { mode: 'HARD', reasons: [] } };
   await page.route(url => url.port === '3001' && url.pathname === '/units', route =>
     route.fulfill({ json: { items: [used, unused], page: 1, pageSize: 20, total: 2 } }));
   await page.route(url => url.port === '3001' && url.pathname === '/units/new-unit', route => {
@@ -14,8 +15,9 @@ test('Only unused units offer deletion and a new reference is explained in the c
   await page.goto('/products/units');
   await english(page);
   const linkedRow = page.getByRole('row').filter({ hasText: used.name });
-  await expect(linkedRow.getByRole('button', { name: 'Delete' })).toHaveCount(0);
-  await expect(linkedRow).toContainText('Used by a product.');
+  await expect(linkedRow.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
+  await expect(linkedRow.getByRole('button', { name: 'Cannot delete', exact: true })).toBeDisabled();
+  await expect(linkedRow).toContainText('This unit is used by a product.');
   await page.getByRole('row').filter({ hasText: unused.name }).getByRole('button', { name: 'Delete', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading')).toContainText(unused.name);

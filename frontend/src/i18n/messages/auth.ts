@@ -50,6 +50,7 @@ export const vi = {
     ADMIN: 'Quản trị viên',
     STORE_MANAGER: 'Quản lý cửa hàng',
     STAFF: 'Nhân viên bán hàng',
+    CUSTOMER: 'Khách hàng',
   },
 } as const;
 export const en = {
@@ -103,5 +104,6 @@ export const en = {
     ADMIN: 'Administrator',
     STORE_MANAGER: 'Store Manager',
     STAFF: 'Staff',
+    CUSTOMER: 'Customer',
   },
 } satisfies DictionaryShape<typeof vi>;

@@ -92,7 +92,7 @@ export async function priceCheckout(
   tx: Prisma.TransactionClient,
   locationId: string,
   role: AuthenticatedUser['role'],
-  { requestedItems, expectedTotal, discountAmount }: Checkout,
+  { requestedItems, expectedTotal, discountAmount }: Pick<Checkout, 'requestedItems' | 'expectedTotal' | 'discountAmount'>,
 ): Promise<SaleQuote> {
   const lines = [];
   for (const item of requestedItems) {

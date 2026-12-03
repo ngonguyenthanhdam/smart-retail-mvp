@@ -4,6 +4,7 @@ import { fetchLocations, type Location, type RecordStatus } from '@/lib/location
 
 export type ManagedUser = {
   canDelete?: boolean;
+  deletion?: { mode: 'HARD' | 'SOFT' | 'BLOCKED'; reasons: string[]; confirm?: 'STOCK_ON_HAND' };
   id: string;
   username: string;
   email: string;

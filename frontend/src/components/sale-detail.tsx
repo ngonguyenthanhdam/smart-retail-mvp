@@ -8,6 +8,7 @@ import { type SaleDetail as Detail } from '@/lib/operations';
 
 import { formatMoney, formatQuantity } from '@/lib/format';
 import { StatusBadge } from './status-value';
+import { CopyValue } from './record-reference';
 import { operationTone } from '@/lib/presentation-status';
 
 export function SaleDetail({ record, onClose, newTransaction = false }: { record: Detail; onClose: () => void; newTransaction?: boolean }) {
@@ -20,7 +21,7 @@ export function SaleDetail({ record, onClose, newTransaction = false }: { record
     <AdminDialog titleId="sale-detail-title" onClose={onClose}>
       <div className="operation-dialog">
         <h2 id="sale-detail-title">{o.saleDetail}</h2>
-        <p className="operation-number">{record.invoiceNumber}</p>
+        <p className="operation-number operation-code">{record.displayCode}</p>
         <p>
           {record.location?.name} ·{' '}
           <StatusBadge tone={operationTone(record.status)}>{o.status[record.status]}</StatusBadge> ·{' '}
@@ -32,8 +33,15 @@ export function SaleDetail({ record, onClose, newTransaction = false }: { record
         <dl className="operation-totals">
           <div><dt>{payment.method}</dt><dd>{record.paymentMethod === 'ZALOPAY' ? 'ZaloPay Sandbox' : record.paymentMethod === 'CASH' ? payment.cash : (record.paymentMethod ?? payment.unknown)}</dd></div>
           <div><dt>{payment.paymentStatus}</dt><dd>{record.paymentMethod && record.status === 'COMPLETED' ? payment.paid : payment.unknown}</dd></div>
-          {record.payment?.transId && <div><dt>{payment.transaction}</dt><dd>{record.payment.transId}</dd></div>}
         </dl>
+        <section aria-labelledby="sale-references-title">
+          <h3 id="sale-references-title" className="reference-title">{o.references}</h3>
+          <dl className="reference-list">
+            <CopyValue label={o.saleCode} value={record.displayCode} />
+            <CopyValue label={o.invoiceNumber} value={record.invoiceNumber} />
+            {record.payment?.transId && <CopyValue label={payment.transaction} value={record.payment.transId} />}
+          </dl>
+        </section>
         <p>{record.importJobId ? importCopy.origin.historical : importCopy.origin.live}</p>
         <p className="table-scroll-hint">{statusCopy.tableHint}</p>
         <div className="admin-table-scroll" tabIndex={0} role="region" aria-label={o.items}>

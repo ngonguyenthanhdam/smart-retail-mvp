@@ -32,13 +32,19 @@ const accountResponse = (user: SafeUserRow) => ({ ...user, role: user.role.code 
 export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  remove(id: string, actorId: string) { return removeUnused(this.prisma, 'users', id, actorId); }
+  async remove(id: string, actorId: string) {
+    // Customer accounts own orders; they are not removable from staff administration.
+    if (await this.prisma.user.findFirst({ where: { id: uuidValue(id), role: { code: 'CUSTOMER' } }, select: { id: true } }))
+      throw new NotFoundException('User not found.');
+    return removeUnused(this.prisma, 'users', id, actorId);
+  }
 
   async list(input: unknown, actorId: string) {
     const { search, status, role, page, pageSize } = userQuery(input);
     const where: Prisma.UserWhereInput = {
       deletedAt: null,
-      ...(role ? { role: { code: role } } : {}),
+      // Customer accounts are not staff: they never appear in personnel administration.
+      role: role ? { code: role } : { code: { not: 'CUSTOMER' } },
       ...(status === 'active'
         ? { isActive: true }
         : status === 'inactive'
@@ -74,7 +80,7 @@ export class UsersService {
 
   async detail(rawId: string) {
     const user = await this.prisma.user.findFirst({
-      where: { id: uuidValue(rawId), deletedAt: null },
+      where: { id: uuidValue(rawId), deletedAt: null, role: { code: { not: 'CUSTOMER' } } },
       select: userSelect,
     });
     if (!user) throw new NotFoundException('User not found.');
@@ -164,7 +170,7 @@ export class UsersService {
         async (tx) => {
           await this.requireAdmin(tx, actorId);
           const current = await tx.user.findFirst({
-            where: { id, deletedAt: null },
+            where: { id, deletedAt: null, role: { code: { not: 'CUSTOMER' } } },
             select: userSelect,
           });
           if (!current) throw new NotFoundException('User not found.');
@@ -193,6 +199,11 @@ export class UsersService {
                 'The last active administrator cannot be deactivated or demoted.',
               );
           }
+          // An account that still owns an open wallet payment keeps its store and role until it is settled.
+          if ((!active || locationId !== current.locationId || roleChanged) &&
+              (await tx.payment.count({ where: { userId: id, status: { in: ['CREATING', 'VERIFYING', 'PENDING', 'REVIEW_REQUIRED'] } } })))
+            throw new ConflictException({ code: 'OPEN_PAYMENT_RESPONSIBILITY',
+              message: 'This account has an open payment. Settle or reconcile it before deactivating, moving or changing the role.' });
           await this.requireIdentifiers(tx, current.username, changes.email ?? current.email, id);
           await this.requireAssignment(
             tx,

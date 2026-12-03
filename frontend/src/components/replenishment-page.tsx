@@ -15,7 +15,10 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { RecommendationOverview } from './recommendation-overview';
+import { RecommendationOverview, RuleBasis } from './recommendation-overview';
+import { useRefreshOnReturn } from '@/lib/use-refresh-on-return';
+import { useReplenishmentRuleCopy } from '@/i18n/replenishment-rules';
+import { ApiRequestError } from '@/lib/api';
 import { DecisionSummary } from './decision-summary';
 import { AdminDialog } from './admin-dialog';
 import { DecisionList, useDecisionList } from './decision-list';
@@ -42,6 +45,7 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
   const { displayDate, formatTimestamp, unitLabel } = useFormatters();
   const { vi, c, p } = usePageCopy();
   const f = useFunctionalCopy();
+  const k = useReplenishmentRuleCopy();
   const [view, setView] = useSessionState<'pending' | 'history'>('tab', 'pending');
   const loss = useLossConfirmation();
   const [cost, setCost] = useState('');
@@ -51,6 +55,8 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
     locationId: location,
     search,
   }, view);
+  // Re-read the list when the user returns to the page and lightly while it stays open.
+  useRefreshOnReturn(state.reload, 60000);
   const [runs, setRuns] = useState<ForecastRun[]>([]);
   const [runId, setRunId] = useState('');
   const [detail, setDetail] = useState<Recommendation | null>(null);
@@ -126,6 +132,8 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
     try {
       const result = await loss.run((confirmLoss) => saveRecord<Recommendation>(`/replenishment/${detail.id}/decision`, {
           decision: choice,
+          // The server re-checks stock/incoming; a stale quantity is refused instead of approved.
+          ...(choice === 'ACCEPTED' ? { expectedQuantity: detail.recommendedQuantity } : {}),
           ...(choice !== 'REJECTED' ? { ...(cost !== '' ? { unitCost: cost } : {}), confirmLoss } : {}),
           reason: String(form.get('reason') ?? ''),
           ...(choice === 'ADJUSTED' ? { managerQuantity: String(form.get('quantity')) } : {}),
@@ -136,6 +144,16 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
       setSuccess(c.decided);
       state.refresh();
     } catch (e) {
+      if (e instanceof ApiRequestError && (e.code === 'RECOMMENDATION_CHANGED' || e.code === 'RECOMMENDATION_SATISFIED')) {
+        state.refresh();
+        try {
+          setDetail(await apiRequest<Recommendation>(`/replenishment/${detail.id}`));
+        } catch {
+          // The list refresh above still shows the current state.
+        }
+        setError([catalogError(e), k.changed]);
+        return;
+      }
       setError([catalogError(e), c.uncertainty]);
     } finally {
       setBusy(false);
@@ -274,7 +292,7 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
             {r.purchaseOrder && (
               <p className="planning-linked">
                 <FileCheck2 size={16} />
-                {r.purchaseOrder.orderNumber} ·{' '}
+                {r.purchaseOrder.displayCode} ·{' '}
                 {p.purchaseStatuses[r.purchaseOrder.status] ?? r.purchaseOrder.status}
               </p>
             )}
@@ -342,6 +360,7 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
           <div className="operation-dialog decision-detail">
             <h2 id="recommendation-title">{c.detail}</h2>
             <RecommendationOverview record={detail} />
+            <RuleBasis record={detail} />
             <RecommendationPrice record={detail} />
             <p className="page-description">
               {p.reviewHint} {c.snapshot}
@@ -476,7 +495,7 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
               <div className="decision-linked">
                 <strong>{c.linked}</strong>
                 <p className="operation-number">
-                  {detail.purchaseOrder.orderNumber} ·{' '}
+                  {detail.purchaseOrder.displayCode} ·{' '}
                   {p.purchaseStatuses[detail.purchaseOrder.status] ?? detail.purchaseOrder.status}
                 </p>
                 <Link className="secondary-button" href={`/purchases?open=${detail.purchaseOrder.id}`}>

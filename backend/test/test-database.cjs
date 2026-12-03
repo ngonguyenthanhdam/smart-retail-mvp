@@ -36,6 +36,9 @@ function prepareTestEnvironment() {
   process.env.JWT_SECRET = randomBytes(48).toString('hex');
   process.env.JWT_EXPIRES_IN = '8h';
   process.env.DOTENV_CONFIG_QUIET = 'true';
+  // Integration tests never call the real Gemini API: the local key in backend/.env is ignored here.
+  process.env.AI_PROVIDER = process.env.TEST_AI_PROVIDER || 'ollama';
+  process.env.GEMINI_API_KEY = '';
 }
 
 module.exports = { prepareTestEnvironment, validateTestDatabase };

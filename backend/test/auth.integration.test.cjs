@@ -77,7 +77,7 @@ test('Authentication API with the migrated test database', { timeout: 90_000 }, 
   let admin;
 
   await t.test(
-    'Initial seed creates three roles and one administrator with a bcrypt password',
+    'Initial seed creates four roles (incl. CUSTOMER) and one administrator with a bcrypt password',
     async () => {
       assert.equal(await seedAuthentication(prisma, adminConfig), 'created');
       admin = await prisma.user.findUniqueOrThrow({ where: { username: adminConfig.username } });
@@ -86,7 +86,7 @@ test('Authentication API with the migrated test database', { timeout: 90_000 }, 
       assert.equal(await bcrypt.compare(password, admin.passwordHash), true);
       assert.equal(bcrypt.getRounds(admin.passwordHash), 12);
       const codes = (await prisma.role.findMany()).map((role) => role.code).sort();
-      assert.deepEqual(codes, ['ADMIN', 'STAFF', 'STORE_MANAGER']);
+      assert.deepEqual(codes, ['ADMIN', 'CUSTOMER', 'STAFF', 'STORE_MANAGER']);
     },
   );
 
@@ -107,7 +107,7 @@ test('Authentication API with the migrated test database', { timeout: 90_000 }, 
       assert.equal(current.passwordHash === admin.passwordHash, true);
       assert.equal(current.fullName, adminConfig.fullName);
       assert.equal(await prisma.user.count({ where: { username: adminConfig.username } }), 1);
-      assert.equal(await prisma.role.count(), 3);
+      assert.equal(await prisma.role.count(), 4);
     },
   );
 
