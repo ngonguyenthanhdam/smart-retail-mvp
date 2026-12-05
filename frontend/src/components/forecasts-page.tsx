@@ -10,7 +10,6 @@ import {
   ChartNoAxesCombined,
   CircleHelp,
   RefreshCw,
-  PackageCheck,
   Store,
   TrendingUp,
 } from 'lucide-react';
@@ -18,6 +17,7 @@ import Link from 'next/link';
 import { useAuth } from './auth-provider';
 import { ProductImage } from './product-image';
 import { DemandChart } from './demand-chart';
+import { displayReportDate } from './dashboard/types';
 import { ForecastDataPanel } from './forecast-data-panel';
 import { apiRequest } from '@/lib/api';
 import { catalogError, allOptions } from '@/lib/catalog';
@@ -167,39 +167,12 @@ export function ForecastsPage() {
     <div className="page-content forecast-page">
       <div className="page-heading">
         <div>
-          <p className="eyebrow">{t.planForTheComingMonths}</p>
           <h1>{c.title}</h1>
-          <p className="page-description">{t.howMuchMightEachProductSellUse}</p>
         </div>
-        <button className="secondary-button" disabled={busy} onClick={refresh}>
-          <RefreshCw size={16} />
+        <button type="button" className="secondary-button" disabled={busy} onClick={refresh}>
+          <RefreshCw size={16} aria-hidden="true" />
           {c.refresh}
         </button>
-      </div>
-      <div className="forecast-steps">
-        <div>
-          <span>
-            <CalendarDays size={19} />
-          </span>
-          <strong>{t.label1ChooseAPeriod}</strong>
-          <small>{t.theNextOneOrThreeMonths}</small>
-        </div>
-        <ArrowRight size={18} />
-        <div>
-          <span>
-            <ChartNoAxesCombined size={19} />
-          </span>
-          <strong>{t.label2ReviewExpectedSales}</strong>
-          <small>{t.forEachProductAndMonth}</small>
-        </div>
-        <ArrowRight size={18} />
-        <div>
-          <span>
-            <PackageCheck size={19} />
-          </span>
-          <strong>{t.label3DecideWhatToPurchase}</strong>
-          <small>{t.compareAgainstActualInventory}</small>
-        </div>
       </div>
       <section className="admin-card forecast-controls">
         <div className="admin-filters">
@@ -242,34 +215,66 @@ export function ForecastsPage() {
                   <option value={3}>{c.quarter}</option>
                 </select>
               </div>
-              <button
-                className="primary-button"
-                disabled={busy || !readiness?.eligibleCount || !model?.available}
-                onClick={() => void runForecast()}
-              >
-                <TrendingUp size={18} />
-                {busy ? c.running : c.run}
-              </button>
             </>
           ) : (
             <p>
-              <Store size={17} />
+              <Store size={17} aria-hidden="true" />
               {user?.location?.name}
             </p>
           )}
-        </div>
-        <p className="forecast-hint">
-          {readiness ? (
-            <>
-              <strong>{readiness.eligibleCount}</strong>{' '}
-              {t.productsWithSufficientHistoryDataThrough} <strong>{readiness.origin}</strong>.{' '}
-            </>
-          ) : (
-            t.checkingSalesHistory + ' '
+          {runs && (
+            <div className="form-field forecast-run-field">
+              <label htmlFor="forecast-run">{t.runLabel}</label>
+              <select
+                id="forecast-run"
+                value={selected}
+                onChange={(e) => {
+                  setSelected(e.target.value);
+                  setDetail(null);
+                  setMonth('');
+                  setChartPair('');
+                }}
+                disabled={busy || !runs.length}
+              >
+                <option value="">{runs.length ? t.selectAnUpdate : t.noUpdatesYet}</option>
+                {runs.map((run) => (
+                  <option key={run.id} value={run.id}>
+                    {formatTimestamp(run.startedAt)} · {run.horizonMonths} {t.months}{' '}
+                    {c.statuses[run.status]}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
-          {c.horizonHint}
-          {model && !model.available && ' ' + t.theForecastServiceIsNotReady}
-        </p>
+          {admin && (
+            <button
+              type="button"
+              className="primary-button"
+              disabled={busy || !readiness?.eligibleCount || !model?.available}
+              onClick={() => void runForecast()}
+            >
+              <TrendingUp size={18} aria-hidden="true" />
+              {busy ? c.running : c.run}
+            </button>
+          )}
+        </div>
+        {(detail || (model && !model.available)) && (
+          <p className="forecast-source">
+            {detail?.origin && (
+              <span>
+                {t.dataThrough}: <strong>{displayReportDate(detail.origin.slice(0, 10))}</strong>
+              </span>
+            )}
+            {detail && (
+              <span>
+                {t.sourceLabel}: <strong>{source}</strong>
+              </span>
+            )}
+            {model && !model.available && (
+              <span className="forecast-source-warning">{t.theForecastServiceIsNotReady}</span>
+            )}
+          </p>
+        )}
       </section>
       {error && (
         <p className="form-error" role="alert">
@@ -281,30 +286,6 @@ export function ForecastsPage() {
           {c.runningHint}
         </p>
       )}
-      {runs && (
-        <div className="forecast-run-picker">
-          <label htmlFor="forecast-run">{t.currentResults}</label>
-          <select
-            id="forecast-run"
-            value={selected}
-            onChange={(e) => {
-              setSelected(e.target.value);
-              setDetail(null);
-              setMonth('');
-              setChartPair('');
-            }}
-            disabled={busy || !runs.length}
-          >
-            <option value="">{runs.length ? t.selectAnUpdate : t.noUpdatesYet}</option>
-            {runs.map((run) => (
-              <option key={run.id} value={run.id}>
-                {formatTimestamp(run.startedAt)} · {run.horizonMonths} {t.months}{' '}
-                {c.statuses[run.status]}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
       {legacy && <p className="admin-card decision-hint">{t.theseResultsWereSavedAs30Or}</p>}
       {!runs && !error && (
         <p className="admin-loading" role="status">
@@ -313,7 +294,7 @@ export function ForecastsPage() {
       )}
       {runs && !runs.length && (
         <div className="retail-empty admin-card">
-          <ChartNoAxesCombined size={40} />
+          <ChartNoAxesCombined size={40} aria-hidden="true" />
           <h2>{t.understandYourStoreSDemand}</h2>
           <p>{c.empty}</p>
         </div>
@@ -327,111 +308,35 @@ export function ForecastsPage() {
           )}
           {!!months.length && (
             <>
-              <div className="forecast-months" aria-label={t.selectAForecastMonth}>
+              <div className="forecast-months" role="group" aria-label={t.selectAForecastMonth}>
                 {months.map((value) => {
                   const rows = detail.forecasts.filter((p) => p.periodStart.startsWith(value));
                   return (
                     <button
+                      type="button"
                       key={value}
                       aria-pressed={activeMonth === value}
                       onClick={() => setMonth(value)}
                     >
-                      <CalendarDays size={20} />
+                      <CalendarDays size={20} aria-hidden="true" />
                       <span>
                         <strong>{formatMonth(value)}</strong>
-                        <small>
+                        <small>{t.expectedRevenue}</small>
+                        <b>
                           {pcopy.approximate}{' '}
-                          {formatForecastRevenueTotal(rows.map((p) => p.predictedRevenue))}{' '}
-                          {t.expected}
-                        </small>
+                          {formatForecastRevenueTotal(rows.map((p) => p.predictedRevenue))}
+                        </b>
                       </span>
                     </button>
                   );
                 })}
               </div>
-              <section className="admin-card">
-                <div className="report-section-heading">
-                  <div>
-                    <p className="eyebrow">{activeMonth && formatMonth(activeMonth)}</p>
-                    <h2>{t.expectedSalesQuantityByProduct}</h2>
-                    <p className="page-description">
-                      {source} · {predictions.length} {t.productsStores}
-                    </p>
-                  </div>
-                  <Link href="/replenishment" className="primary-button">
-                    {t.viewPurchaseRecommendations} <ArrowRight size={17} />
-                  </Link>
-                </div>
-                <div
-                  className="admin-table-scroll"
-                  tabIndex={0}
-                  role="region"
-                  aria-label={t.forecastByProduct}
-                >
-                  <table className="admin-table forecast-results-table">
-                    <thead>
-                      <tr>
-                        <th>{t.products}</th>
-                        <th>{t.store}</th>
-                        <th>{t.expectedSalesQuantity}</th>
-                        <th>{t.referencePrice}</th>
-                        <th>{t.expectedRevenue}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {predictions.map((p) => (
-                        <tr key={p.id}>
-                          <th scope="row">
-                            <div className="table-product">
-                              <ProductImage name={p.product.name} imageKey={p.product.imageKey} imagePath={p.product.imagePath} />
-                              <span>
-                                {p.product.name}
-                                <small>{p.product.sku}</small>
-                              </span>
-                            </div>
-                          </th>
-                          <td>{p.location.name}</td>
-                          <td className="forecast-estimate">
-                            <span>
-                              {pcopy.approximate}{' '}
-                              <strong>
-                                {formatForecastMonthlyQuantity(p.predictedQuantity)}{' '}
-                                {unitLabel(p.product.baseUnit)}
-                              </strong>
-                              /{pcopy.month}
-                            </span>
-                            <small>
-                              {pcopy.daily}{' '}
-                              {formatForecastDailyAverage(
-                                p.predictedQuantity,
-                                p.periodStart,
-                                p.periodEnd,
-                              )}{' '}
-                              {unitLabel(p.product.baseUnit)}/{pcopy.day}
-                            </small>
-                          </td>
-                          <td>{formatForecastMoney(p.estimatedUnitPrice)}</td>
-                          <td>
-                            {pcopy.approximate} {formatForecastMoney(p.predictedRevenue)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <p className="forecast-hint page-description">
-                  {c.revenueHint} {pcopy.forecastRounding}
-                </p>
-              </section>
               {chart && chartProduct && (
-                <section className="admin-card">
+                <section className="admin-card forecast-chart-card">
                   <div className="report-section-heading">
-                    <div>
-                      <h2>{t.fromHistoryToForecast}</h2>
-                      <p className="page-description">{t.theSolidLineShowsSalesHistoryThe}</p>
-                    </div>
+                    <h2>{t.fromHistoryToForecast}</h2>
                     <label className="chart-product-picker">
-                      <span className="sr-only">{t.productOnTheChart}</span>
+                      <span>{t.productOnTheChart}</span>
                       <select
                         value={`${chart.locationId}/${chart.productId}`}
                         onChange={(e) => setChartPair(e.target.value)}
@@ -459,37 +364,100 @@ export function ForecastsPage() {
                   />
                 </section>
               )}
+              <section className="admin-card">
+                <div className="report-section-heading">
+                  <div>
+                    <h2>
+                      {t.expectedSalesQuantityByProduct}
+                      {activeMonth && <span className="forecast-heading-month"> · {formatMonth(activeMonth)}</span>}
+                    </h2>
+                    <p className="forecast-heading-meta">
+                      {predictions.length} {t.productsStores}
+                    </p>
+                  </div>
+                  <Link href="/replenishment" className="primary-button">
+                    {t.viewPurchaseRecommendations} <ArrowRight size={17} aria-hidden="true" />
+                  </Link>
+                </div>
+                <div
+                  className="admin-table-scroll"
+                  tabIndex={0}
+                  role="region"
+                  aria-label={t.forecastByProduct}
+                >
+                  <table className="admin-table forecast-results-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">{t.products}</th>
+                        <th scope="col">{t.store}</th>
+                        <th scope="col">{t.expectedSalesQuantity}</th>
+                        <th scope="col" className="numeric-cell">{t.referencePrice}</th>
+                        <th scope="col" className="numeric-cell">{t.expectedRevenue}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {predictions.map((p) => (
+                        <tr key={p.id}>
+                          <th scope="row">
+                            <div className="table-product">
+                              <ProductImage name={p.product.name} imageKey={p.product.imageKey} imagePath={p.product.imagePath} />
+                              <span className="cell-title">{p.product.name}</span>
+                            </div>
+                          </th>
+                          <td>{p.location.name}</td>
+                          <td className="forecast-estimate">
+                            <span>
+                              {pcopy.approximate}{' '}
+                              <strong>
+                                {formatForecastMonthlyQuantity(p.predictedQuantity)}{' '}
+                                {unitLabel(p.product.baseUnit)}
+                              </strong>
+                              /{pcopy.month}
+                            </span>
+                            <small>
+                              {pcopy.daily}{' '}
+                              {formatForecastDailyAverage(
+                                p.predictedQuantity,
+                                p.periodStart,
+                                p.periodEnd,
+                              )}{' '}
+                              {unitLabel(p.product.baseUnit)}/{pcopy.day}
+                            </small>
+                          </td>
+                          <td className="numeric-cell">{formatForecastMoney(p.estimatedUnitPrice)}</td>
+                          <td className="numeric-cell forecast-revenue">
+                            {pcopy.approximate} {formatForecastMoney(p.predictedRevenue)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             </>
-          )}
-          {!!detail.skipped.length && (
-            <details className="admin-card skipped-panel">
-              <summary>
-                {detail.skipped.length} {t.productsWithoutAForecast}
-              </summary>
-              <ul>
-                {detail.skipped.map((pair) => (
-                  <li key={`${pair.locationId}/${pair.productId}`}>
-                    <strong>
-                      {pair.product} · {pair.store}
-                    </strong>
-                    <p>{errorText(pair.reason)}</p>
-                  </li>
-                ))}
-              </ul>
-            </details>
           )}
         </>
       )}
-      <aside className="model-explanation">
-        <CircleHelp size={21} />
-        <div>
-          <strong>{t.understandResultsBeforeDeciding}</strong>
-          <p>
-            {t.currentMethod} {algorithmLabel(detail?.algorithm ?? model?.algorithm)}
-            {t.theMethodWasSelectedByComparingModels}
-          </p>
-          <details>
-            <summary>{t.administratorInformation}</summary>
+      {(detail || model) && (
+        <details className="admin-card forecast-info">
+          <summary>
+            <CircleHelp size={18} aria-hidden="true" />
+            <span>{t.forecastInfo}</span>
+            {!!detail?.skipped.length && (
+              <span className="forecast-info-count">
+                {detail.skipped.length} {t.productsWithoutAForecast}
+              </span>
+            )}
+          </summary>
+          <div className="forecast-info-body">
+            <p>{c.horizonHint}</p>
+            <p>
+              {c.revenueHint} {pcopy.forecastRounding}
+            </p>
+            <p>
+              {t.currentMethod} {algorithmLabel(detail?.algorithm ?? model?.algorithm)}
+              {t.theMethodWasSelectedByComparingModels}
+            </p>
             <p>
               {t.version} {detail?.modelVersion ?? model?.model_version ?? t.notReady}
               {t.updateOnlyCalculatesForecastsWithTheSaved}
@@ -497,9 +465,26 @@ export function ForecastsPage() {
             {detail?.periodKind === 'LEGACY_ROLLING_DAYS' && (
               <p>{t.olderSavedResultsCombineMultipleDaysCreate}</p>
             )}
-          </details>
-        </div>
-      </aside>
+            {!!detail?.skipped.length && (
+              <div className="skipped-panel">
+                <h3>
+                  {detail.skipped.length} {t.productsWithoutAForecast}
+                </h3>
+                <ul>
+                  {detail.skipped.map((pair) => (
+                    <li key={`${pair.locationId}/${pair.productId}`}>
+                      <strong>
+                        {pair.product} · {pair.store}
+                      </strong>
+                      <p>{errorText(pair.reason)}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </details>
+      )}
       <ForecastDataPanel
         key={scope}
         data={readiness}

@@ -53,6 +53,7 @@ export const saleDetailSelect = (costs: boolean) =>
         unitPrice: true,
         discountAmount: true,
         lineTotal: true,
+        promotionFlag: true,
         ...(costs ? { costOfGoodsSold: true } : {}),
         product: { select: operationProductSelect },
       },
@@ -116,7 +117,10 @@ export class SalesService {
   ) {
     const items = [];
     const today = new Date(businessDate());
-    for (const { product, ...line } of quote.lines) {
+    for (const quoted of quote.lines) {
+      // Only stored invoice fields; regularPrice is display data of the quote.
+      const { product, promotionFlag } = quoted;
+      const line = { productId: quoted.productId, quantity: quoted.quantity, unitPrice: quoted.unitPrice, lineTotal: quoted.lineTotal };
       const costOfGoodsSold = await consumeStock(
         tx,
         locationId,
@@ -125,7 +129,8 @@ export class SalesService {
         today,
         hold,
       );
-      items.push({ ...line, discountAmount: 0, promotionFlag: false, costOfGoodsSold });
+      // The quote price is final (promotion already applied): no second line discount.
+      items.push({ ...line, discountAmount: 0, promotionFlag: promotionFlag === true, costOfGoodsSold });
     }
     const sale = await tx.sale.create({
       data: {

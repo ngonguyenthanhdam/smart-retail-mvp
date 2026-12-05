@@ -18,6 +18,10 @@ test('Units master data', async (t) => {
       (await f.create('/units', 'unit', admin, { code: unit.code, name: 'Duplicate' })).status,
       409,
     );
+    // OBS-03: "qa-hop" next to "QA-HOP" is refused; renaming a unit's own code case is allowed.
+    assert.equal((await f.create('/units', 'unit', admin, { code: unit.code.toUpperCase(), name: 'Case duplicate' })).status, 409);
+    assert.equal((await f.request(`/units/${unit.id}`, admin, 'PATCH', { code: unit.code.toUpperCase() })).status, 200);
+    assert.equal((await f.request(`/units/${unit.id}`, admin, 'PATCH', { code: unit.code })).status, 200);
     assert.equal(
       (await f.request(`/units/${unit.id}`, admin, 'PATCH', { name: 'Cans', symbol: null })).status,
       200,

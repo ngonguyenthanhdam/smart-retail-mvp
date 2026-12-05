@@ -1,5 +1,4 @@
 'use client';
-import { useMessages } from '@/i18n/provider';
 import type { LucideIcon } from 'lucide-react';
 
 import { formatQuantity } from '@/lib/format';
@@ -10,7 +9,6 @@ export function DecisionSummary({
   counts?: Record<string, number>;
   items: { key: string; label: string; icon: LucideIcon; tone: string }[];
 }) {
-  const { p } = usePageCopy();
   return (
     <div className="decision-summary">
       <div>
@@ -40,13 +38,6 @@ export function DecisionSummary({
           );
         })}
       </div>
-      <p>{p.summaryScope}</p>
     </div>
   );
-}
-
-function usePageCopy() {
-  const { planningCopy: p } = useMessages();
-
-  return { p };
 }

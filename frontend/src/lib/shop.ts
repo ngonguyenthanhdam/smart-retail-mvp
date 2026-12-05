@@ -1,12 +1,21 @@
 import { apiRequest } from '@/lib/api';
+import { compareDecimal } from '@/lib/shop-math';
 
 export type ShopStore = { id: string; name: string; address: string | null; district: string | null; city: string | null };
 export type ShopProduct = {
   productId: string; name: string; category: string | null; imageKey: string | null; imagePath: string | null;
-  unit: { name: string | null; code: string | null; allowFraction: boolean }; price: string; available: boolean; maxQuantity: string;
+  unit: { name: string | null; code: string | null; allowFraction: boolean };
+  /** Effective price at the selected store (promotion applied); this is what checkout charges. */
+  price: string; available: boolean; maxQuantity: string;
+  categoryId?: string | null;
+  promotion?: { regularPrice: string; percentOff: number; endsAt: string | null } | null;
+  bestSellerRank?: number | null;
 };
+export type ShopView = 'all' | 'best' | 'sale';
 export type ShopPage = { store: { id: string; name: string }; items: ShopProduct[]; total: number; page: number; pageSize: number };
-export type CartLine = { productId: string; quantity: string };
+export type ShopCategory = { id: string; name: string; count: number; children: { id: string; name: string; count: number }[] };
+/** `price` is the unit price the customer saw when the line was added or last confirmed. */
+export type CartLine = { productId: string; quantity: string; price?: string };
 
 export type OrderSummary = {
   id: string; orderNumber: string; store: { id: string; name: string }; status: string; fulfillmentMethod: 'PICKUP' | 'DELIVERY';
@@ -18,7 +27,7 @@ export type OrderDetail = {
   store: { id: string; name: string; code: string; address: string | null; district: string | null; city: string | null };
   status: string; fulfillmentMethod: 'PICKUP' | 'DELIVERY'; fulfillmentStatus: string; paymentMethod: 'CASH' | 'ZALOPAY'; paymentStatus: string;
   subtotal: string; totalAmount: string; contact: { name: string | null; phone: string | null; address: string | null } | null; note: string | null;
-  items: { productId: string; productName: string; unitName: string | null; quantity: string; unitPrice: string; lineTotal: string }[];
+  items: { productId: string; productName: string; unitName: string | null; quantity: string; unitPrice: string; lineTotal: string; promotionFlag?: boolean }[];
   createdAt: string; holdExpiresAt: string | null; cancelRequestedAt: string | null; cancelRequestReason: string | null;
   cancelledAt: string | null; cancelReason: string | null; handedOverAt: string | null;
   payment: null | { id: string; status: string; amount: number; qr: string | null; expiresAt: string; cancelRequested: boolean;
@@ -36,8 +45,10 @@ const json = (body: unknown, method = 'POST'): RequestInit => ({
 });
 export const shopApi = {
   stores: () => apiRequest<ShopStore[]>('/shop/stores'),
-  products: (storeId: string, search = '', page = 1) =>
-    apiRequest<ShopPage>(`/shop/products?${new URLSearchParams({ storeId, page: String(page), pageSize: '48', ...(search ? { search } : {}) })}`),
+  products: (storeId: string, search = '', page = 1, filters: { categoryId?: string; view?: ShopView } = {}) =>
+    apiRequest<ShopPage>(`/shop/products?${new URLSearchParams({ storeId, page: String(page), pageSize: '48', ...(search ? { search } : {}),
+      ...(filters.categoryId ? { categoryId: filters.categoryId } : {}), ...(filters.view && filters.view !== 'all' ? { view: filters.view } : {}) })}`),
+  categories: (storeId: string) => apiRequest<{ items: ShopCategory[] }>(`/shop/categories?${new URLSearchParams({ storeId })}`),
   place: (body: unknown) => apiRequest<OrderDetail>('/orders', json(body), 20_000),
   orders: (query: Record<string, string> = {}) => apiRequest<Paged<OrderSummary>>(`/orders?${new URLSearchParams(query)}`),
   order: (id: string) => apiRequest<OrderDetail>(`/orders/${id}`, undefined, 15_000),
@@ -74,7 +85,8 @@ export function parseCart(raw: string): CartLine[] {
   try {
     const value: unknown = JSON.parse(raw);
     return Array.isArray(value)
-      ? value.filter((l): l is CartLine => typeof l?.productId === 'string' && typeof l?.quantity === 'string')
+      ? value.filter((l): l is CartLine => typeof l?.productId === 'string' && typeof l?.quantity === 'string'
+        && (l.price === undefined || typeof l.price === 'string'))
       : [];
   } catch { return []; }
 }
@@ -85,6 +97,43 @@ export function writeCart(owner: string, storeId: string, lines: CartLine[]) {
 export function readStore() { return getItem(storeKey); }
 export function writeStore(id: string) { setItem(storeKey, id); }
 export function newRequestId() { return crypto.randomUUID(); }
+
+// ---- storefront UI state shared by the header and the shop page (this tab only, never persisted).
+let searchQuery = '';
+export function readQuery() { return searchQuery; }
+export function writeQuery(value: string) {
+  if (value === searchQuery) return;
+  searchQuery = value;
+  listeners.forEach((listener) => listener());
+}
+
+/** The store list is requested once per page load and shared by the header and the shop page. */
+let storesRequest: Promise<ShopStore[]> | null = null;
+export function loadStores() {
+  storesRequest ??= shopApi.stores().catch((error: unknown) => { storesRequest = null; throw error; });
+  return storesRequest;
+}
+
+/** In-stock products first; the order within each group (for example best-seller rank) is kept. */
+export function availableFirst<T extends { available: boolean }>(items: T[]) {
+  return [...items.filter((p) => p.available), ...items.filter((p) => !p.available)];
+}
+
+/** Cart lines whose price changed since the customer added or confirmed them (needs re-confirmation). */
+export function changedPrices(lines: CartLine[], current: Map<string, { price: string }>) {
+  return lines.flatMap((line) => {
+    const product = current.get(line.productId);
+    return product && line.price !== undefined && compareDecimal(line.price, product.price) !== 0
+      ? [{ productId: line.productId, before: line.price, after: product.price }] : [];
+  });
+}
+/** Records the current prices as seen/confirmed by the customer. */
+export function confirmPrices(lines: CartLine[], current: Map<string, { price: string }>): CartLine[] {
+  return lines.map((line) => {
+    const product = current.get(line.productId);
+    return product ? { ...line, price: product.price } : line;
+  });
+}
 
 export function orderLabels(order: Pick<OrderDetail, 'status' | 'fulfillmentMethod' | 'fulfillmentStatus' | 'paymentMethod' | 'paymentStatus'>) {
   const fulfillment = order.fulfillmentStatus === 'HANDED_OVER' ? `HANDED_OVER_${order.fulfillmentMethod}` : order.fulfillmentStatus;

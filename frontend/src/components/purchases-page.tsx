@@ -99,7 +99,6 @@ export function PurchasesPage() {
       <OperationList<Purchase>
         path="/purchases"
         title={o.purchases}
-        description={o.purchaseDescription}
         createLabel={o.newPurchase}
         onCreate={() => {
           setError('');
@@ -115,7 +114,7 @@ export function PurchasesPage() {
             <th scope="row" className="operation-number">
               {p.displayCode}
             </th>
-            <td>{displayDate(p.orderedAt)}</td>
+            <td className="nowrap-cell">{displayDate(p.orderedAt)}</td>
             <td>{p.location?.name ?? a.noValue}</td>
             <td className="numeric-cell">{formatMoney(p.totalCost)}</td>
             <td>

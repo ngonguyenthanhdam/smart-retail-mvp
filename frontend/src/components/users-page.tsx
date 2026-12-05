@@ -25,7 +25,7 @@ import {
 
 const roles: UserRole[] = ['ADMIN', 'STORE_MANAGER', 'STAFF'];
 type FailureMessage = (error: unknown) => string;
-type DialogState = { kind: 'create' } | { kind: 'edit' | 'deactivate'; user: ManagedUser };
+type DialogState = { kind: 'create' } | { kind: 'edit'; user: ManagedUser };
 
 function UserForm({
   user,
@@ -234,6 +234,10 @@ function UserForm({
               {isSelf ? copy.ownHint : copy.storeHint}
             </p>
           )}
+          {/* OBS-04: sign-in refuses STAFF/MANAGER without a store; say so before saving. */}
+          {!isAdmin && stores !== null && !storeId && (
+            <p className="field-hint form-warning" role="status">{copy.noStoreWarning}</p>
+          )}
           {!isAdmin && stores?.length === 0 && (
             <p className="field-hint">{copy.noStores}</p>
           )}
@@ -309,67 +313,8 @@ function UserForm({
   );
 }
 
-function DeactivateUser({
-  user,
-  onClose,
-  onSaved,
-  failureMessage,
-}: {
-  user: ManagedUser;
-  onClose: () => void;
-  onSaved: (message: string) => void;
-  failureMessage: FailureMessage;
-}) {
-  const { copy, common } = usePageCopy();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function deactivate() {
-    setBusy(true);
-    setError('');
-    try {
-      await saveUser({ isActive: false }, user.id);
-      onSaved(copy.deactivated);
-    } catch (error: unknown) {
-      setError(failureMessage(error));
-      setBusy(false);
-    }
-  }
-  return (
-    <AdminDialog titleId="user-deactivate-title" busy={busy} onClose={onClose}>
-      <h2 id="user-deactivate-title">{copy.deactivateTitle}</h2>
-      <p className="admin-dialog-description">{copy.deactivateDescription(user.fullName)}</p>
-      {error && (
-        <p className="form-error" role="alert">
-          {<Feedback text={error} />}
-        </p>
-      )}
-      <div className="admin-form-actions">
-        <button
-          className="secondary-button"
-          type="button"
-          disabled={busy}
-          onClick={onClose}
-          autoFocus
-        >
-          {common.cancel}
-        </button>
-        <button
-          className="danger-button"
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            void deactivate();
-          }}
-        >
-          {busy ? common.saving : common.deactivate}
-        </button>
-      </div>
-    </AdminDialog>
-  );
-}
-
 export function UsersPage() {
-  const { vi, copy, common } = usePageCopy();
+  const { copy, common } = usePageCopy();
   const f = useFunctionalCopy();
   const { user: currentUser, retry, refresh: refreshAccount } = useAuth();
   const [query, setQuery] = useSessionState<UserQuery>('filters', {
@@ -442,19 +387,6 @@ export function UsersPage() {
       setBusyId(null);
     }
   }
-  async function activate(user: ManagedUser) {
-    setBusyId(user.id);
-    setError('');
-    setSuccess('');
-    try {
-      await saveUser({ isActive: true }, user.id);
-      saved(copy.activated);
-    } catch (error: unknown) {
-      setError(failureMessage(error));
-    } finally {
-      setBusyId(null);
-    }
-  }
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -471,9 +403,7 @@ export function UsersPage() {
     <div className="page-content">
       <div className="page-heading">
         <div>
-          <p className="eyebrow">{vi.shell.groups.operations}</p>
           <h1>{copy.title}</h1>
-          <p className="page-description">{copy.description}</p>
         </div>
         <button
           className="primary-button"
@@ -556,11 +486,10 @@ export function UsersPage() {
             role="region"
             aria-label={copy.listLabel}
           >
-            <table className="admin-table">
+            <table className="admin-table responsive-table users-table">
               <thead>
                 <tr>
                   <th scope="col">{copy.fullName}</th>
-                  <th scope="col">{copy.username}</th>
                   <th scope="col">{copy.email}</th>
                   <th scope="col">{copy.role}</th>
                   <th scope="col">{copy.store}</th>
@@ -571,26 +500,30 @@ export function UsersPage() {
               <tbody>
                 {data.items.map((user) => (
                   <tr key={user.id}>
-                    <th scope="row">{user.fullName}</th>
-                    <td>{user.username}</td>
-                    <td>{user.email}</td>
-                    <td>{copy.roles[user.role]}</td>
-                    <td>
+                    <th scope="row" data-label={copy.fullName}>
+                      <span className="cell-title">{user.fullName}</span>
+                      <span className="admin-cell-note" title={copy.username}>{user.username}</span>
+                    </th>
+                    <td className="email-cell" data-label={copy.email}>
+                      <span className="cell-clamp" title={user.email}>{user.email}</span>
+                    </td>
+                    <td className="nowrap-cell" data-label={copy.role}>{copy.roles[user.role]}</td>
+                    <td data-label={copy.store}>
                       {user.role === 'ADMIN'
                         ? copy.systemWide
                         : (user.location?.name ?? copy.unassignedStore)}
                     </td>
-                    <td>
+                    <td data-label={common.status}>
                       <span
                         className={`record-status ${user.isActive ? 'is-active' : 'is-inactive'}`}
                       >
                         {user.isActive ? common.active : common.inactive}
                       </span>
                     </td>
-                    <td>
+                    <td className="actions-cell" data-label={common.actions}>
                       <div className="admin-row-actions">
                         <button
-                          className="text-button"
+                          className="text-button table-action is-edit"
                           type="button"
                           disabled={busyId !== null}
                           aria-label={common.editRecord(user.fullName)}
@@ -600,30 +533,7 @@ export function UsersPage() {
                         >
                           {common.edit}
                         </button>
-                        <button
-                          className={`text-button${user.isActive ? ' text-danger' : ''}`}
-                          type="button"
-                          disabled={busyId !== null || user.id === currentUser?.id}
-                          title={user.id === currentUser?.id ? copy.ownHint : undefined}
-                          aria-label={
-                            user.isActive
-                              ? common.deactivateRecord(user.fullName)
-                              : common.activateRecord(user.fullName)
-                          }
-                          onClick={() => {
-                            if (user.isActive) {
-                              setSuccess('');
-                              setDialog({ kind: 'deactivate', user });
-                            } else void activate(user);
-                          }}
-                        >
-                          {busyId === user.id
-                            ? common.saving
-                            : user.isActive
-                              ? common.deactivate
-                              : common.activate}
-                        </button>
-                        {user.deletion && user.id !== currentUser?.id && <RecordAction name={user.fullName} deletion={user.deletion}
+                        {user.deletion && <RecordAction name={user.fullName} deletion={user.deletion}
                           path={`/users/${user.id}`} method="DELETE" onSaved={() => { setQuery({ ...query, page: 1 }); saved(f.recordDeleted); }} />}
                       </div>
                     </td>
@@ -657,23 +567,14 @@ export function UsersPage() {
           </div>
         )}
       </section>
-      {dialog?.kind === 'deactivate' ? (
-        <DeactivateUser
-          user={dialog.user}
+      {dialog && (
+        <UserForm
+          user={dialog.kind === 'edit' ? dialog.user : undefined}
+          ownId={currentUser?.id ?? ''}
           onClose={() => setDialog(null)}
           onSaved={saved}
           failureMessage={failureMessage}
         />
-      ) : (
-        dialog && (
-          <UserForm
-            user={dialog.kind === 'edit' ? dialog.user : undefined}
-            ownId={currentUser?.id ?? ''}
-            onClose={() => setDialog(null)}
-            onSaved={saved}
-            failureMessage={failureMessage}
-          />
-        )
       )}
     </div>
   );

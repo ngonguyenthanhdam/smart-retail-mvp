@@ -2,14 +2,19 @@
  * Deterministic reading of a customer's question. It decides which data the backend loads (never
  * the whole database) and lets basic questions be answered without Gemini.
  */
-export type Intent = 'ORDER' | 'BASKET' | 'PRODUCT' | 'HELP' | 'GREETING' | 'OTHER';
+export type Intent = 'ORDER' | 'BASKET' | 'PRODUCT' | 'SALE' | 'BEST' | 'INTERNAL' | 'HELP' | 'GREETING' | 'OTHER';
+/** Shopping need of a budget question (simple rules, no model). */
+export type Need = 'BREAKFAST' | 'LUNCH' | 'DINNER' | 'DRINK' | 'HOUSEHOLD' | 'FOOD';
 export type Reading = {
   intent: Intent;
+  need: Need | null;
   budget: number | null;
   maxPrice: number | null;
   keywords: string[];
   concept: 'DRINK' | null;
   substitute: boolean;
+  /** "Còn cái nào rẻ hơn không?": cheaper items like the product being discussed. */
+  cheaper: boolean;
   orderNumber: string | null;
   language: 'vi' | 'en';
 };
@@ -18,9 +23,9 @@ export const fold = (s: string) =>
   s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
 
 const STOP = new Set(`toi minh em anh chi ban co the mua gi nao nhung cac loai cho voi duoi tren khong ko k nhe a oi cua hang
-  san pham mat hang gia bao nhieu con het o dau dang nen va hay hoac la mot may it nhieu duoc can muon xem tim kiem giup nay do kia
+  san pham mat hang gia bao nhieu con het o dau dang nen va hay hoac la mot may it nhieu duoc can muon xem tim kiem giup nay do kia da
   dong nghin ngan vnd tien re dat hon nhat thay the vay sao roi chua nua thi khi tai ve tu den di lam gi ai khac nhau ban hang
-  khoang tam chi ngan sach dung du hien hom nay sang trua toi bua gia dinh nguoi an uong nhe
+  tam chi ngan sach dung du hien hom nay sang trua toi bua gia dinh nguoi an uong nhe
   what which where is are the a an do does you have sell sold price prices of in at store stores shop buy can i my for with under
   below any there how much available cost costs me some get need want please show find please item items product products`
   .split(/\s+/).filter(Boolean));
@@ -54,11 +59,25 @@ export function language(text: string, hint?: string): 'vi' | 'en' {
   return hint === 'en' ? 'en' : 'vi';
 }
 
-const ORDER = /(don hang|don cua toi|don toi|ma don|\bdh\d{6}|hang cua toi|giao (den|toi) dau|dang o dau|di den dau|toi dau roi|giai doan|xac nhan chua|duoc xac nhan|thanh toan (don )?chua|da thanh toan|tinh trang don|trang thai don|theo doi don|my order|order status|where is my|been confirmed|have i paid|did i pay|track)/;
+const ORDER = /(don hang|don cua toi|don toi|ma don|\bdh\d{6}|hang cua toi|giao (den|toi) dau|dang o dau|di den dau|toi dau roi|giai doan|xac nhan chua|duoc xac nhan|thanh toan (don )?chua|da thanh toan|tinh trang don|trang thai don|theo doi don|\b(nhung|cac|may) don\b|\bdon nao\b|\bdon (dang|da|chua)\b|dang giao|dang van chuyen|da giao chua|giao (hang )?chua|my order|order status|where is my|out for delivery|being delivered|been confirmed|have i paid|did i pay|track)/;
 const HELP = /(lam sao|lam the nao|cach (dat|mua|thanh toan|tim|nhan|huy|dung)|huong dan|nhu the nao|the nao de|how (do|can|to)|zalopay|thanh toan khi nhan|\bcod\b|nhan tai cua hang|giao hang (nhu the nao|ra sao|mat bao lau)|dang ky|dang nhap|tai khoan|phuong thuc thanh toan|payment method)/;
 const MAX_PRICE = /(duoi|khong qua|toi da|re hon|it hon|nho hon|thap hon|under|below|less than|cheaper than|<)\s*$/;
 const BUY = /(mua (duoc )?(gi|nhung gi|nhung san pham nao|nhung mon nao)|nen mua|goi y|tu van|de xuat|bua sang|bua trua|bua toi|an sang|gia dinh|ngan sach|di cho|combo|what can i buy|suggest|recommend|budget|breakfast|lunch|dinner|family)/;
 const DRINK = /(nuoc uong|do uong|thuc uong|giai khat|nuoc giai khat|drink|beverage)/;
+/** Back-office data a customer may never see, whatever the wording (checked before anything else). */
+export const INTERNAL = /(doanh thu|doanh so|loi nhuan|lai gop|lai lo|lo lai|gia von|gia nhap|chi phi|tien luong|luong nhan vien|nhan vien|nhan su|nguong ton|so luong ton|ton kho (bao nhieu|chinh xac|thuc te|noi bo)|con bao nhieu (cai|hop|chai|goi|kg|san pham|hang)|bao cao|thong ke|quan tri|admin|du lieu noi bo|khach hang khac|nguoi khac|don (hang )?cua (nguoi|khach)|revenue|profit|margin|cost price|purchase price|expense|salary|staff|employee|stock level|inventory level|how many (are )?(left|in stock)|other customer|sales report)/;
+/** Questions about the assistant itself: answered as conversation, never as a product search. */
+const SMALL_TALK = /^(ban (oi )?(la ai|ten (la )?gi|lam (duoc )?gi|giup (duoc )?gi|co the (lam|giup) (duoc )?gi|the nao|khoe khong|la (nguoi|robot|ai|may|chatbot))|who are you|what are you|what can you do|how are you|are you (a )?(bot|robot|human|ai))\b/;
+const SALE = /(giam gia|khuyen mai|dang giam|uu dai|sale off|\bsale\b|on sale|discount|promotion|deal)/;
+const BEST = /(ban chay|pho bien|mua nhieu nhat|nhieu nguoi mua|best ?sell|popular|top sell|hot nhat)/;
+const NEEDS: [Need, RegExp][] = [
+  ['BREAKFAST', /(bua sang|an sang|diem tam|breakfast)/],
+  ['LUNCH', /(bua trua|an trua|com trua|lunch)/],
+  ['DINNER', /(bua toi|an toi|com toi|bua com|nau com|nau an|dinner|family meal)/],
+  ['HOUSEHOLD', /(do dung|gia dung|sinh hoat|ve sinh|giat|rua chen|lau nha|household|cleaning)/],
+  ['DRINK', DRINK],
+  ['FOOD', /(thuc pham|do an|mon an|an vat|food|snack)/],
+];
 
 export function read(text: string, hint?: string): Reading {
   const t = fold(text);
@@ -72,29 +91,45 @@ export function read(text: string, hint?: string): Reading {
   }
   const orderNumber = text.toUpperCase().match(/\bDH\d{6}-[0-9A-F]{8}\b/)?.[0] ?? null;
   const concept = DRINK.test(t) ? 'DRINK' as const : null;
+  const need = NEEDS.find(([, re]) => re.test(t))?.[0] ?? null;
   const substitute = /(thay the|thay vi|tuong tu|substitut|alternative|instead)/.test(t);
-  const keywords = t.replace(/[^a-z0-9 ]/g, ' ').split(' ')
-    .filter((w) => w.length >= 2 && !STOP.has(w) && !/^\d/.test(w) && !/^(dh\d+)$/.test(w));
+  // "khoảng 50k" (about) and "nước khoáng" (mineral) fold to the same word; "cái nào/gì" is not a product.
+  const words = t.replace(/(?<!nuoc )\bkhoang\b/g, ' ').replace(/\bcai (nao|gi|khac|nay|kia|do)\b/g, ' $1');
+  const cheaper = /(re hon|gia thap hon|cheaper|lower price)/.test(t) && maxPrice === null;
+  const keywords = words.replace(/[^a-z0-9 ]/g, ' ').split(' ')
+    .filter((w) => w.length >= 2 && (!STOP.has(w) || (w === 'chua' && /\b(ca|sua|canh|me|dua) chua\b/.test(t))) && !/^\d/.test(w) && !/^(dh\d+)$/.test(w));
   let intent: Intent;
-  if (orderNumber || ORDER.test(t)) intent = 'ORDER';
+  if (INTERNAL.test(t)) intent = 'INTERNAL';
+  else if (orderNumber || ORDER.test(t)) intent = 'ORDER';
+  else if (SALE.test(t)) intent = 'SALE';
+  else if (BEST.test(t)) intent = 'BEST';
   else if (budget !== null && (BUY.test(t) || !keywords.length || /\b(co|voi|have|with)\b/.test(t))) intent = 'BASKET';
   else if (HELP.test(t)) intent = 'HELP';
-  else if (/^(xin chao|chao|hello|hi|hey|alo|cam on|thanks|thank you)\b/.test(t) && t.length <= 40) intent = 'GREETING';
-  else if (keywords.length || maxPrice !== null || concept || substitute || /(cua hang|store|con hang|het hang|gia)/.test(t)) intent = 'PRODUCT';
+  else if ((/^(xin chao|chao|hello|hi|hey|alo|cam on|thanks|thank you)\b/.test(t) && t.length <= 40) || SMALL_TALK.test(t)) intent = 'GREETING';
+  else if (keywords.length || maxPrice !== null || concept || substitute || cheaper || /(cua hang|store|con hang|het hang|gia)/.test(t)) intent = 'PRODUCT';
   else intent = 'OTHER';
-  return { intent, budget: intent === 'BASKET' ? budget : null, maxPrice, keywords, concept, substitute, orderNumber, language: lang };
+  return { intent, need, budget: intent === 'BASKET' ? budget : null, maxPrice, keywords, concept, substitute, cheaper, orderNumber, language: lang };
 }
+
+/** Wording of a follow-up about the product or basket discussed before (diacritics removed). */
+const FOLLOW_UP = /^(con|the con|vay|thi sao|con gi|con nua)\b|\b(con (hang|khong|ko|nua|cai|loai|mon|gi)|thi sao|o dau|bao nhieu|gia|re hon|dat hon|cai khac|loai khac|mon khac|cua hang khac|cho khac|chi nhanh khac|thay the|tuong tu|mua them|lay them|so luong|what about|how about|other stores?|cheaper|how much|instead|similar)\b/;
 
 /** A short follow-up ("còn cửa hàng khác thì sao?") keeps the topic of the previous question. */
 export function followUp(current: Reading, previous: Reading | null, text: string): Reading {
   if (!previous || fold(text).length > 70) return current;
-  if (current.intent === 'ORDER' || current.intent === 'HELP' || current.intent === 'GREETING') return current;
+  if (['ORDER', 'HELP', 'GREETING', 'INTERNAL', 'SALE', 'BEST'].includes(current.intent)) return current;
+  // "Có gì thay thế mặt hàng đã hết?" is about out-of-stock items in general, not the product discussed before.
+  if (current.substitute && !current.keywords.length && /\bhet\b/.test(fold(text))) return current;
   if (current.intent === 'BASKET' && previous.intent === 'BASKET' && !current.keywords.length)
     return { ...previous, budget: current.budget, language: current.language };
-  if ((current.intent === 'OTHER' || (current.intent === 'PRODUCT' && !current.keywords.length && !current.concept))
+  // A question without any product word continues the previous topic only when it reads like a follow-up
+  // ("còn cửa hàng khác?", "giá bao nhiêu?"); "bạn là ai?" or "cảm ơn" is a new topic, never the product asked before.
+  const continues = current.intent === 'PRODUCT' || FOLLOW_UP.test(fold(text));
+  if (continues && (current.intent === 'OTHER' || (current.intent === 'PRODUCT' && !current.keywords.length && !current.concept && current.maxPrice === null))
       && (previous.intent === 'PRODUCT' || previous.intent === 'BASKET')) {
+    // "rẻ hơn không?" after a basket keeps the basket; after a product it asks for cheaper similar products.
     return { ...previous, maxPrice: current.maxPrice ?? previous.maxPrice, substitute: current.substitute || previous.substitute, language: current.language,
-      budget: current.budget ?? previous.budget };
+      budget: current.budget ?? previous.budget, cheaper: current.cheaper && previous.intent === 'PRODUCT' };
   }
   if (current.intent === 'OTHER' && previous.intent === 'ORDER') return { ...current, intent: 'ORDER' };
   return current;

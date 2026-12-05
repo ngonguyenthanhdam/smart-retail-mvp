@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Header, HttpCode, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Patch, Post, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { Response } from 'express';
-import { AUTH_COOKIE, authCookieOptions } from './auth-cookie';
+import type { Request, Response } from 'express';
+import { AUTH_COOKIE, authCookieOptions, readAuthCookie } from './auth-cookie';
 import { CurrentUser, Public, Roles } from './auth.decorators';
 import { AuthService } from './auth.service';
 import { ROLE_CODES, type AuthenticatedUser } from './auth.types';
@@ -56,7 +56,8 @@ export class AuthController {
   @Post('logout')
   @HttpCode(204)
   @Header('Cache-Control', 'no-store')
-  logout(@Res({ passthrough: true }) response: Response): void {
+  async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<void> {
+    await this.auth.revoke(readAuthCookie(request.headers.cookie));
     response.clearCookie(
       AUTH_COOKIE,
       authCookieOptions(this.config.getOrThrow<boolean>('AUTH_COOKIE_SECURE')),
@@ -84,5 +85,12 @@ export class AuthController {
   @Header('Cache-Control', 'no-store')
   me(@CurrentUser() user: AuthenticatedUser): AuthenticatedUser {
     return user;
+  }
+
+  @Roles('CUSTOMER')
+  @Patch('me')
+  @Header('Cache-Control', 'no-store')
+  updateMe(@CurrentUser() user: AuthenticatedUser, @Body() body: unknown): Promise<AuthenticatedUser> {
+    return this.auth.updateProfile(user, body);
   }
 }

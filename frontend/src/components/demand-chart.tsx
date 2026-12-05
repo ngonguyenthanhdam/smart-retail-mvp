@@ -6,6 +6,7 @@ import type { ForecastDetail } from '@/lib/forecasts';
 import { formatForecastDailyQuantity, isForecastValue } from '@/lib/forecast-format';
 import { useFormatters } from '@/i18n/formatters';
 import type { DisplayUnit } from '@/lib/format';
+import { displayReportDate } from './dashboard/types';
 
 export function DemandChart({
   series,
@@ -45,7 +46,8 @@ export function DemandChart({
     all.length === 1
       ? (left + right) / 2
       : left + (index * (right - left)) / Math.max(1, all.length - 1);
-  const y = (value: number) => 190 - (value * 155) / max;
+  // Plot area 35–220 px (taller than before); values are drawn exactly, never smoothed.
+  const y = (value: number) => 220 - (value * 185) / max;
   const path = (rows: typeof all, offset = 0) => {
     let connected = false;
     return rows
@@ -63,6 +65,19 @@ export function DemandChart({
   const activeIndex = Math.max(0, Math.min(selected ?? historical.length, all.length - 1));
   const active = all[activeIndex];
   const activeKind = activeIndex < historical.length ? t.sold : t.expected;
+  // Boundary between recorded history and the forecast (exists only when both are present).
+  const boundary =
+    historical.length && series.daily.length ? (x(historical.length - 1) + x(historical.length)) / 2 : null;
+  const tickCount = Math.min(all.length, width < 480 ? 3 : 5);
+  const ticks = [
+    ...new Set(
+      Array.from({ length: tickCount }, (_, i) =>
+        tickCount === 1 ? 0 : Math.round((i * (all.length - 1)) / (tickCount - 1)),
+      ),
+    ),
+  ];
+  const shortDate = (value: string) => displayReportDate(value.slice(0, 10)).slice(0, 5);
+  const displayDate = (value: string) => displayReportDate(value.slice(0, 10));
   return (
     <div className="demand-chart">
       <div className="chart-legend">
@@ -81,13 +96,13 @@ export function DemandChart({
       <div className="demand-chart-readout">
         <output htmlFor={sliderId}>
           {active
-            ? `${active.date} · ${activeKind}: ${displayQuantity(active.quantity)}`
+            ? `${displayDate(active.date)} · ${activeKind}: ${displayQuantity(active.quantity)}`
             : t.noDataPointsYet}
         </output>
       </div>
       <div ref={container} className="demand-chart-canvas">
         <svg
-          viewBox={`0 0 ${width} 225`}
+          viewBox={`0 0 ${width} 260`}
           role="img"
           aria-label={dynamic.dailyHistory(name)}
           onPointerMove={(event) => {
@@ -108,52 +123,67 @@ export function DemandChart({
             {t.salesQuantityFor} {name}
           </title>
           <desc>{t.solidLineSoldDashedLineExpectedDetailed}</desc>
-          {[0, 0.5, 1].map((ratio) => (
+          {[0, 0.25, 0.5, 0.75, 1].map((ratio) => (
             <g key={ratio}>
               <line
                 x1={left}
                 x2={right}
                 y1={y(max * ratio)}
                 y2={y(max * ratio)}
-                stroke="var(--ds-border)"
+                stroke={ratio === 0 ? 'var(--ds-control-border)' : 'var(--ds-border)'}
               />
               <text x={left - 8} y={y(max * ratio) + 4} textAnchor="end">
                 {formatForecastDailyQuantity(max * ratio)}
               </text>
             </g>
           ))}
-          <path d={path(historical)} fill="none" stroke="var(--ds-primary)" strokeWidth="2.5" />
+          {boundary !== null && (
+            <g className="demand-chart-boundary">
+              <line x1={boundary} x2={boundary} y1="30" y2="220" />
+              <text x={boundary + 6} y="28">
+                {t.expected}
+              </text>
+            </g>
+          )}
+          <path d={path(historical)} fill="none" stroke="var(--rs-green-700)" strokeWidth="2.75" strokeLinejoin="round" />
           <path
             d={path(series.daily, historical.length)}
             fill="none"
             stroke="var(--ds-warning)"
-            strokeWidth="2.5"
-            strokeDasharray="5 4"
+            strokeWidth="2.75"
+            strokeDasharray="7 5"
+            strokeLinejoin="round"
           />
           {active && isForecastValue(active.quantity) && (
             <g>
               <line
                 x1={x(activeIndex)}
                 x2={x(activeIndex)}
-                y1="25"
-                y2="190"
+                y1="30"
+                y2="220"
                 stroke="var(--ds-control-border)"
                 strokeDasharray="3 4"
               />
               <circle
                 cx={x(activeIndex)}
                 cy={y(active.quantity)}
-                r="4"
-                fill={activeIndex < historical.length ? 'var(--ds-primary)' : 'var(--ds-warning)'}
+                r="5"
+                stroke="var(--ds-surface)"
+                strokeWidth="2"
+                fill={activeIndex < historical.length ? 'var(--rs-green-700)' : 'var(--ds-warning)'}
               />
             </g>
           )}
-          <text x={left} y="216">
-            {all[0]?.date.slice(5)}
-          </text>
-          <text x={right} y="216" textAnchor="end">
-            {all.at(-1)?.date.slice(5)}
-          </text>
+          {ticks.map((index, i) => (
+            <text
+              key={index}
+              x={x(index)}
+              y="248"
+              textAnchor={ticks.length === 1 ? 'middle' : i === 0 ? 'start' : i === ticks.length - 1 ? 'end' : 'middle'}
+            >
+              {shortDate(all[index].date)}
+            </text>
+          ))}
         </svg>
       </div>
       {all.length > 1 && (
@@ -170,7 +200,7 @@ export function DemandChart({
             value={activeIndex}
             aria-valuetext={
               active
-                ? `${active.date} · ${activeKind}: ${displayQuantity(active.quantity)}`
+                ? `${displayDate(active.date)} · ${activeKind}: ${displayQuantity(active.quantity)}`
                 : undefined
             }
             onChange={(event) => setSelected(Number(event.target.value))}

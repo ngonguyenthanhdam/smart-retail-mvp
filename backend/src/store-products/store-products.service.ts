@@ -18,6 +18,7 @@ import { confirmLoss, storePriceRisk } from '../common/price-risk';
 import { assertThresholdPair } from '../replenishment/replenishment-rules';
 import { evaluateStock } from '../replenishment/evaluate-stock';
 import { audit } from '../common/audit';
+import { effectivePrices } from '../promotions/effective-price';
 
 /**
  * A store/product configuration is only removed when it is pure configuration: no stock, lots,
@@ -87,6 +88,27 @@ function parse(input: unknown, partial: boolean) {
     ...(body.isActive !== undefined ? { isActive: booleanValue(body.isActive) } : {}),
   };
 }
+/** Adds the effective price (regular or a lower promotion in effect) used by POS and checkout. */
+async function withEffectivePrices<T extends { locationId: string | null; productId: string | null; sellingPrice: Prisma.Decimal }>(
+  tx: Prisma.TransactionClient, rows: T[],
+) {
+  const now = new Date();
+  const byStore = new Map<string, string[]>();
+  for (const row of rows) if (row.locationId && row.productId)
+    byStore.set(row.locationId, [...(byStore.get(row.locationId) ?? []), row.productId]);
+  const prices = new Map<string, Awaited<ReturnType<typeof effectivePrices>>>();
+  for (const [locationId, ids] of byStore) prices.set(locationId, await effectivePrices(tx, locationId, ids, now));
+  return rows.map((row) => {
+    const price = row.locationId && row.productId ? prices.get(row.locationId)?.get(row.productId) : undefined;
+    const promoted = price?.promotionId && price.effective.lessThan(row.sellingPrice);
+    return {
+      ...row,
+      effectivePrice: (promoted ? price.effective : row.sellingPrice).toString(),
+      promotion: promoted ? { promoPrice: price.effective.toString(), endsAt: price.promotionEndsAt } : null,
+    };
+  });
+}
+
 @Injectable()
 export class StoreProductsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -118,7 +140,7 @@ export class StoreProductsService {
     };
     return this.prisma.$transaction(
       async (tx) => {
-        const items = await tx.storeProduct.findMany({
+        const rows = await tx.storeProduct.findMany({
           where,
           select: selection(canSeeCost(user.role)),
           orderBy: [{ product: { sku: 'asc' } }, { id: 'asc' }],
@@ -126,6 +148,7 @@ export class StoreProductsService {
           take: pageSize,
         });
         const total = await tx.storeProduct.count({ where });
+        const items = await withEffectivePrices(tx, rows);
         if (user.role !== 'ADMIN') return { items, total, page, pageSize };
         const history = await configurationHistory(tx, items);
         return {

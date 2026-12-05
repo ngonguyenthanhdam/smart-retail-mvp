@@ -1,0 +1,277 @@
+/*
+ * Sign-in and sign-up pages: split layout (brand panel + form panel).
+ * Scoped to .auth-split so other auth screens (forgot/reset password, loading states) are unchanged.
+ * Colors come from the RetailSense design tokens (green-900 brand, green-700 primary, accent-soft).
+ */
+.retail-ui .auth-screen.auth-split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1fr);
+  align-items: stretch;
+  justify-content: stretch;
+  min-height: 100dvh;
+  padding: 0;
+  background: var(--ds-surface, #fff);
+}
+
+/* Brand panel */
+.retail-ui .auth-split .auth-brand-panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--rs-space-10) clamp(var(--rs-space-8), 5vw, 72px);
+  color: #fff;
+  background: var(--rs-green-900);
+}
+.retail-ui .auth-split .auth-brand-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rs-space-8);
+  width: min(460px, 100%);
+}
+.retail-ui .auth-split .auth-brand-logo {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: var(--rs-space-3);
+}
+.retail-ui .auth-split .auth-brand-logo .brand-mark {
+  background: var(--rs-green-200);
+  border-radius: var(--rs-radius-md);
+}
+.retail-ui .auth-split .auth-brand-logo .brand-mark span { background: var(--rs-green-900); }
+.retail-ui .auth-split .auth-brand-logo .brand-name {
+  color: #fff;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.retail-ui .auth-split .auth-brand-copy { display: flex; flex-direction: column; gap: var(--rs-space-3); }
+.retail-ui .auth-split .auth-brand-title {
+  margin: 0;
+  color: #fff;
+  font-size: clamp(28px, 2.6vw, 36px);
+  font-weight: 700;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+.retail-ui .auth-split .auth-brand-intro {
+  margin: 0;
+  color: #cfe6da;
+  font-size: 16px;
+  line-height: 1.6;
+}
+.retail-ui .auth-split .auth-illustration svg { display: block; width: 100%; height: auto; }
+.retail-ui .auth-split .ill-card { fill: #ffffff14; stroke: #ffffff26; }
+.retail-ui .auth-split .ill-tile { fill: #ffffff12; }
+.retail-ui .auth-split .ill-muted { fill: #ffffff3d; }
+.retail-ui .auth-split .ill-strong { fill: #ffffffcc; }
+.retail-ui .auth-split .ill-accent { fill: var(--rs-green-200); }
+.retail-ui .auth-split .ill-bar { fill: #ffffff40; }
+.retail-ui .auth-split .ill-line { fill: none; stroke: var(--rs-green-200); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.retail-ui .auth-split .ill-dot { fill: #fff; stroke: var(--rs-green-200); stroke-width: 3; }
+.retail-ui .auth-split .auth-brand-features {
+  display: grid;
+  gap: var(--rs-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.retail-ui .auth-split .auth-brand-features li { display: flex; gap: var(--rs-space-3); align-items: flex-start; }
+.retail-ui .auth-split .auth-brand-features li > span:last-child { display: flex; flex-direction: column; gap: 2px; }
+.retail-ui .auth-split .auth-brand-features strong { color: #fff; font-size: 15px; font-weight: 700; }
+.retail-ui .auth-split .auth-brand-features li > span:last-child > span { color: #cfe6da; font-size: 14px; line-height: 1.5; }
+.retail-ui .auth-split .auth-feature-icon {
+  display: inline-flex;
+  flex: 0 0 36px;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  color: var(--rs-green-200);
+  background: #ffffff14;
+  border-radius: var(--rs-radius-md);
+}
+
+/* Form panel */
+.retail-ui .auth-split .auth-form-panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 88px clamp(var(--rs-space-6), 5vw, 72px) var(--rs-space-10);
+  background: var(--ds-surface, #fff);
+}
+.retail-ui .auth-split .login-container { width: min(420px, 100%); }
+.retail-ui .auth-split .login-card {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.retail-ui .auth-split .login-card h1 {
+  margin: 0 0 var(--rs-space-6);
+  color: var(--ds-text);
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.retail-ui .auth-split .login-card h1 + .login-description { margin: calc(-1 * var(--rs-space-4)) 0 var(--rs-space-6); color: var(--ds-muted); font-size: 15px; line-height: 1.6; }
+.retail-ui .auth-split .login-form { gap: var(--rs-space-5); }
+.retail-ui .auth-split .form-field { gap: var(--rs-space-2); }
+.retail-ui .auth-split .form-field label { font-size: 14px; font-weight: 600; }
+.retail-ui .auth-split .form-field input {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 var(--rs-space-4);
+  border: 1px solid var(--ds-border-strong, #b9c8c0);
+  border-radius: var(--rs-radius-md);
+  background: #fff;
+  font-size: 16px;
+}
+.retail-ui .auth-split .form-field input:focus-visible {
+  border-color: var(--rs-green-700);
+  outline: 3px solid var(--rs-green-100);
+  outline-offset: 0;
+}
+.retail-ui .auth-split .form-field input[aria-invalid='true'] { border-color: var(--ds-danger); }
+.retail-ui .auth-split .forgot-link { margin-top: 2px; font-size: 14px; font-weight: 600; }
+
+/* Password field with show/hide */
+.retail-ui .auth-split .password-input { position: relative; }
+.retail-ui .auth-split .password-input input { padding-right: 52px; }
+.retail-ui .auth-split .password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  color: var(--ds-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--rs-radius-sm);
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+.retail-ui .auth-split .password-toggle:hover:not(:disabled) { color: var(--rs-green-800); background: var(--rs-green-100); }
+.retail-ui .auth-split .password-toggle:focus-visible { outline: 3px solid var(--ds-focus); outline-offset: 0; }
+
+/* Primary action */
+.retail-ui .auth-split .sign-in-button {
+  width: 100%;
+  min-height: 48px;
+  margin-top: var(--rs-space-1);
+  color: #fff;
+  background: var(--rs-green-700);
+  border-color: var(--rs-green-700);
+  font-size: 16px;
+  font-weight: 700;
+}
+.retail-ui .auth-split .sign-in-button:hover:not(:disabled) { background: var(--rs-green-800); border-color: var(--rs-green-800); }
+
+/* Create account / sign in + shop */
+.retail-ui .auth-split .auth-alternatives {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rs-space-4);
+  margin-top: var(--rs-space-6);
+}
+.retail-ui .auth-split .auth-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--rs-space-3);
+  margin: 0;
+  color: var(--ds-muted);
+  font-size: 14px;
+}
+.retail-ui .auth-split .auth-divider::before,
+.retail-ui .auth-split .auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--ds-border, #dfe7e2);
+}
+.retail-ui .auth-split .auth-outline-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  color: var(--rs-green-800);
+  background: #fff;
+  border: 1.5px solid var(--rs-green-700);
+  border-radius: var(--rs-radius-md);
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: none;
+}
+.retail-ui .auth-split .auth-outline-button:hover { background: var(--rs-green-100); }
+.retail-ui .auth-split .auth-shop-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--rs-space-3);
+  padding: var(--rs-space-4);
+  background: var(--rs-accent-soft);
+  border: 1px solid var(--rs-green-200);
+  border-radius: var(--rs-radius-lg);
+}
+.retail-ui .auth-split .auth-shop-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  color: var(--rs-green-800);
+  background: #fff;
+  border-radius: var(--rs-radius-md);
+}
+.retail-ui .auth-split .auth-shop-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.retail-ui .auth-split .auth-shop-copy strong { color: var(--ds-text); font-size: 15px; font-weight: 700; }
+.retail-ui .auth-split .auth-shop-copy span { color: var(--ds-muted); font-size: 13px; line-height: 1.45; }
+.retail-ui .auth-split .auth-shop-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 var(--rs-space-4);
+  color: #fff;
+  background: var(--rs-green-700);
+  border-radius: var(--rs-radius-md);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.retail-ui .auth-split .auth-shop-button:hover { background: var(--rs-green-800); }
+.retail-ui .auth-split :is(.auth-outline-button, .auth-shop-button):focus-visible { outline: 3px solid var(--ds-focus); outline-offset: 2px; }
+
+/* Tablet: narrower brand panel, shorter copy */
+@media (max-width: 1100px) {
+  .retail-ui .auth-screen.auth-split { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); }
+  .retail-ui .auth-split .auth-brand-features li > span:last-child > span { display: none; }
+  .retail-ui .auth-split .auth-brand-features li { align-items: center; }
+}
+
+/* Phones and small tablets: one column, brand panel becomes a compact header */
+@media (max-width: 860px) {
+  .retail-ui .auth-screen.auth-split { display: flex; flex-direction: column; }
+  .retail-ui .auth-split .auth-brand-panel {
+    justify-content: flex-start;
+    padding: var(--rs-space-5) var(--rs-space-5) var(--rs-space-6);
+  }
+  .retail-ui .auth-split .auth-brand-inner { gap: var(--rs-space-3); width: 100%; padding-right: 128px; }
+  .retail-ui .auth-split :is(.auth-illustration, .auth-brand-features, .auth-brand-intro) { display: none; }
+  .retail-ui .auth-split .auth-brand-logo .brand-name { font-size: 22px; }
+  .retail-ui .auth-split .auth-brand-title { font-size: 16px; font-weight: 600; color: #cfe6da; }
+  .retail-ui .auth-split .auth-form-panel { align-items: flex-start; padding: var(--rs-space-8) var(--rs-space-5) var(--rs-space-10); }
+  .retail-ui .auth-split .login-container { width: min(480px, 100%); margin: 0 auto; }
+  .retail-ui .auth-split .login-card h1 { font-size: 28px; }
+}
+@media (max-width: 420px) {
+  .retail-ui .auth-split .auth-brand-inner { padding-right: 112px; }
+  .retail-ui .auth-split .auth-shop-card { grid-template-columns: auto minmax(0, 1fr); }
+  .retail-ui .auth-split .auth-shop-button { grid-column: 1 / -1; width: 100%; }
+}

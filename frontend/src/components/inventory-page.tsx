@@ -1,14 +1,12 @@
 'use client';
-import { useFunctionalCopy } from '@/i18n/functional';
 import { useSessionState } from '@/lib/use-session-state';
 import { ProductImage } from './product-image';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback } from '@/i18n/feedback';
 import { useMessages } from '@/i18n/provider';
 import { FilterPanel } from './filter-panel';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/components/auth-provider';
-import { InventoryLotsDialog } from '@/components/inventory-lots-dialog';
 import { apiRequest } from '@/lib/api';
 import {
   catalogError,
@@ -16,6 +14,7 @@ import {
   type InventoryPage as InventoryData,
   type InventoryRow,
   type Product,
+  type Unit,
 } from '@/lib/catalog';
 import type { Location } from '@/lib/locations';
 
@@ -24,7 +23,7 @@ import { stockTone } from '@/lib/presentation-status';
 import { useStockStatusCopy } from '@/i18n/stock-status';
 import { formatMoney, formatQuantity } from '@/lib/format';
 
-function StockQuantity({ row }: { row: InventoryRow }) {
+function StockQuantity({ row, unit }: { row: InventoryRow; unit: Unit | string | null }) {
   const { formatQuantityWithUnit } = useFormatters();
   const { s } = usePageCopy();
   const tone = stockTone(row.currentQuantity, row.lowStock, row.minStockLevel !== null);
@@ -41,12 +40,11 @@ function StockQuantity({ row }: { row: InventoryRow }) {
             : s.stockPhysical;
   return (
     <StatusValue tone={tone} label={label}>
-      {formatQuantityWithUnit(row.currentQuantity, row.baseUnitCode)}
+      {formatQuantityWithUnit(row.currentQuantity, unit)}
     </StatusValue>
   );
 }
 export function InventoryPage() {
-  const f = useFunctionalCopy();
   const { formatQuantityWithUnit } = useFormatters();
   const { c, a, i, s } = usePageCopy();
   const k = useStockStatusCopy();
@@ -65,7 +63,6 @@ export function InventoryPage() {
     null,
   );
   const [error, setError] = useState('');
-  const [selected, setSelected] = useState<InventoryRow | null>(null);
   useEffect(() => {
     const abort = new AbortController();
     Promise.all([
@@ -94,13 +91,21 @@ export function InventoryPage() {
     return () => abort.abort();
   }, [query, admin, revision]);
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / 20));
+  // Display only: the product's own unit name/symbol ("88 lon") when it matches the row's unit
+  // code; quantities are never converted.
+  const units = useMemo(
+    () => new Map((options?.products ?? []).map((product) => [product.id, product.baseUnit])),
+    [options],
+  );
+  const unitFor = (row: InventoryRow) => {
+    const unit = units.get(row.productId);
+    return unit && unit.code === row.baseUnitCode ? unit : row.baseUnitCode;
+  };
   return (
     <div className="page-content">
-      <p className="field-hint">{f.inventoryRetention}</p>
       <div className="page-heading">
         <div>
           <h1>{i.title}</h1>
-          <p className="page-description">{i.description}</p>
         </div>
       </div>
       {error && (
@@ -144,7 +149,7 @@ export function InventoryPage() {
                   <option value="">{i.allLocations}</option>
                   {options?.locations.map((row) => (
                     <option key={row.id} value={row.id}>
-                      {row.code} · {row.name}
+                      {row.name}
                     </option>
                   ))}
                 </select>
@@ -158,7 +163,7 @@ export function InventoryPage() {
                 <option value="">{i.allProducts}</option>
                 {options?.products.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.sku} · {p.name}
+                    {p.name}
                   </option>
                 ))}
               </select>
@@ -212,62 +217,51 @@ export function InventoryPage() {
             </dl>
             <p className="table-scroll-hint">{s.tableHint}</p>
             <div className="admin-table-scroll" tabIndex={0} role="region" aria-label={i.title}>
-              <table className="admin-table">
+              <table className="admin-table responsive-table inventory-table">
                 <thead>
                   <tr>
-                    <th>{c.product}</th>
-                    <th>{i.location}</th>
-                    <th className="numeric-cell">{i.quantity}</th>
-                    <th className="numeric-cell">{c.sellingPrice}</th>
-                    <th className="numeric-cell">{c.safetyStock}</th>
-                    <th className="numeric-cell">{c.minStock}</th>
-                    <th className="numeric-cell">{k.blocked}</th>
-                    <th>{a.actions}</th>
+                    <th scope="col">{c.product}</th>
+                    <th scope="col">{i.location}</th>
+                    <th scope="col" className="numeric-cell">{i.quantity}</th>
+                    <th scope="col" className="numeric-cell">{c.sellingPrice}</th>
+                    <th scope="col" className="numeric-cell">{c.safetyStock}</th>
+                    <th scope="col" className="numeric-cell">{c.minStock}</th>
+                    <th scope="col" className="numeric-cell">{k.blocked}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {data.items.map((row) => (
                     <tr key={`${row.locationId}-${row.productId}`}>
-                      <th scope="row">
+                      <th scope="row" data-label={c.product}>
                         <div className="product-cell">
                           <ProductImage name={row.productName} imagePath={row.imagePath} imageKey={row.imageKey} />
-                          <span>{row.productName}<span className="admin-cell-note">{row.sku}</span>
-                          {row.locationType === 'STORE' && row.isActive === false && <span className="record-status is-inactive">{c.productInactive}</span>}</span>
+                          <span>
+                            <span className="cell-title">{row.productName}</span>
+                            {row.locationType === 'STORE' && row.isActive === false && <span className="record-status is-inactive">{c.productInactive}</span>}
+                          </span>
                         </div>
                       </th>
-                      <td>
-                        {row.locationName}
-                        <span className="admin-cell-note">{row.locationCode}</span>
+                      <td data-label={i.location}>{row.locationName}</td>
+                      <td className="numeric-cell stock-cell" data-label={i.quantity}>
+                        <StockQuantity row={row} unit={unitFor(row)} />
                       </td>
-                      <td className="numeric-cell">
-                        <StockQuantity row={row} />
-                      </td>
-                      <td className="numeric-cell">
+                      <td className="numeric-cell" data-label={c.sellingPrice}>
                         {row.sellingPrice === null ? a.noValue : formatMoney(row.sellingPrice)}
                       </td>
-                      <td className="numeric-cell">
+                      <td className="numeric-cell" data-label={c.safetyStock}>
                         {row.safetyStock === null
                           ? a.noValue
-                          : formatQuantityWithUnit(row.safetyStock, row.baseUnitCode)}
+                          : formatQuantityWithUnit(row.safetyStock, unitFor(row))}
                       </td>
-                      <td className="numeric-cell">
+                      <td className="numeric-cell" data-label={c.minStock}>
                         {row.minStockLevel === null
                           ? a.noValue
-                          : formatQuantityWithUnit(row.minStockLevel, row.baseUnitCode)}
+                          : formatQuantityWithUnit(row.minStockLevel, unitFor(row))}
                       </td>
-                      <td className="numeric-cell">
+                      <td className="numeric-cell" data-label={k.blocked}>
                         {Number(row.blockedQuantity) > 0
-                          ? <StatusBadge tone="warning">{formatQuantityWithUnit(row.blockedQuantity, row.baseUnitCode)}</StatusBadge>
+                          ? <StatusBadge tone="warning">{formatQuantityWithUnit(row.blockedQuantity, unitFor(row))}</StatusBadge>
                           : a.noValue}
-                      </td>
-                      <td>
-                        <button
-                          className="text-button"
-                          aria-label={`${i.lots}: ${row.productName} · ${row.locationName}`}
-                          onClick={() => setSelected(row)}
-                        >
-                          {i.lots}
-                        </button>
                       </td>
                     </tr>
                   ))}
@@ -308,7 +302,6 @@ export function InventoryPage() {
         {s.stockLegend} {i.physicalHint}
       </p>
       {data && <p className="field-hint">{k.blockedHint}</p>}
-      {selected && <InventoryLotsDialog row={selected} onClose={() => setSelected(null)} />}
     </div>
   );
 }

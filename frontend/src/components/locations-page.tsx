@@ -25,7 +25,7 @@ import {
 
 const initialQuery: LocationQuery = { search: '', type: '', status: 'all', page: 1, pageSize: 20 };
 
-type DialogState = { kind: 'create' } | { kind: 'edit' | 'deactivate'; location: Location };
+type DialogState = { kind: 'create' } | { kind: 'edit'; location: Location };
 
 function LocationForm({
   location,
@@ -224,69 +224,8 @@ function LocationForm({
   );
 }
 
-function DeactivateLocation({
-  location,
-  onClose,
-  onSaved,
-  failureMessage,
-}: {
-  location: Location;
-  onClose: () => void;
-  onSaved: (message: string) => void;
-  failureMessage: (error: unknown) => string;
-}) {
-  const { copy, common } = usePageCopy();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  async function deactivate() {
-    setBusy(true);
-    setError('');
-    try {
-      await saveLocation({ isActive: false }, location.id);
-      onSaved(copy.deactivated);
-    } catch (error: unknown) {
-      setError(failureMessage(error));
-      setBusy(false);
-    }
-  }
-
-  return (
-    <AdminDialog titleId="deactivate-dialog-title" busy={busy} onClose={onClose}>
-      <h2 id="deactivate-dialog-title">{copy.deactivateTitle}</h2>
-      <p className="admin-dialog-description">{copy.deactivateDescription(location.name)}</p>
-      {error && (
-        <p className="form-error" role="alert">
-          {<Feedback text={error} />}
-        </p>
-      )}
-      <div className="admin-form-actions">
-        <button
-          type="button"
-          className="secondary-button"
-          disabled={busy}
-          onClick={onClose}
-          autoFocus
-        >
-          {common.cancel}
-        </button>
-        <button
-          type="button"
-          className="danger-button"
-          disabled={busy}
-          onClick={() => {
-            void deactivate();
-          }}
-        >
-          {busy ? common.saving : common.deactivate}
-        </button>
-      </div>
-    </AdminDialog>
-  );
-}
-
 export function LocationsPage() {
-  const { vi, copy, common } = usePageCopy();
+  const { copy, common } = usePageCopy();
   const f = useFunctionalCopy();
   const { retry } = useAuth();
   const [query, setQuery] = useSessionState<LocationQuery>('filters', initialQuery);
@@ -371,29 +310,13 @@ export function LocationsPage() {
     }
   }
 
-  async function activate(location: Location) {
-    setBusyId(location.id);
-    setError('');
-    setSuccess('');
-    try {
-      await saveLocation({ isActive: true }, location.id);
-      saved(copy.activated);
-    } catch (error: unknown) {
-      setError(failureMessage(error));
-    } finally {
-      setBusyId(null);
-    }
-  }
-
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / query.pageSize));
 
   return (
     <div className="page-content">
       <div className="page-heading">
         <div>
-          <p className="eyebrow">{vi.shell.groups.operations}</p>
           <h1>{copy.title}</h1>
-          <p className="page-description">{copy.description}</p>
         </div>
         <button
           type="button"
@@ -476,10 +399,9 @@ export function LocationsPage() {
             role="region"
             aria-label={copy.listLabel}
           >
-            <table className="admin-table">
+            <table className="admin-table responsive-table locations-table">
               <thead>
                 <tr>
-                  <th scope="col">{copy.code}</th>
                   <th scope="col">{copy.name}</th>
                   <th scope="col">{copy.type}</th>
                   <th scope="col">{copy.city}</th>
@@ -490,27 +412,28 @@ export function LocationsPage() {
               <tbody>
                 {data.items.map((location) => (
                   <tr key={location.id}>
-                    <td className="admin-code">{location.code}</td>
-                    <th scope="row">
-                      {location.name}
-                      <span className="admin-cell-note">
-                        {[location.address, location.district].filter(Boolean).join(', ')}
-                      </span>
+                    <th scope="row" data-label={copy.name}>
+                      <span className="cell-title">{location.name}</span>
+                      {(location.address || location.district) && (
+                        <span className="admin-cell-note">
+                          {[location.address, location.district].filter(Boolean).join(', ')}
+                        </span>
+                      )}
                     </th>
-                    <td>{copy.types[location.locationType]}</td>
-                    <td>{location.city || common.noValue}</td>
-                    <td>
+                    <td className="nowrap-cell" data-label={copy.type}>{copy.types[location.locationType]}</td>
+                    <td data-label={copy.city}>{location.city || common.noValue}</td>
+                    <td data-label={common.status}>
                       <span
                         className={`record-status ${location.isActive ? 'is-active' : 'is-inactive'}`}
                       >
                         {location.isActive ? common.active : common.inactive}
                       </span>
                     </td>
-                    <td>
+                    <td className="actions-cell" data-label={common.actions}>
                       <div className="admin-row-actions">
                         <button
                           type="button"
-                          className="text-button"
+                          className="text-button table-action is-edit"
                           disabled={busyId !== null}
                           aria-label={common.editRecord(location.name)}
                           onClick={() => {
@@ -518,28 +441,6 @@ export function LocationsPage() {
                           }}
                         >
                           {common.edit}
-                        </button>
-                        <button
-                          type="button"
-                          className={`text-button${location.isActive ? ' text-danger' : ''}`}
-                          disabled={busyId !== null}
-                          aria-label={
-                            location.isActive
-                              ? common.deactivateRecord(location.name)
-                              : common.activateRecord(location.name)
-                          }
-                          onClick={() => {
-                            if (location.isActive) {
-                              setSuccess('');
-                              setDialog({ kind: 'deactivate', location });
-                            } else void activate(location);
-                          }}
-                        >
-                          {busyId === location.id
-                            ? common.saving
-                            : location.isActive
-                              ? common.deactivate
-                              : common.activate}
                         </button>
                         {location.deletion && <RecordAction name={location.name} deletion={location.deletion}
                           path={`/locations/${location.id}`} method="DELETE" onSaved={() => { setQuery({ ...query, page: 1 }); saved(f.recordDeleted); }} />}
@@ -576,22 +477,13 @@ export function LocationsPage() {
         )}
       </section>
 
-      {dialog?.kind === 'deactivate' ? (
-        <DeactivateLocation
-          location={dialog.location}
+      {dialog && (
+        <LocationForm
+          location={dialog.kind === 'edit' ? dialog.location : undefined}
           onClose={() => setDialog(null)}
           onSaved={saved}
           failureMessage={failureMessage}
         />
-      ) : (
-        dialog && (
-          <LocationForm
-            location={dialog.kind === 'edit' ? dialog.location : undefined}
-            onClose={() => setDialog(null)}
-            onSaved={saved}
-            failureMessage={failureMessage}
-          />
-        )
       )}
     </div>
   );

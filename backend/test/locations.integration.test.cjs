@@ -315,7 +315,8 @@ test('Location administration and store access boundaries', { timeout: 90_000 },
   await t.test(
     'Duplicate codes, including a soft-deleted record code, return 409 without overwriting data',
     async () => {
-      for (const code of [storeA.code, deletedStore.code]) {
+      // OBS-03: a code differing only by letter case is the same code.
+      for (const code of [storeA.code, deletedStore.code, storeA.code.toUpperCase()]) {
         const { response } = await createLocation(validLocation({ code }));
         assert.equal(response.status, 409);
         assert.equal((await updateLocation(storeB.id, { code })).status, 409);

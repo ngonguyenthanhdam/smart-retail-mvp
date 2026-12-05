@@ -8,6 +8,7 @@ export function MetricCard({
   label,
   value,
   hint,
+  note,
   icon: Icon,
   tone = 'neutral',
   badge,
@@ -15,7 +16,10 @@ export function MetricCard({
 }: {
   label: string;
   value: ReactNode;
-  hint: string;
+  /** Short definition shown as a tooltip on the label (kept out of the card body). */
+  hint?: string;
+  /** Visible note, only for information needed to read the value correctly. */
+  note?: string;
   icon: LucideIcon;
   tone?: StatusTone;
   badge?: ReactNode;
@@ -27,15 +31,17 @@ export function MetricCard({
         <span className={styles.iconTile}>
           <Icon size={21} strokeWidth={1.8} aria-hidden="true" />
         </span>
-        <h2>{label}</h2>
+        <h2 title={hint}>{label}</h2>
       </div>
       <p className={styles.metricValue} data-status-tone={tone}>
         {value}
       </p>
-      <div className={styles.metricFoot}>
-        <span>{hint}</span>
-        {badge}
-      </div>
+      {(note || badge) && (
+        <div className={styles.metricFoot}>
+          {note && <span>{note}</span>}
+          {badge}
+        </div>
+      )}
     </section>
   );
 }

@@ -16,13 +16,17 @@ import {
   isCustomerPath,
   isPublicShopPath,
   safeNext,
+  storefrontFitsRole,
 } from '@/lib/navigation';
 import type { AccountRole } from '@/lib/auth';
 
+// The `next` target may come from a previous account (e.g. the shop's sign-in link). It is followed only
+// when it belongs to the new role's own area; otherwise the role's home page is used.
 function allowedAfterLogin(role: AccountRole, path: string) {
-  const section = findSection(path.split('?')[0]!.split('/')[1] ?? '');
-  if (role === 'CUSTOMER') return isCustomerPath(path) || isPublicShopPath(path);
-  return !isCustomerPath(path) && (section === undefined || canAccessSection(role, section.id));
+  if (!storefrontFitsRole(role, path)) return false;
+  if (role === 'CUSTOMER') return true;
+  const section = findSection(path.split(/[?#]/)[0]!.split('/')[1] ?? '');
+  return section !== undefined && canAccessSection(role, section.id);
 }
 
 export function AuthBoundary({ children }: { children: ReactNode }) {
@@ -39,12 +43,15 @@ export function AuthBoundary({ children }: { children: ReactNode }) {
   const masterPage = pathname.startsWith('/products/units');
   const customer = user?.role === 'CUSTOMER';
   const deniedPos = user !== null && !customer && user.role !== 'STAFF' && pathname === '/sales';
-  // A customer never sees the back office; staff never use the customer-only pages.
+  // Each audience keeps its own interface: a customer never sees the back office, and an internal
+  // account (ADMIN, STORE_MANAGER, STAFF) never sees the storefront, not even its public pages. Reaching
+  // one by URL or with the browser's Back button replaces that history entry with the role's home page.
   const denied =
     user !== null &&
     (customer
       ? !(customerPath || publicShop)
       : customerPath ||
+        publicShop ||
         (section !== undefined && !canAccessSection(user.role, section.id)) ||
         (masterPage && user.role !== 'ADMIN') || deniedPos);
 
@@ -83,8 +90,11 @@ export function AuthBoundary({ children }: { children: ReactNode }) {
     );
   }
 
-  // The public storefront renders for visitors while the session is still being checked.
-  if (publicShop && !denied && (status !== 'loading' || !user)) return <CustomerShell>{children}</CustomerShell>;
+  // The public storefront renders once the session is known, so an internal account reloading a shop
+  // URL never sees it before being sent to its workspace.
+  // Keyed by account: nothing rendered for one account (or a guest) carries over into the next sign-in.
+  if (publicShop && !denied && status !== 'loading')
+    return <CustomerShell key={user?.id ?? 'guest'}>{children}</CustomerShell>;
 
   if (
     status === 'loading' ||
@@ -103,7 +113,7 @@ export function AuthBoundary({ children }: { children: ReactNode }) {
     );
   }
 
-  if (user && customer) return <CustomerShell>{children}</CustomerShell>;
+  if (user && customer) return <CustomerShell key={user.id}>{children}</CustomerShell>;
   return user ? (
     <AppShell key={`${user.id}/${user.role}/${user.locationId ?? ''}`}>{children}</AppShell>
   ) : (

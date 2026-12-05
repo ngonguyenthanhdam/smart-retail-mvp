@@ -297,6 +297,8 @@ export async function mockApi(
     if (endpoint === '/locations') return reply(route, list([store]));
     if (endpoint === '/locations/' + store.id) return reply(route, store);
     if (endpoint === '/products') return reply(route, list([product]));
+    if (endpoint === '/products/category-options')
+      return reply(route, { items: [{ id: 'cat-drinks', code: 'DM02', name: 'Đồ uống', parentId: null }, { id: 'cat-water', code: 'DM02-01', name: 'Nước', parentId: 'cat-drinks' }] });
     if (endpoint === '/products/' + product.id) return reply(route, product);
     if (endpoint === '/units') return reply(route, list([unit]));
     if (endpoint === '/store-products') return reply(route, list([storeProduct]));

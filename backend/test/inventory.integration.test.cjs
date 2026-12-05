@@ -196,6 +196,7 @@ test('Inventory aggregation, retired expiry, lot ordering and scope', async (t) 
         'sales',
         'sales_history_coverage',
         'store_products',
+        'store_promotions',
         'units',
         'users',
       ]);

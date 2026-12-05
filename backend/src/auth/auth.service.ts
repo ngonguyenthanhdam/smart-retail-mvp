@@ -1,25 +1,31 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   OnModuleInit,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import * as bcrypt from 'bcrypt';
 import { Prisma } from '../../generated/prisma/client';
 import { serializable } from '../common/database-errors';
 import { bodyObject, emailAddress, passwordValue, requiredText } from '../common/validation';
+import { phoneValue } from '../orders/order-rules';
 import { PrismaService } from '../database/prisma.service';
 import { isRoleCode, type AuthenticatedUser } from './auth.types';
+import { LoginLockout } from './login-lockout';
 
 const accountSelect = {
   id: true,
   username: true,
   email: true,
   fullName: true,
+  phone: true,
   isActive: true,
   deletedAt: true,
   locationId: true,
@@ -29,10 +35,30 @@ const accountSelect = {
 
 type Account = Awaited<ReturnType<AuthService['findAccount']>>;
 const INVALID_LOGIN = 'Invalid username/email or password.';
+const LOCKED_LOGIN = 'Too many failed sign-in attempts. This account is locked for 5 minutes.';
+
+/**
+ * BUG-SEC-02: a session token names the password it was issued for (a short digest of the bcrypt
+ * hash, not the password), so a password reset or change ends every older session.
+ */
+function passwordStamp(passwordHash: string) {
+  return createHash('sha256').update(passwordHash).digest('base64url').slice(0, 16);
+}
+const tokenId = (token: string) => createHash('sha256').update(token).digest('base64url');
+
+function lockedError(retryAfterSeconds: number) {
+  return new HttpException(
+    { statusCode: 429, message: LOCKED_LOGIN, error: 'Too Many Requests', code: 'LOGIN_LOCKED', retryAfterSeconds },
+    HttpStatus.TOO_MANY_REQUESTS,
+  );
+}
 
 @Injectable()
 export class AuthService implements OnModuleInit {
   private dummyHash = '';
+  private readonly lockout = new LoginLockout();
+  /** Signed-out tokens (digest → expiry, ms) until they would expire anyway. In memory: one process. */
+  private readonly revoked = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -66,6 +92,7 @@ export class AuthService implements OnModuleInit {
       username: account.username,
       email: account.email,
       fullName: account.fullName,
+      phone: account.phone ?? null,
       role: account.role.code,
       // A customer never carries a staff store scope, even if a legacy row has one.
       locationId: customer ? null : account.locationId,
@@ -73,6 +100,36 @@ export class AuthService implements OnModuleInit {
         ? { id: account.location.id, code: account.location.code, name: account.location.name }
         : null,
     };
+  }
+
+  private issueToken(id: string, passwordHash: string) {
+    // jti: two sign-ins in the same second must not share a token (sign-out revokes one token).
+    return this.jwt.signAsync({ sub: id, pwd: passwordStamp(passwordHash), jti: randomBytes(12).toString('base64url') });
+  }
+
+  /** Session check of the auth guard: account still allowed, token not signed out, password unchanged. */
+  async sessionUser(id: string, stamp: unknown, token: string): Promise<AuthenticatedUser> {
+    if (typeof stamp !== 'string' || this.isRevoked(token)) throw new UnauthorizedException();
+    const account = await this.prisma.user.findUnique({ where: { id }, select: { ...accountSelect, passwordHash: true } });
+    if (!account || passwordStamp(account.passwordHash) !== stamp) throw new UnauthorizedException();
+    const user = this.normalize(account);
+    if (!user) throw new UnauthorizedException();
+    return user;
+  }
+
+  /** Sign-out: the token stops working on the server too, not only in this browser. */
+  async revoke(token: string | undefined) {
+    if (!token) return;
+    const payload = await this.jwt.verifyAsync<{ exp?: unknown }>(token, { algorithms: ['HS256'] }).catch(() => null);
+    if (!payload || typeof payload.exp !== 'number') return;
+    const now = Date.now();
+    for (const [id, expires] of this.revoked) if (expires <= now) this.revoked.delete(id);
+    this.revoked.set(tokenId(token), payload.exp * 1000);
+  }
+
+  private isRevoked(token: string) {
+    const expires = this.revoked.get(tokenId(token));
+    return expires !== undefined && expires > Date.now();
   }
 
   async currentUser(id: string): Promise<AuthenticatedUser> {
@@ -110,15 +167,26 @@ export class AuthService implements OnModuleInit {
         take: 2,
       });
     const account = accounts.length === 1 ? accounts[0] : null;
+    // Username and email of one account share a counter; other text is counted as typed.
+    const lockKey = account ? `#account:${account.id}` : key;
+    const locked = this.lockout.lockedFor(lockKey);
+    if (locked) throw lockedError(locked);
     const matches = await bcrypt.compare(password, account?.passwordHash ?? this.dummyHash);
     const user = this.normalize(account ?? null);
-    if (!matches || !user) throw new UnauthorizedException(INVALID_LOGIN);
-    return { user, token: await this.jwt.signAsync({ sub: user.id }) };
+    if (!matches) {
+      // Wrong password (or no such account): counted per identifier; the 5th failure locks it.
+      const remainingAttempts = this.lockout.fail(lockKey);
+      if (!remainingAttempts) throw lockedError(this.lockout.lockedFor(lockKey));
+      throw new UnauthorizedException({ statusCode: 401, message: INVALID_LOGIN, error: 'Unauthorized', code: 'INVALID_LOGIN', remainingAttempts });
+    }
+    if (!user) throw new UnauthorizedException(INVALID_LOGIN);
+    this.lockout.succeed(lockKey);
+    return { user, token: await this.issueToken(user.id, account!.passwordHash) };
   }
 
   /** Self-service customer sign-up. The server assigns role CUSTOMER and no store scope. */
   async register(input: unknown): Promise<{ user: AuthenticatedUser; token: string }> {
-    const { fullName, email, password } = parseRegistration(input);
+    const { fullName, email, phone, password } = parseRegistration(input);
     const passwordHash = await bcrypt.hash(password, 12);
     const id = await serializable(this.prisma, async (tx) => {
       // Serialize sign-ups of the same address; the unique index is case-sensitive.
@@ -132,7 +200,7 @@ export class AuthService implements OnModuleInit {
       if (!role) throw new ServiceUnavailableException('Customer accounts are not available yet.');
       const username = await uniqueUsername(tx, email);
       const created = await tx.user.create({
-        data: { username, email, fullName, passwordHash, roleId: role.id, locationId: null, isActive: true, createdAt: new Date() },
+        data: { username, email, fullName, phone, passwordHash, roleId: role.id, locationId: null, isActive: true, createdAt: new Date() },
         select: { id: true },
       });
       return created.id;
@@ -142,16 +210,42 @@ export class AuthService implements OnModuleInit {
       throw error;
     });
     const user = await this.currentUser(id);
-    return { user, token: await this.jwt.signAsync({ sub: user.id }) };
+    return { user, token: await this.issueToken(user.id, passwordHash) };
+  }
+
+  /** A customer edits only their own name and phone; role, email, store and password stay untouched. */
+  async updateProfile(current: AuthenticatedUser, input: unknown): Promise<AuthenticatedUser> {
+    if (current.role !== 'CUSTOMER') throw new ForbiddenException('Your role cannot perform this action.');
+    const { fullName, phone } = parseProfile(input);
+    await this.prisma.user.update({ where: { id: current.id }, data: { fullName, phone } });
+    return this.currentUser(current.id);
   }
 }
 
-export function parseRegistration(input: unknown) {
-  const body = bodyObject(input, ['fullName', 'email', 'password']);
-  const fullName = requiredText(body.fullName, 'Full name', 150).replace(/\s+/g, ' ');
+function fullNameValue(value: unknown) {
+  const fullName = requiredText(value, 'Full name', 150).replace(/\s+/g, ' ');
   if (fullName.length < 2) throw new BadRequestException({ code: 'INVALID_NAME', message: 'Enter your full name.' });
+  return fullName;
+}
+
+/** Profile update: full name required; an empty phone clears it (accounts created before phones existed). */
+export function parseProfile(input: unknown) {
+  const body = bodyObject(input, ['fullName', 'phone']);
+  const fullName = fullNameValue(body.fullName);
+  const phone = body.phone === null || (typeof body.phone === 'string' && !body.phone.trim()) ? null : phoneValue(body.phone);
+  return { fullName, phone };
+}
+
+/** Self-service sign-up fields. The confirmation is compared here and never stored; no role field is accepted. */
+export function parseRegistration(input: unknown) {
+  const body = bodyObject(input, ['fullName', 'email', 'phone', 'password', 'confirmPassword']);
+  const fullName = fullNameValue(body.fullName);
   const email = emailAddress(body.email).toLowerCase();
-  return { fullName, email, password: passwordValue(body.password) };
+  const phone = phoneValue(body.phone);
+  const password = passwordValue(body.password);
+  if (body.confirmPassword !== undefined && body.confirmPassword !== password)
+    throw new BadRequestException({ code: 'PASSWORD_MISMATCH', message: 'Passwords do not match.' });
+  return { fullName, email, phone, password };
 }
 
 /** Username derived from the email local part: lowercase [a-z0-9._-], unique case-insensitively. */

@@ -11,10 +11,10 @@ type Basket = {
   store: { id: string; name: string }; budget: string | null; total: string; remaining: string | null; trimmed: boolean;
   lines: { productId: string; name: string; unit: string | null; quantity: number; unitPrice: string; lineTotal: string }[];
 };
-type ProductCard = { productId: string; name: string; unit: string | null; offers: { storeId: string; store: string; price: string; available: boolean }[] };
+type ProductCard = { productId: string; name: string; unit: string | null; offers: { storeId: string; store: string; price: string; regularPrice?: string; available: boolean }[] };
 type OrderCard = { id: string; orderNumber: string; store: string; createdAt: string; open: boolean; fulfillment: string; payment: string; receive: string; pay: string; total: string; items: number };
 type Reply = {
-  reply: string; mode: 'AI' | 'BACKEND'; notice?: string; basket?: Basket; products?: ProductCard[]; orders?: OrderCard[]; suggestions?: string[];
+  reply: string; mode: 'AI' | 'BACKEND'; aiUnavailable?: boolean; notice?: string; basket?: Basket; products?: ProductCard[]; orders?: OrderCard[]; suggestions?: string[];
 };
 type Entry = { id: number; role: 'user' | 'assistant'; text: string; reply?: Reply };
 
@@ -65,7 +65,9 @@ export function ShopAssistant() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message, storeId: storeId ?? null, locale }),
       }, 45_000);
-      setAiReady(reply.mode === 'AI');
+      // The header shows whether Gemini can be used; answers straight from store data say nothing about it.
+      if (reply.mode === 'AI') setAiReady(true);
+      else if (reply.aiUnavailable) setAiReady(false);
       setEntries((list) => [...list, { id: ++counter.current, role: 'assistant', text: reply.reply, reply }]);
     } catch (e) {
       setError(e instanceof ApiRequestError && e.message ? e.message : t.error);
@@ -113,7 +115,7 @@ export function ShopAssistant() {
         {!entries.length && <div className="shop-assistant-msg is-bot"><p>{t.welcome}</p></div>}
         {entries.map((entry) => (
           <div key={entry.id} className={`shop-assistant-msg ${entry.role === 'user' ? 'is-user' : 'is-bot'}`}>
-            {entry.reply?.notice && <p className="shop-notice">{entry.reply.notice}</p>}
+            {entry.reply?.notice && <p className="shop-assistant-note">{entry.reply.notice}</p>}
             <Text text={entry.text} />
             {entry.reply?.basket && <BasketView basket={entry.reply.basket} />}
             {entry.reply?.products && (
@@ -125,7 +127,9 @@ export function ShopAssistant() {
                       {p.offers.map((o) => (
                         <li key={o.storeId}>
                           <span>{o.store}</span>
-                          <span>{formatVND(o.price)}</span>
+                          <span>
+                            {o.regularPrice && <s className="shop-muted">{formatVND(o.regularPrice)}</s>} {formatVND(o.price)}
+                          </span>
                           <span className={`status-badge ${o.available ? 'pay-paid' : 'order-cancelled'}`}>{o.available ? t.inStock : t.outOfStock}</span>
                         </li>
                       ))}
@@ -146,6 +150,7 @@ export function ShopAssistant() {
                 ))}
               </ul>
             )}
+            {entry.reply && <span className="shop-assistant-source">{entry.reply.mode === 'AI' ? t.fromAi : t.fromStore}</span>}
           </div>
         ))}
         {busy && <p className="shop-assistant-thinking" role="status">{t.thinking}</p>}

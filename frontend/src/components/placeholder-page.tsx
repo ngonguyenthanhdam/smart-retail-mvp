@@ -19,7 +19,6 @@ export function PlaceholderPage({ sectionId }: { sectionId: SectionId }) {
     <div className="page-content">
       <div className="page-heading">
         <div>
-          <p className="eyebrow">{vi.shell.groups[section.group]}</p>
           <h1>{copy.label}</h1>
           <p className="page-description">{copy.description}</p>
         </div>

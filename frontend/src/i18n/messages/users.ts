@@ -21,6 +21,7 @@ export const vi = {
   unavailableStore: 'Cửa hàng đang gán không khả dụng',
   loadingStores: 'Đang tải cửa hàng…',
   noStores: 'Chưa có cửa hàng đang hoạt động để phân công.',
+  noStoreWarning: 'Lưu ý: tài khoản quản lý/nhân viên chưa gán cửa hàng sẽ không đăng nhập được cho đến khi được gán một cửa hàng đang hoạt động.',
   storeRequired: 'Chọn cửa hàng đang hoạt động cho tài khoản.',
   roles: {
     ADMIN: 'Quản trị viên',
@@ -63,6 +64,7 @@ export const en = {
   unavailableStore: 'Current assignment unavailable',
   loadingStores: 'Loading stores…',
   noStores: 'There are no active stores available to assign.',
+  noStoreWarning: 'Note: a manager or staff account without a store cannot sign in until it is assigned an active store.',
   storeRequired: 'Select an active store for this account.',
   roles: {
     ADMIN: 'Administrator',

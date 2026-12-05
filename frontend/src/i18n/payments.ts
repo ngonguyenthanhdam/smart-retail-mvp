@@ -36,6 +36,8 @@ const statuses: Record<string, [string, string]> = {
   EXPIRED: ['Hết hạn', 'Expired'],
   CANCELLED: ['Đã hủy', 'Cancelled'],
 };
+/** Ledger statuses as stored by the backend (same order as its filter list). */
+export const walletStatuses = Object.keys(statuses);
 export function walletStatus(status: string, english: boolean) {
   return statuses[status]?.[english ? 1 : 0] ?? status;
 }
@@ -70,6 +72,24 @@ const walletCopy = {
     detail: 'Chi tiết',
     hide: 'Ẩn',
     loading: 'Đang tải giao dịch…',
+    code: 'Mã giao dịch',
+    searchPlaceholder: 'Mã giao dịch, mã yêu cầu hoặc mã hóa đơn',
+    allStatuses: 'Tất cả trạng thái',
+    noMatch: 'Không có giao dịch phù hợp bộ lọc.',
+    reviewWait: 'Giao dịch cần quản lý cửa hàng đối soát. Quản lý có thể hủy và trả hàng về kho trong mục Giao dịch ZaloPay.',
+    resolve: 'Hủy và trả hàng',
+    resolveTitle: 'Hủy giao dịch cần đối soát',
+    resolveBody: 'Hàng đang giữ cho giao dịch này sẽ được trả về kho và quầy được mở lại. Không có hóa đơn nào được tạo.',
+    resolvePaid: 'Giao dịch đã ghi nhận tiền từ ZaloPay: hãy hoàn tiền cho khách ngoài hệ thống trước khi xác nhận.',
+    resolveMaybePaid: 'Nếu khách đã thanh toán qua ZaloPay, hãy hoàn tiền cho khách ngoài hệ thống trước khi xác nhận.',
+    reason: 'Lý do',
+    reasonHint: 'Bắt buộc, ít nhất 5 ký tự. Ví dụ: đã hoàn tiền cho khách tại quầy.',
+    reasonShort: 'Nhập lý do (ít nhất 5 ký tự).',
+    confirmResolve: 'Xác nhận hủy',
+    resolving: 'Đang xử lý…',
+    resolveError: 'Chưa thể hủy giao dịch. Hãy làm mới danh sách và thử lại.',
+    resolved: 'Đã đóng sau đối soát',
+    paidRefund: 'Đã nhận tiền · hoàn tiền ngoài hệ thống',
   },
   en: {
     reconnect: 'Reconnecting to the register…',
@@ -100,6 +120,24 @@ const walletCopy = {
     detail: 'Details',
     hide: 'Hide',
     loading: 'Loading transactions…',
+    code: 'Transaction',
+    searchPlaceholder: 'Transaction ID, request reference or invoice code',
+    allStatuses: 'All statuses',
+    noMatch: 'No transactions match these filters.',
+    reviewWait: 'This payment needs a store manager to review it. A manager can cancel it and return the goods to stock under ZaloPay transactions.',
+    resolve: 'Cancel and restock',
+    resolveTitle: 'Cancel a payment under review',
+    resolveBody: 'The goods held for this payment go back to stock and the register is released. No invoice is created.',
+    resolvePaid: 'ZaloPay reported this payment as paid: refund the customer outside RetailSense before confirming.',
+    resolveMaybePaid: 'If the customer already paid with ZaloPay, refund them outside RetailSense before confirming.',
+    reason: 'Reason',
+    reasonHint: 'Required, at least 5 characters. Example: customer refunded at the counter.',
+    reasonShort: 'Enter a reason (at least 5 characters).',
+    confirmResolve: 'Confirm cancellation',
+    resolving: 'Working…',
+    resolveError: 'The payment could not be cancelled. Refresh the list and try again.',
+    resolved: 'Closed after review',
+    paidRefund: 'Money received · refund outside RetailSense',
   },
 };
 export function useWalletCopy() {

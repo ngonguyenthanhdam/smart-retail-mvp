@@ -64,7 +64,8 @@ for (const locale of ['vi', 'en'] as const) {
     await pagedList(page, '/sales', sale);
     await page.goto('/sales/history');
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-    await expect(page.locator('.page-description')).toHaveCount(1);
+    // Prompt 01: page headers carry only the title (no generic description line).
+    await expect(page.locator('.page-description')).toHaveCount(0);
     await expect(page.getByRole('tab', { name: locale === 'vi' ? 'Hóa đơn' : 'Invoices' })).toHaveAttribute('aria-selected', 'true');
     const header = page.locator('thead th');
     await expect(header.first()).toHaveText(locale === 'vi' ? 'STT' : 'No.');
@@ -162,6 +163,42 @@ test('ZaloPay Sandbox ledger tab shows every state, cursor pages and no row numb
   await page.keyboard.press('Shift+Tab');
   await page.getByRole('tab', { name: 'Hóa đơn' }).click();
   await expect(page.locator('tbody td.row-number-cell').first()).toHaveText('1');
+});
+
+test('ZaloPay Sandbox ledger filters run on the server, reset the cursor and reject a reversed range', async ({ page }) => {
+  await mockApi(page);
+  await pagedList(page, '/sales', sale);
+  const queries: URLSearchParams[] = [];
+  await page.route((url) => url.port === '3001' && url.pathname === '/payments/zalopay/history', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    queries.push(query);
+    const cursor = query.get('cursor');
+    const items = [{ id: cursor ? 'older-1' : 'p-1', reference: `261203_${'7'.repeat(32)}`, amount: 5000, status: 'PAID',
+      expiresAt: '2026-12-03T01:00:00Z', qr: null, saleId: 'sale-23', saleCode: 'HD0023', cancelRequested: false,
+      createdAt: '2026-12-03T00:00:00Z', transId: '261203000123456789', locationName: store.name }];
+    return route.fulfill({ headers: cors, json: { items, next: cursor ? null : 'p-1' } });
+  });
+  await page.goto('/sales/history');
+  await page.getByRole('tab', { name: 'Giao dịch ZaloPay Sandbox' }).click();
+  const panel = page.getByRole('tabpanel');
+  // Compact transaction code in the list; the full id stays in the details.
+  await expect(panel.locator('tbody th').first()).toHaveText('…23456789');
+  await panel.getByRole('button', { name: 'Giao dịch cũ hơn' }).click();
+  await expect.poll(() => queries.at(-1)?.get('cursor')).toBe('p-1');
+  await panel.locator('#wallet-search').fill('HD0023');
+  await panel.locator('#wallet-location').selectOption(store.id);
+  await panel.locator('#wallet-status').selectOption('PAID');
+  await panel.locator('#wallet-from').fill('2026-12-01');
+  await panel.locator('#wallet-to').fill('2026-12-03');
+  await panel.getByRole('button', { name: 'Áp dụng', exact: true }).click();
+  await expect.poll(() => queries.at(-1)?.toString()).toBe(
+    new URLSearchParams({ search: 'HD0023', locationId: store.id, status: 'PAID', from: '2026-12-01', to: '2026-12-03' }).toString());
+  const count = queries.length;
+  await panel.locator('#wallet-from').fill('2026-12-05');
+  await panel.getByRole('button', { name: 'Áp dụng', exact: true }).click();
+  await expect(panel.getByRole('alert')).toHaveText('Từ ngày không được sau Đến ngày.');
+  expect(queries.length).toBe(count);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
 test('STAFF keeps the POS cart while switching to sales history and back', async ({ page }) => {

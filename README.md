@@ -76,6 +76,7 @@ git clone --branch smart-retail-mvp --single-branch https://github.com/ngonguyen
 cd smart-retail-mvp
 Setup-SmartRetail.bat     :: cài runtime, npm ci, tạo database, migrations, ADMIN (.local\first-login.txt)
 Restore-Demo.bat          :: (tùy chọn) nạp dữ liệu demo vào database mới
+Reset-Presentation-Data.bat :: (tùy chọn) xóa dữ liệu và tạo bộ dữ liệu thuyết trình, xem bên dưới
 Start-SmartRetail.bat     :: mở http://localhost:3000
 ```
 
@@ -93,9 +94,32 @@ cd ../ml-service && python3.11 -m venv .venv && .venv/bin/python -m pip install 
 
 Cấu hình đọc khi khởi động backend: `backend/.env` (riêng từng máy, không commit) và `backend/.env.zalopay` (khóa ZaloPay **Sandbox** được commit sẵn theo yêu cầu chủ dự án; giá trị khác rỗng trong `backend/.env` sẽ được ưu tiên). Kiểm tra Gemini bằng `node scripts/check-gemini.cjs` sau `npm run build` trong `backend/`.
 
+### Dữ liệu thuyết trình (Reset-Presentation-Data.bat)
+
+Tạo một bộ dữ liệu đầy đủ, kết thúc đúng **ngày chạy**: 3 cửa hàng tại TP.HCM, 40 sản phẩm (96 cặp cửa hàng – sản phẩm), 6 tháng lịch sử bán hàng tại quầy (tiền mặt + ZaloPay Sandbox) và đơn online, phiếu nhập/lô tồn kho FIFO, chi phí hằng tháng, khuyến mãi, dự báo đầu mỗi tháng, đề xuất nhập hàng (đã duyệt, đang về, chờ duyệt) và cảnh báo tồn kho. Tồn kho, giá vốn và doanh thu được mô phỏng theo từng lô nên luôn khớp nhau; phần đề xuất, dự báo, đơn đang xử lý và cảnh báo do chính các service của backend tạo ra.
+
+**Thao tác này XÓA toàn bộ dữ liệu nghiệp vụ** (giữ tài khoản ADMIN, vai trò và lịch sử migration). Script luôn sao lưu database vào `.local/backups/` trước khi xóa.
+
+Windows (sau `Setup-SmartRetail.bat`):
+
+1. Đóng các cửa sổ của `Start-SmartRetail.bat` (backend phải tắt).
+2. Chạy `Reset-Presentation-Data.bat`, gõ `XOA` để xác nhận. Script tự khởi động PostgreSQL và ML service (nếu chưa chạy), sao lưu, áp dụng migration còn thiếu, build backend rồi tạo dữ liệu (2–5 phút).
+3. Chạy `Start-SmartRetail.bat`.
+
+macOS/Linux hoặc cài thủ công (PostgreSQL và FastAPI ở cổng 8000 đang chạy, backend đã tắt):
+
+```sh
+cd backend
+npm run db:backup
+npm run prisma:migrate
+npm run seed:presentation -- --confirm-reset
+```
+
+Tài khoản: ADMIN giữ nguyên mật khẩu; quản lý `quanly.q1`, `quanly.q7`, `quanly.thuduc`, nhân viên `nhanvien.q1a`/`q1b`, `nhanvien.q7a`/`q7b`, `nhanvien.tda`/`tdb` và 15 khách hàng (ví dụ `lan.nguyen`) dùng chung mật khẩu `12345678`. Danh sách đầy đủ được ghi vào `.local/presentation-accounts-<ngày>.json`. Nên chạy lại vào hôm trước hoặc sáng ngày thuyết trình: đơn online "mới đặt" tự hủy sau 24 giờ nếu cửa hàng chưa xác nhận. Trang Dự báo ở chế độ "Tất cả cửa hàng" chỉ nhận tối đa 100 cặp cửa hàng – sản phẩm.
+
 ### Clone và khôi phục đầy đủ bản demo trên máy khác
 
-Repository chứa source, Prisma schema, **29 migrations**, model suy luận đã đóng gói, toàn bộ `frontend/public/assets/` và [snapshot demo đã ẩn danh](datasets/demo/README.md). Snapshot giữ số liệu và quan hệ của **4 cửa hàng, 20 sản phẩm, 441 hóa đơn/3.287 dòng bán hàng, 3 phiếu nhập/3 lô tồn kho, 5 lần dự báo/143 kết quả, 66 đề xuất và 36 cảnh báo**. Ngày giao dịch và số liệu được giữ nguyên; đây là dữ liệu giả lập đã được chủ dự án xác nhận.
+Repository chứa source, Prisma schema, **31 migrations**, model suy luận đã đóng gói, toàn bộ `frontend/public/assets/` và [snapshot demo đã ẩn danh](datasets/demo/README.md). Snapshot giữ số liệu và quan hệ của **4 cửa hàng, 20 sản phẩm, 441 hóa đơn/3.287 dòng bán hàng, 3 phiếu nhập/3 lô tồn kho, 5 lần dự báo/143 kết quả, 66 đề xuất và 36 cảnh báo**. Ngày giao dịch và số liệu được giữ nguyên; đây là dữ liệu giả lập đã được chủ dự án xác nhận.
 
 ```sh
 git clone --branch smart-retail-mvp --single-branch https://github.com/ngonguyenthanhdam/smart-retail-mvp.git

@@ -22,6 +22,7 @@ export function generateStaticParams() {
           'purchases',
           'sales',
           'orders',
+          'promotions',
           'expenses',
           'dashboard',
           'forecasts',

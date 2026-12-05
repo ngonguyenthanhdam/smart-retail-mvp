@@ -911,6 +911,11 @@ h1 {
   font-size: 12px;
   line-height: 1.6;
 }
+/* OBS-04: hint that needs attention (e.g. a staff account without a store). */
+.field-hint.form-warning {
+  color: var(--rs-warning);
+  font-weight: 600;
+}
 .auth-status {
   max-width: 440px;
   display: flex;

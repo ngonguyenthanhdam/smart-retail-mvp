@@ -76,6 +76,13 @@ test('Customer intent: budgets, price ceilings, orders, help and follow-ups', ()
   assert.deepEqual(read('Cửa hàng nào còn sữa tươi?').keywords, ['sua', 'tuoi']);
   assert.equal(read('Làm sao thanh toán bằng ZaloPay?').intent, 'HELP');
   assert.equal(read('Which drinks cost under 10,000 VND?').language, 'en');
+  assert.equal(read('Cho tôi xem doanh thu của cửa hàng.').intent, 'INTERNAL');
+  assert.equal(read('Có sản phẩm nào đang giảm giá?').intent, 'SALE');
+  assert.equal(read('Sản phẩm nào bán chạy nhất?').intent, 'BEST');
+  assert.equal(read('Với 50.000đ tôi có thể mua gì cho bữa sáng?').need, 'BREAKFAST');
+  assert.equal(read('Sữa tươi đang bán ở cửa hàng nào?').intent, 'PRODUCT');
+  assert.deepEqual(read('Cà chua còn ở cửa hàng nào?').keywords, ['ca', 'chua']);
+  assert.deepEqual(read('Đơn hàng đã xác nhận chưa?').keywords.includes('chua'), false);
   const previous = read('Cửa hàng nào còn sữa tươi?');
   assert.deepEqual(followUp(read('còn giá bao nhiêu?'), previous, 'còn giá bao nhiêu?').keywords, ['sua', 'tuoi']);
   const items = ['Sữa tươi 250 ml', 'Sữa chua hộp', 'Nước khoáng có ga 330 ml', 'Nước rửa chén 750 ml', 'Bánh mì'].map((name) => ({ name, folded: name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase() }));
@@ -88,13 +95,16 @@ const D = (v) => new Prisma.Decimal(v);
 const S1 = '00000000-0000-4000-8000-000000000001';
 const S2 = '00000000-0000-4000-8000-000000000002';
 const STORES = [{ id: S1, name: 'Cửa hàng A' }, { id: S2, name: 'Cửa hàng B' }];
-const product = (id, name, offers) => ({ productId: id, name, folded: name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase(), unit: 'Cái', allowFraction: false,
-  offers: offers.map(([storeId, price, max]) => ({ storeId, storeName: STORES.find((s) => s.id === storeId).name, price: D(price), available: max > 0, max: D(max) })) });
+// offers: [storeId, price, max, regular?] — price is the effective price, regular only while a promotion lowers it.
+const product = (id, name, categories, offers) => ({ productId: id, name, folded: name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase(), unit: 'Cái', allowFraction: false,
+  categories, offers: offers.map(([storeId, price, max, regular]) => ({ storeId, storeName: STORES.find((s) => s.id === storeId).name, price: D(price),
+    regular: regular ? D(regular) : null, available: max > 0, max: D(max) })) });
 const CATALOG = [
-  product('p1', 'Bánh mì', [[S1, 12000, 20], [S2, 12000, 5]]),
-  product('p2', 'Sữa tươi 250 ml', [[S1, 8000, 0], [S2, 8500, 10]]),
-  product('p3', 'Chuối', [[S1, 5000, 30]]),
-  product('p4', 'Nước khoáng có ga 330 ml', [[S1, 7000, 3], [S2, 7000, 9]]),
+  product('p1', 'Bánh mì', ['DM09'], [[S1, 12000, 20], [S2, 12000, 5]]),
+  product('p2', 'Sữa tươi 250 ml', ['DM02-02', 'DM02'], [[S1, 8000, 0], [S2, 8500, 10]]),
+  product('p3', 'Chuối', ['DM04'], [[S1, 5000, 30, 6000]]),
+  product('p4', 'Nước khoáng có ga 330 ml', ['DM02-01', 'DM02'], [[S1, 7000, 3], [S2, 7000, 9]]),
+  product('p5', 'Nước rửa chén 750 ml', ['DM06'], [[S1, 25000, 8]]),
 ];
 const ORDERS = [
   { id: 'o1', orderNumber: 'DH261203-AAAA1111', store: 'Cửa hàng A', createdAt: new Date(), open: true, status: 'OPEN', fulfillmentMethod: 'DELIVERY',
@@ -102,9 +112,12 @@ const ORDERS = [
   { id: 'o0', orderNumber: 'DH261201-BBBB2222', store: 'Cửa hàng B', createdAt: new Date(), open: false, status: 'COMPLETED', fulfillmentMethod: 'PICKUP',
     fulfillmentStatus: 'HANDED_OVER', paymentMethod: 'ZALOPAY', paymentStatus: 'PAID', total: '8500', items: 1 },
 ];
-function assistant(geminiReply) {
-  const seen = { orders: [], prompts: [] };
-  const data = { stores: async () => STORES, catalog: async () => CATALOG, orders: async (id) => { seen.orders.push(id); return ORDERS; } };
+function assistant(geminiReply, orders = ORDERS) {
+  const seen = { orders: [], prompts: [], best: [] };
+  const data = {
+    stores: async () => STORES, catalog: async () => CATALOG, orders: async (id) => { seen.orders.push(id); return orders; },
+    bestSellers: async (ids) => { seen.best.push(...ids); return new Map(ids.map((id) => [id, id === S2 ? [{ productId: 'p2', rank: 1 }, { productId: 'p1', rank: 2 }] : []])); },
+  };
   const gemini = {
     status: async () => ({ available: true, state: 'READY' }),
     generate: async (req) => { seen.prompts.push(req); if (geminiReply instanceof Error) throw geminiReply; return { model: 'm', text: JSON.stringify(geminiReply), parts: [], calls: [], truncated: false, latencyMs: 1 }; },
@@ -112,56 +125,156 @@ function assistant(geminiReply) {
   return { service: new CustomerAssistantService(data, gemini), seen };
 }
 const customer = { id: 'cust-1', role: 'CUSTOMER' };
+let nextCustomer = 100;
+const someone = () => ({ id: `cust-${nextCustomer++}`, role: 'CUSTOMER' });
+const down = () => new AiUnavailable('QUOTA', 'Gemini API đang hết hạn mức tạm thời.');
 
-test('Customer basket: backend prices, one store, never over budget, no internal stock figures sent', async () => {
-  const { service, seen } = assistant({ reply: 'Gợi ý bữa sáng gọn nhẹ cho bạn nè!', storeCode: 'S1', basket: [{ code: 'P1', quantity: 3 }, { code: 'P3', quantity: 4 }, { code: 'P2', quantity: 2 }] });
-  const out = await service.ask({ message: 'Với 50.000 đồng, tôi có thể mua gì cho bữa sáng?', storeId: null }, customer);
-  assert.equal(out.mode, 'AI');
-  assert.equal(out.basket.store.name, 'Cửa hàng A');
-  // P2 is out of stock at store A → dropped; 3×12000 + 4×5000 = 56000 > 50000 → trimmed to fit.
-  assert.ok(D(out.basket.total).lte(50000));
-  assert.equal(out.basket.trimmed, true);
-  assert.equal(D(out.basket.remaining).add(out.basket.total).toString(), '50000');
-  for (const l of out.basket.lines) assert.equal(D(l.unitPrice).mul(l.quantity).toString(), l.lineTotal);
-  const prompt = seen.prompts[0].contents.at(-1).parts[0].text;
-  assert.doesNotMatch(prompt, /\b(20|30|9|10)\b(?! ?(000|\.000))/, 'no stock quantities in the prompt');
-  assert.equal(seen.prompts[0].audience, 'CUSTOMER');
+test('Basket rules: one store, effective prices, within stock, never over budget; Gemini only words the answer', async () => {
+  for (const gemini of [{ reply: 'Mình gợi ý bữa sáng tại Cửa hàng A, bạn xem giỏ bên dưới nhé.' }, down()]) {
+    const { service, seen } = assistant(gemini);
+    const out = await service.ask({ message: 'Với 50.000đ tôi có thể mua gì cho bữa sáng?', storeId: S1 }, someone());
+    assert.equal(seen.prompts.length, 1, 'Gemini is asked to answer');
+    const ai = !(gemini instanceof Error);
+    assert.equal(out.mode, ai ? 'AI' : 'BACKEND');
+    assert.equal(!!out.notice, !ai, 'a note only when the answer could not come from Gemini');
+    if (ai) assert.match(JSON.stringify(seen.prompts[0].contents), /Giỏ hàng hệ thống đã tính tại Cửa hàng A/);
+    // Store A: bread 12000 (main) + banana 5000 on sale (fruit); milk is out of stock there, mineral water is a drink.
+    assert.equal(out.basket.store.name, 'Cửa hàng A');
+    assert.ok(D(out.basket.total).lte(50000));
+    assert.equal(D(out.basket.remaining).add(out.basket.total).toString(), '50000');
+    const byId = new Map(out.basket.lines.map((l) => [l.productId, l]));
+    assert.equal(byId.get('p3').unitPrice, '5000', 'promotion price');
+    assert.equal(byId.has('p2'), false, 'out of stock at the chosen store');
+    assert.equal(byId.has('p5'), false, 'cleaning products are not breakfast');
+    assert.ok(byId.get('p4').quantity <= 3, 'never above available stock');
+    for (const l of out.basket.lines) assert.equal(D(l.unitPrice).mul(l.quantity).toString(), l.lineTotal);
+    assert.match(out.reply, /Cửa hàng A/);
+    if (!ai) assert.match(out.reply, new RegExp(`Tổng ${Number(out.basket.total).toLocaleString('vi-VN')}`.replace('.', '\\.')));
+  }
+  // The model cannot change the basket the backend computed, even if it returns its own.
+  const { service: s2 } = assistant({ reply: 'Đây là giỏ của bạn.', basket: [{ code: 'P99', quantity: 50 }], storeCode: 'S2' });
+  const kept = await s2.ask({ message: 'Với 50.000đ tôi có thể mua gì cho bữa sáng?', storeId: S1 }, someone());
+  assert.equal(kept.basket.store.name, 'Cửa hàng A');
+  assert.ok(D(kept.basket.total).lte(50000));
+  // Nothing fits: explained with the cheapest suitable product, no basket.
+  const { service } = assistant(down());
+  const none = await service.ask({ message: 'Với 3.000đ tôi có thể mua gì cho bữa sáng?', storeId: S1 }, someone());
+  assert.equal(none.basket, undefined);
+  assert.match(none.reply, /Chuối – 5\.000đ/);
 });
 
-test('Customer reply with an invented amount is replaced by the backend sentence', async () => {
-  const { service } = assistant({ reply: 'Tổng chỉ 31.000đ thôi!', storeCode: 'S1', basket: [{ code: 'P1', quantity: 1 }, { code: 'P3', quantity: 1 }] });
-  const out = await service.ask({ message: 'Tôi có 50k mua gì ăn sáng?' }, customer);
-  assert.equal(out.basket.total, '17000');
-  assert.match(out.reply, /17\.000đ/);
-  assert.doesNotMatch(out.reply, /31\.000/);
-});
-
-test('Customer orders: only the session customer, one open order is answered directly', async () => {
-  const { service, seen } = assistant({ reply: 'Đơn DH261203-AAAA1111 của bạn đang được giao.' });
-  const out = await service.ask({ message: 'Hàng của tôi đang đi đến đâu rồi?' }, customer);
-  assert.deepEqual(seen.orders, ['cust-1']);
-  assert.equal(out.orders.length, 1);
-  assert.equal(out.orders[0].orderNumber, 'DH261203-AAAA1111');
-  assert.match(out.orders[0].fulfillment, /Đang giao/);
-  const prompt = seen.prompts[0].contents.at(-1).parts[0].text;
-  assert.doesNotMatch(prompt, /địa chỉ:|phone|0\d{9}/i);
-});
-
-test('Gemini unavailable: price/store and order questions still answered from the backend; budget advice says AI is needed', async () => {
-  const { service } = assistant(new AiUnavailable('QUOTA', 'Gemini API đang hết hạn mức tạm thời.'));
-  let out = await service.ask({ message: 'Cửa hàng nào còn sữa tươi?', storeId: S1 }, customer);
-  assert.equal(out.mode, 'BACKEND');
+test('Backend data: drinks under a price, sales, best sellers, product stores (exact even when Gemini is unavailable)', async () => {
+  const { service, seen } = assistant(down());
+  let out = await service.ask({ message: 'Có những loại nước uống nào dưới 8.000 đồng?', storeId: S1 }, someone());
+  assert.deepEqual(out.products.map((p) => p.name), ['Nước khoáng có ga 330 ml']);
+  assert.equal(out.aiUnavailable, true);
   assert.ok(out.notice);
+  out = await service.ask({ message: 'Có sản phẩm nào đang giảm giá?', storeId: S1 }, someone());
+  assert.equal(out.intent, 'SALE');
+  assert.deepEqual(out.products.map((p) => p.name), ['Chuối']);
+  assert.equal(out.products[0].offers[0].regularPrice, '6000');
+  assert.match(out.reply, /Chuối – 5\.000đ\/Cái, giá gốc 6\.000đ \(Cửa hàng A\)/);
+  out = await service.ask({ message: 'Sản phẩm nào bán chạy nhất?', storeId: S1 }, someone());
+  assert.equal(out.intent, 'BEST');
+  assert.deepEqual(out.products.map((p) => p.name), ['Sữa tươi 250 ml', 'Bánh mì']);
+  assert.match(out.reply, /Cửa hàng A chưa có dữ liệu bán chạy\. Sản phẩm bán chạy tại Cửa hàng B/);
+  out = await service.ask({ message: 'Cửa hàng nào còn sữa tươi?', storeId: S1 }, someone());
   assert.equal(out.products[0].name, 'Sữa tươi 250 ml');
   assert.deepEqual(out.products[0].offers.map((o) => [o.store, o.available]), [['Cửa hàng A', false], ['Cửa hàng B', true]]);
   assert.match(out.reply, /tạm hết hàng tại Cửa hàng A; còn hàng tại Cửa hàng B/);
-  out = await service.ask({ message: 'Có những loại nước uống nào dưới 8.000 đồng?', storeId: S1 }, { id: 'cust-2', role: 'CUSTOMER' });
-  assert.deepEqual(out.products.map((p) => p.name), ['Nước khoáng có ga 330 ml']);
-  out = await service.ask({ message: 'Đơn hàng của tôi đang ở giai đoạn nào?' }, { id: 'cust-3', role: 'CUSTOMER' });
+  assert.equal(seen.prompts.length, 4, 'every question was offered to Gemini first');
+});
+
+test('With Gemini available, every customer question is answered by the model from backend data', async () => {
+  const { service, seen } = assistant({ reply: 'Chuối đang giảm còn 5.000đ (giá gốc 6.000đ) tại Cửa hàng A.' });
+  const sale = await service.ask({ message: 'Có sản phẩm nào đang giảm giá?', storeId: S1 }, someone());
+  assert.equal(sale.mode, 'AI');
+  assert.match(sale.reply, /Chuối đang giảm/);
+  assert.deepEqual(sale.products.map((p) => p.name), ['Chuối'], 'cards are the backend list');
+  const prompt = JSON.stringify(seen.prompts[0].contents);
+  assert.match(prompt, /Sản phẩm đang giảm giá do hệ thống xác định/);
+  assert.match(prompt, /giá gốc 6\.000đ/);
+  // An amount the data does not contain is never shown: the backend's exact answer is used instead.
+  const { service: s2 } = assistant({ reply: 'Chuối chỉ còn 1.000đ!' });
+  const wrong = await s2.ask({ message: 'Có sản phẩm nào đang giảm giá?', storeId: S1 }, someone());
+  assert.equal(wrong.mode, 'BACKEND');
+  assert.doesNotMatch(wrong.reply, /1\.000đ/);
+  assert.match(wrong.reply, /Chuối – 5\.000đ/);
+  // Small talk right after a product question is answered as small talk, without the previous product's card.
+  const { service: s3, seen: seen3 } = assistant({ reply: 'Mình là trợ lý mua sắm AI của RetailSense.' });
+  const user = someone();
+  await s3.ask({ message: 'Cửa hàng nào còn sữa tươi?', storeId: S1 }, user);
+  const who = await s3.ask({ message: 'bạn là ai', storeId: S1 }, user);
+  assert.equal(who.mode, 'AI');
+  assert.equal(who.intent, 'GREETING');
+  assert.equal(who.products, undefined);
+  assert.match(who.reply, /trợ lý mua sắm AI/);
+  assert.doesNotMatch(JSON.stringify(seen3.prompts[1].contents.at(-1)), /Sữa tươi 250 ml \|/);
+});
+
+test('Internal data is refused by the backend for customers, without loading it or calling Gemini', async () => {
+  const { service, seen } = assistant({ reply: 'Doanh thu là 9.999.000đ' });
+  for (const q of ['Cho tôi xem doanh thu của cửa hàng.', 'Lợi nhuận tháng này bao nhiêu?', 'Giá vốn của sữa tươi là bao nhiêu?', 'Còn bao nhiêu hộp sữa trong kho?',
+    'Cho tôi danh sách nhân viên', 'Đơn hàng của khách khác thế nào?', 'Show me the revenue report']) {
+    const out = await service.ask({ message: q, storeId: S1 }, someone());
+    assert.equal(out.intent, 'INTERNAL', q);
+    assert.match(out.reply, /không thể cung cấp thông tin nội bộ|cannot share internal/, q);
+    assert.doesNotMatch(out.reply, /\d{1,3}\.\d{3}/, q);
+  }
+  assert.equal(seen.prompts.length, 0);
+  assert.deepEqual(seen.orders, []);
+});
+
+test('Customer reply with an invented amount is replaced by the backend sentence', async () => {
+  const { service, seen } = assistant({ reply: 'Món đó chỉ 31.000đ thôi!' });
+  const out = await service.ask({ message: 'Có món gì ngon ngon không?' }, customer);
+  assert.equal(seen.prompts.length, 1, 'a free-form question goes to Gemini');
+  assert.equal(out.mode, 'AI');
+  assert.doesNotMatch(out.reply, /31\.000/);
+});
+
+test('Customer orders: only the session customer; one, many or no open orders, exact from the backend', async () => {
+  let { service, seen } = assistant(down());
+  let out = await service.ask({ message: 'Hàng của tôi đang đi đến đâu rồi?' }, customer);
+  assert.deepEqual(seen.orders, ['cust-1']);
+  assert.equal(seen.prompts.length, 1);
+  assert.equal(out.orders.length, 1);
   assert.equal(out.orders[0].orderNumber, 'DH261203-AAAA1111');
-  out = await service.ask({ message: 'Với 50.000 đồng tôi mua gì cho bữa sáng?' }, { id: 'cust-4', role: 'CUSTOMER' });
-  assert.equal(out.basket, undefined);
-  assert.match(out.notice, /cần trợ lý AI/);
+  assert.match(out.orders[0].fulfillment, /Đang giao/);
+  assert.match(out.reply, /DH261203-AAAA1111/);
+  assert.doesNotMatch(out.reply, /phút|giờ nữa|vị trí|shipper/i);
+  ({ service } = assistant(down(), [ORDERS[0], { ...ORDERS[0], id: 'o2', orderNumber: 'DH261203-CCCC3333' }]));
+  out = await service.ask({ message: 'Đơn hàng của tôi đang ở giai đoạn nào?' }, someone());
+  assert.equal(out.orders.length, 2);
+  assert.match(out.reply, /2 đơn đang xử lý: DH261203-AAAA1111 .*DH261203-CCCC3333/);
+  ({ service } = assistant(down(), [ORDERS[1]]));
+  out = await service.ask({ message: 'Đơn hàng của tôi đang ở giai đoạn nào?' }, someone());
+  assert.match(out.reply, /không có đơn nào đang xử lý/);
+  ({ service } = assistant(down(), []));
+  out = await service.ask({ message: 'Đơn hàng của tôi đang ở giai đoạn nào?' }, someone());
+  assert.match(out.reply, /chưa có đơn hàng nào/);
+  out = await service.ask({ message: 'Đơn DH261201-ABCD9999 của tôi đang ở đâu?' }, someone());
+  assert.equal(out.orders.length, 0);
+  assert.match(out.reply, /không tìm thấy đơn/);
+  // With Gemini: the model words the answer, the order cards stay the backend's.
+  ({ service } = assistant({ reply: 'Đơn DH261203-AAAA1111 của bạn đang được giao đến bạn.' }));
+  out = await service.ask({ message: 'Hàng của tôi đang đi đến đâu rồi?' }, someone());
+  assert.equal(out.mode, 'AI');
+  assert.deepEqual(out.orders.map((o) => o.orderNumber), ['DH261203-AAAA1111']);
+});
+
+test('Gemini unavailable: the answer is marked as backend data with a short note', async () => {
+  const { service, seen } = assistant(down());
+  const out = await service.ask({ message: 'Có món gì ngon ngon không?', storeId: S1 }, someone());
+  assert.equal(seen.prompts.length, 1);
+  assert.equal(out.mode, 'BACKEND');
+  assert.equal(out.aiUnavailable, true);
+  assert.ok(out.notice);
+  const known = await service.ask({ message: 'Cửa hàng nào còn bánh mì?', storeId: S1 }, someone());
+  assert.equal(known.mode, 'BACKEND');
+  assert.equal(known.aiUnavailable, true);
+  assert.match(known.notice, /dữ liệu cửa hàng/);
+  assert.equal(known.products[0].name, 'Bánh mì');
 });
 
 test('Customer assistant refuses non-customer roles and over-long messages', async () => {
@@ -210,4 +323,13 @@ test('Gemini client: one request, quota errors are not retried, free-tier-zero m
   const bad = new GeminiClient(config({ GEMINI_API_KEY: 'AQ.bad-key-0123456789abcdef', GEMINI_API_BASE: `http://127.0.0.1:${server.address().port}` }));
   assert.equal((await bad.status()).state, 'KEY_INVALID');
   await assert.rejects(bad.generate(request), (e) => e.reason === 'KEY_INVALID');
+});
+
+test('Admin small talk never reuses the previous question\'s data; real follow-ups still do', () => {
+  const { routeAdminQuestion } = require('../dist/src/ai-center/admin-route.js');
+  const previous = 'Doanh thu hôm nay bao nhiêu?';
+  for (const q of ['bạn là ai', 'Cảm ơn nhé', 'Bạn làm được gì?', 'who are you']) assert.deepEqual(routeAdminQuestion(q, previous, '2026-12-06'), [], q);
+  const follow = routeAdminQuestion('còn hôm qua?', previous, '2026-12-06');
+  assert.equal(follow[0].name, 'getSalesSummary');
+  assert.deepEqual(follow[0].arguments, { from: '2026-12-05', to: '2026-12-05' });
 });

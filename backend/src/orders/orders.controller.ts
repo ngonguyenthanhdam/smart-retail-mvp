@@ -19,6 +19,11 @@ export class ShopController {
   products(@Query() query: unknown) {
     return this.shop.products(query);
   }
+  @Get('categories')
+  @Header('Cache-Control', 'no-store')
+  categories(@Query() query: unknown) {
+    return this.shop.categories(query);
+  }
   @Get('images/:filename')
   @Header('Cache-Control', 'public, max-age=300')
   @Header('X-Content-Type-Options', 'nosniff')

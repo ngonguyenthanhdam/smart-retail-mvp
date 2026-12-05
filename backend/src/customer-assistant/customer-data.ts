@@ -4,13 +4,18 @@ import { PrismaService } from '../database/prisma.service';
 import { businessDate } from '../inventory/expiry';
 import { sellableLotSql } from '../inventory/lot-eligibility';
 import { fold } from './customer-intent';
+import { effectivePriceSql, promotionJoinSql } from '../promotions/effective-price';
+import { bestSellers } from '../orders/best-sellers';
 
 /** Never more than this is offered in one suggested line (same cap as the public shop catalog). */
 const MAX_ADVERTISED = 99;
 
-export type Offer = { storeId: string; storeName: string; price: Prisma.Decimal; available: boolean; max: Prisma.Decimal };
+/** price = effective selling price (store promotion applied); regular is set only while a promotion lowers it. */
+export type Offer = { storeId: string; storeName: string; price: Prisma.Decimal; regular: Prisma.Decimal | null; available: boolean; max: Prisma.Decimal };
 export type CatalogProduct = {
   productId: string; name: string; folded: string; unit: string | null; allowFraction: boolean; offers: Offer[];
+  /** Codes of the product's category and of its parent category (e.g. DM02-02 and DM02). */
+  categories: string[];
 };
 export type Store = { id: string; name: string };
 export type CustomerOrderView = {
@@ -37,24 +42,28 @@ export class CustomerData {
     });
   }
 
-  /** Every product on sale at an open store, with its price and availability per store. */
+  /** Every product on sale at an open store, with its effective price (promotion applied) and availability per store. */
   async catalog(): Promise<CatalogProduct[]> {
     const today = businessDate();
     const rows = await this.db.$queryRaw<{
       productId: string; name: string; unitName: string | null; allowFraction: boolean | null;
-      storeId: string; storeName: string; price: string; free: string;
+      storeId: string; storeName: string; price: string; regular: string; free: string; category: string | null; parent: string | null;
     }[]>(Prisma.sql`
       SELECT p.id AS "productId", p.name, u.name AS "unitName", u.allow_fraction AS "allowFraction",
-        l.id AS "storeId", l.name AS "storeName", sp.selling_price::text AS price,
+        l.id AS "storeId", l.name AS "storeName", ${effectivePriceSql()}::text AS price, sp.selling_price::text AS regular,
+        c.code AS category, pc.code AS parent,
         (SELECT COALESCE(SUM(il.quantity_on_hand
             - COALESCE((SELECT SUM(r.quantity) FROM payment_reservations r WHERE r.lot_id = il.id), 0)
             - COALESCE((SELECT SUM(h.quantity) FROM customer_order_holds h WHERE h.lot_id = il.id), 0)), 0)::text
           FROM inventory_lots il WHERE il.location_id = sp.location_id AND il.product_id = p.id
             AND ${sellableLotSql('il', today)}) AS free
       FROM store_products sp
+      ${promotionJoinSql(new Date())}
       JOIN products p ON p.id = sp.product_id
       JOIN locations l ON l.id = sp.location_id
       LEFT JOIN units u ON u.id = p.base_unit_id
+      LEFT JOIN categories c ON c.id = p.category_id AND c.is_active = true
+      LEFT JOIN categories pc ON pc.id = c.parent_id
       WHERE sp.is_active = true AND sp.selling_price > 0 AND p.is_active = true AND p.deleted_at IS NULL
         AND l.location_type = 'STORE' AND l.is_active = true AND l.deleted_at IS NULL
       ORDER BY p.name, p.id, l.name
@@ -66,11 +75,20 @@ export class CustomerData {
       const max = Prisma.Decimal.min(whole ? free.floor() : free, MAX_ADVERTISED);
       const product = byId.get(r.productId) ?? {
         productId: r.productId, name: r.name, folded: fold(r.name), unit: r.unitName, allowFraction: !whole, offers: [],
+        categories: [r.category, r.parent].filter((c): c is string => !!c),
       };
-      product.offers.push({ storeId: r.storeId, storeName: r.storeName, price: new Prisma.Decimal(r.price), available: max.greaterThan(0), max });
+      const price = new Prisma.Decimal(r.price), regular = new Prisma.Decimal(r.regular);
+      product.offers.push({ storeId: r.storeId, storeName: r.storeName, price, regular: price.lessThan(regular) ? regular : null, available: max.greaterThan(0), max });
       byId.set(r.productId, product);
     }
     return [...byId.values()];
+  }
+
+  /** Best sellers of each store (same rule as the shop: distinct valid invoices, last 30 days, max 6). */
+  async bestSellers(storeIds: string[]) {
+    const out = new Map<string, { productId: string; rank: number }[]>();
+    for (const id of storeIds) out.set(id, await bestSellers(this.db, id));
+    return out;
   }
 
   /** The signed-in customer's own orders only (newest first). No address, phone or payment reference. */

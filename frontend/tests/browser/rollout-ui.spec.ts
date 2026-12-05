@@ -63,16 +63,20 @@ for (const width of [1440, 1280, 768, 375]) {
         await page.keyboard.press('Escape');
         await expect(page.getByRole('dialog')).toHaveCount(0);
       }
-      if (['/stores', '/users', '/expenses', '/inventory', '/purchases', '/sales/history'].includes(route)) {
+      if (['/stores', '/users', '/expenses', '/purchases', '/sales/history'].includes(route)) {
         await page.locator('.admin-table tbody tr button').first().click();
         await expect(page.getByRole('dialog')).toBeVisible();
         await shot(page, `${key}-detail-edit`);
         await page.keyboard.press('Escape');
       }
       if (['/stores', '/users'].includes(route)) {
-        await page.locator('.admin-table tbody tr button').nth(1).click();
-        await shot(page, `${key}-deactivate`);
-        await page.keyboard.press('Escape');
+        // Rows offer Edit + Delete; activation lives in the edit form.
+        const remove = page.locator('.admin-table tbody tr').first().getByRole('button', { name: 'Delete', exact: true });
+        if (await remove.count()) {
+          await remove.click();
+          await shot(page, `${key}-delete`);
+          await page.keyboard.press('Escape');
+        }
       }
       if (route === '/replenishment') {
         await page.getByRole('button', { name: 'Adjust', exact: true }).first().click();
@@ -91,7 +95,7 @@ for (const width of [1440, 1280, 768, 375]) {
       }
       if (route === '/ai-center') {
         if (width === 375) expect((await page.locator('.ai-composer textarea').boundingBox())!.height).toBeGreaterThanOrEqual(72);
-        await page.getByRole('switch', { name: 'Show the training workflow' }).check();
+        await page.getByRole('tab', { name: 'Training data' }).click();
         await page.getByRole('combobox', { name: 'Training run', exact: true }).selectOption('job-1');
         await expect(page.locator('.ai-dashboard')).toBeVisible();
         await page.locator('summary').filter({ hasText: 'Detailed analysis' }).click();

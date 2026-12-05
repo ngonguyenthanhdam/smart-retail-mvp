@@ -186,6 +186,7 @@ test('Authentication API with the migrated test database', { timeout: 90_000 }, 
         'id',
         'location',
         'locationId',
+        'phone',
         'role',
         'username',
       ]);
@@ -204,10 +205,18 @@ test('Authentication API with the migrated test database', { timeout: 90_000 }, 
         secret: process.env.JWT_SECRET,
         algorithms: ['HS256'],
       });
-      assert.deepEqual(Object.keys(payload).sort(), ['exp', 'iat', 'sub']);
+      // BUG-SEC-02: `jti` makes each session revocable; `pwd` is a short digest that ties the session to the current password.
+      assert.deepEqual(Object.keys(payload).sort(), ['exp', 'iat', 'jti', 'pwd', 'sub']);
+      assert.match(payload.pwd, /^[\w-]{16}$/);
       assert.equal(payload.sub, admin.id);
       assert.equal(payload.exp - payload.iat, 28800);
       assert.equal(response.headers.get('cache-control'), 'no-store');
+      // OBS-09: API-wide security headers; the framework is not advertised.
+      assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(response.headers.get('x-frame-options'), 'DENY');
+      assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+      assert.equal(response.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
+      assert.equal(response.headers.get('x-powered-by'), null);
     },
   );
 
@@ -257,6 +266,64 @@ test('Authentication API with the migrated test database', { timeout: 90_000 }, 
     });
   }
 
+  // BUG-SEC-02 (QA 2026-12-05): a copied session cookie kept working after sign-out and after a password change.
+  await t.test('A signed-out token is refused even if it was copied before sign-out', async () => {
+    const user = await createUser('revoke', 'STAFF', storeA.id);
+    const cookie = cookieFrom(await login(user.username));
+    assert.equal((await request('/auth/me', { cookie })).status, 200);
+    assert.equal((await request('/auth/logout', { method: 'POST', cookie, origin: trustedOrigin })).status, 204);
+    assert.equal((await request('/auth/me', { cookie })).status, 401);
+    // A new sign-in gets a new, working session.
+    assert.equal((await request('/auth/me', { cookie: cookieFrom(await login(user.username)) })).status, 200);
+  });
+
+  await t.test('Changing the password ends sessions issued with the old password', async () => {
+    const user = await createUser('pwchange', 'STAFF', storeA.id);
+    const cookie = cookieFrom(await login(user.username));
+    assert.equal((await request('/auth/me', { cookie })).status, 200);
+    await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(`${password}-new`, 4) } });
+    assert.equal((await request('/auth/me', { cookie })).status, 401);
+    assert.equal((await request('/auth/me', { cookie: cookieFrom(await login(user.username, `${password}-new`)) })).status, 200);
+  });
+
+  // BUG-SEC-01 (QA 2026-12-05): unlimited wrong passwords allowed online guessing.
+  await t.test('Five wrong passwords lock that account for 5 minutes; other accounts still sign in', async () => {
+    const victim = await createUser('lockout', 'STAFF', storeA.id);
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      const response = await login(victim.username, `${password}x${attempt}`);
+      assert.equal(response.status, 401);
+      const body = await response.json();
+      assert.equal(body.message, 'Invalid username/email or password.');
+      assert.equal(body.remainingAttempts, 5 - attempt);
+    }
+    const fifth = await login(victim.username, `${password}x5`);
+    assert.equal(fifth.status, 429);
+    const locked = await fifth.json();
+    assert.equal(locked.code, 'LOGIN_LOCKED');
+    assert.ok(locked.retryAfterSeconds > 0 && locked.retryAfterSeconds <= 300);
+    // Locked: even the right password, by username or by email, is refused and sets no cookie.
+    for (const identifier of [victim.username, victim.email.toUpperCase()]) {
+      const response = await login(identifier);
+      assert.equal(response.status, 429);
+      assert.equal((await response.json()).code, 'LOGIN_LOCKED');
+      assert.equal(response.headers.get('set-cookie'), null);
+    }
+    // Another account is not affected.
+    assert.equal((await login(admin.username)).status, 200);
+    // Unknown identifiers follow the same rule, so a lock does not reveal whether an account exists.
+    const unknown = `${namespace}_nobody@example.test`;
+    for (let attempt = 1; attempt <= 4; attempt += 1) assert.equal((await login(unknown, 'wrong-password')).status, 401);
+    assert.equal((await login(unknown, 'wrong-password')).status, 429);
+  });
+
+  await t.test('A successful sign-in resets the failed-attempt count', async () => {
+    const user = await createUser('lockreset', 'STAFF', storeA.id);
+    for (let round = 0; round < 2; round += 1) {
+      for (let attempt = 1; attempt <= 4; attempt += 1) assert.equal((await login(user.username, 'wrong-password')).status, 401);
+      assert.equal((await login(user.username)).status, 200);
+    }
+  });
+
   await t.test('Requests without an authentication cookie receive 401', async () => {
     assert.equal((await request('/auth/me')).status, 401);
   });
@@ -273,6 +340,7 @@ test('Authentication API with the migrated test database', { timeout: 90_000 }, 
         'id',
         'location',
         'locationId',
+        'phone',
         'role',
         'username',
       ]);

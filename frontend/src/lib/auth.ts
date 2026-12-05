@@ -10,6 +10,8 @@ export type CurrentUser = {
   username: string;
   email: string;
   fullName: string;
+  /** Contact phone (customers); null when the account has none yet. */
+  phone?: string | null;
   role: AccountRole;
   locationId: string | null;
   location: { id: string; code: string; name: string } | null;
@@ -18,7 +20,14 @@ export type CurrentUser = {
 export type LoginCredentials = { identifier: string; password: string };
 
 export class AuthRequestError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+    /** Sign-in only: wrong-password attempts left before the account is locked. */
+    readonly remainingAttempts?: number,
+    /** Sign-in only: seconds until a locked account may try again. */
+    readonly retryAfterSeconds?: number,
+  ) {
     super('Authentication request failed');
     this.name = 'AuthRequestError';
   }
@@ -33,7 +42,14 @@ async function authRequest(path: string, options?: RequestInit): Promise<Respons
     signal: AbortSignal.timeout(10_000),
   });
 
-  if (!response.ok) throw new AuthRequestError(response.status);
+  if (!response.ok) {
+    // Validation errors carry a machine code (INVALID_PHONE, PASSWORD_MISMATCH, EMAIL_TAKEN…).
+    const body: unknown = await response.json().catch(() => null);
+    const field = (name: string) => (body && typeof body === 'object' && name in body ? (body as Record<string, unknown>)[name] : undefined);
+    const code = typeof field('code') === 'string' ? (field('code') as string) : undefined;
+    const count = (name: string) => (typeof field(name) === 'number' ? (field(name) as number) : undefined);
+    throw new AuthRequestError(response.status, code, count('remainingAttempts'), count('retryAfterSeconds'));
+  }
 
   return response;
 }
@@ -52,9 +68,27 @@ export async function login(credentials: LoginCredentials): Promise<CurrentUser>
   return response.json();
 }
 
-export async function register(input: { fullName: string; email: string; password: string }): Promise<CurrentUser> {
+export type RegistrationInput = {
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  confirmPassword: string;
+};
+
+export async function register(input: RegistrationInput): Promise<CurrentUser> {
   const response = await authRequest('register', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  return response.json();
+}
+
+/** A customer updates their own name and phone. Order contact details are never written here. */
+export async function updateProfile(input: { fullName: string; phone: string }): Promise<CurrentUser> {
+  const response = await authRequest('me', {
+    method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
   });

@@ -83,7 +83,8 @@ test('Admin selects stores and defaults, uploads a preview, and retains form val
   for (const name of ['sku', 'barcode', 'purchaseUnitId', 'purchaseToBaseRatio', 'trackExpiry', 'shelfLifeDays', 'isActive'])
     await expect(dialog.locator(`[name="${name}"]`)).toHaveCount(0);
   await dialog.locator('[name="name"]').fill('Fish');
-  await expect(dialog.locator('[name="categoryId"]')).toHaveCount(0);
+  // Task 02: an optional category choice (no retired group management); left empty it is not sent.
+  await expect(dialog.locator('[name="categoryId"]')).toHaveValue('');
   await dialog.locator('[name="baseUnitId"]').selectOption(unit.id);
   await dialog.locator('[name="defaultSellingPrice"]').fill('12500');
   await dialog.locator('[name="defaultMinStockLevel"]').fill('2');

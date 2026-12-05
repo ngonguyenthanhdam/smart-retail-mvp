@@ -93,7 +93,7 @@ export function parseProduct(input: unknown, partial: boolean) {
     ...(body.isGlobalAllStores !== undefined ? { isGlobalAllStores: booleanValue(body.isGlobalAllStores) } : {}),
     ...(body.barcode !== undefined ? { barcode: optionalText(body.barcode, 'Barcode', 100) } : {}),
     ...(body.categoryId !== undefined
-      ? { categoryId: uuidValue(body.categoryId) }
+      ? { categoryId: body.categoryId === null || body.categoryId === '' ? null : uuidValue(body.categoryId) }
       : {}),
     ...(!partial || body.baseUnitId !== undefined
       ? { baseUnitId: uuidValue(body.baseUnitId) }

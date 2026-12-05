@@ -54,9 +54,6 @@ export function CatalogCard({
         </span>
       </div>
       <div className="catalog-product-body">
-        <div className="product-meta">
-          <span>{product.sku}</span>
-        </div>
         <h2>{product.name}</h2>
         <div className="product-facts">
           <span>

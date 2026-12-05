@@ -23,6 +23,8 @@
     "prisma:seed": "npm run build && prisma db seed",
     "seed:demo": "npm run build && node dist/prisma/demo.js",
     "seed:forecast-demo": "npm run build && node dist/prisma/forecast-demo.js",
+    "seed:presentation": "npm run build && node --no-deprecation dist/prisma/presentation-data.js",
+    "catalog:categories": "npm run build && node dist/prisma/catalog-categories.js",
     "db:backup": "node ../scripts/backup-database.cjs",
     "demo:export": "npm run build && node ../scripts/demo-snapshot.cjs export",
     "demo:check": "node ../scripts/demo-snapshot.cjs check",

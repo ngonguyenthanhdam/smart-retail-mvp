@@ -176,9 +176,11 @@ export function SaleForm({
   const stock = (id: string) =>
     Number(catalog?.inventory.find((row) => row.productId === id)?.sellableQuantity ?? '0');
   const setting = (id: string) => products.find((p) => p.productId === id);
+  // POS charges the same effective price as the shop (store promotion in effect, else regular price).
+  const unitPrice = (row?: StoreProduct) => row?.effectivePrice ?? row?.sellingPrice ?? '0';
   const fractional = (id: string) => setting(id)?.product.baseUnit?.allowFraction === true;
   const subtotal = lines.reduce(
-    (sum, line) => sum + lineCents(line.quantity, setting(line.productId)?.sellingPrice ?? '0'),
+    (sum, line) => sum + lineCents(line.quantity, unitPrice(setting(line.productId))),
     BigInt(0),
   );
   const discountValue = canDiscount ? discount : '0';
@@ -368,7 +370,7 @@ export function SaleForm({
                   locked || available <= 0 || (!!selected && Number(selected.quantity) >= available)
                 }
                 onClick={() => add(row.productId)}
-                aria-label={dynamic.addProduct(row.product.name, formatMoney(row.sellingPrice))}
+                aria-label={dynamic.addProduct(row.product.name, formatMoney(unitPrice(row)))}
               >
                 <ProductImage
                   name={row.product.name}
@@ -383,8 +385,9 @@ export function SaleForm({
                   <span className="product-sku">{row.product.sku}</span>
                   <h3>{row.product.name}</h3>
                   <strong>
-                    {formatMoney(row.sellingPrice)}{' '}
+                    {formatMoney(unitPrice(row))}{' '}
                     <small>/ {unitLabel(row.product.baseUnit)}</small>
+                    {row.promotion && <s className="pos-regular-price pos-regular-block">{formatMoney(row.sellingPrice)}</s>}
                   </strong>
                   <span
                     className={`stock-label ${available <= 0 ? 'is-empty' : available <= Number(row.minStockLevel ?? 0) ? 'is-low' : ''}`}
@@ -488,7 +491,7 @@ export function SaleForm({
                 <div className="cart-line-content">
                   <h3>{row.product.name}</h3>
                   <p>
-                    {formatMoney(row.sellingPrice)} / {unitLabel(row.product.baseUnit)}
+                    {formatMoney(unitPrice(row))}{row.promotion && <> <s className="pos-regular-price">{formatMoney(row.sellingPrice)}</s></>} / {unitLabel(row.product.baseUnit)}
                   </p>
                   <div className="quantity-control">
                     <button
@@ -549,7 +552,7 @@ export function SaleForm({
                     <Trash2 size={15} />
                   </button>
                   <strong>
-                    {formatMoney(formatCents(lineCents(line.quantity, row.sellingPrice)))}
+                    {formatMoney(formatCents(lineCents(line.quantity, unitPrice(row))))}
                   </strong>
                 </div>
               </article>

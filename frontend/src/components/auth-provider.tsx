@@ -16,6 +16,7 @@ import {
   fetchCurrentUser,
   login,
   logout,
+  updateProfile as saveProfile,
   type CurrentUser,
   type LoginCredentials,
 } from '@/lib/auth';
@@ -31,6 +32,7 @@ type AuthContextValue = AuthState & {
   retry: () => void;
   refresh: () => void;
   adopt: (user: CurrentUser) => void;
+  updateProfile: (input: { fullName: string; phone: string }) => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -96,14 +98,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState({ status: 'authenticated', user });
   }, []);
 
+  const updateProfile = useCallback(async (input: { fullName: string; phone: string }) => {
+    const user = await saveProfile(input);
+    ++requestVersion.current;
+    setState((current) =>
+      current.status === 'authenticated' && current.user.id === user.id ? { status: 'authenticated', user } : current,
+    );
+  }, []);
+
   const retry = useCallback(() => {
     setState({ status: 'loading', user: null });
     loadCurrentUser();
   }, [loadCurrentUser]);
 
   const value = useMemo(
-    () => ({ ...state, signIn, signOut, retry, refresh: loadCurrentUser, adopt }),
-    [state, signIn, signOut, retry, loadCurrentUser, adopt],
+    () => ({ ...state, signIn, signOut, retry, refresh: loadCurrentUser, adopt, updateProfile }),
+    [state, signIn, signOut, retry, loadCurrentUser, adopt, updateProfile],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

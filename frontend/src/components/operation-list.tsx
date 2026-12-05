@@ -4,7 +4,7 @@ import { Feedback } from '@/i18n/feedback';
 import { useMessages } from '@/i18n/provider';
 import type { vi } from '@/i18n/vi';
 import { FilterPanel } from './filter-panel';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Children, Fragment, cloneElement, isValidElement, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { useAuth } from '@/components/auth-provider';
 import { apiRequest } from '@/lib/api';
 import { catalogError, allOptions, type Page } from '@/lib/catalog';
@@ -14,6 +14,26 @@ import { operationRowMeta, pageCount, type OperationRowMeta } from '@/lib/row-nu
 export type { OperationRowMeta };
 
 import { Plus } from 'lucide-react';
+
+/**
+ * Gives each rendered cell the column name as `data-label` (card layout under 1200px) and marks
+ * the actions column. Pages keep returning plain <th>/<td> cells; nothing about the data changes.
+ */
+function labelCells(cells: ReactNode, columns: string[], actionsLabel: string) {
+  const list =
+    isValidElement<{ children?: ReactNode }>(cells) && cells.type === Fragment
+      ? Children.toArray(cells.props.children)
+      : Children.toArray(cells);
+  return list.map((cell, index) => {
+    if (!isValidElement<{ className?: string }>(cell)) return cell;
+    const label = columns[index];
+    const actions = label === actionsLabel;
+    return cloneElement(cell as ReactElement<Record<string, unknown>>, {
+      'data-label': label,
+      ...(actions ? { className: [cell.props.className, 'actions-cell'].filter(Boolean).join(' ') } : {}),
+    });
+  });
+}
 
 export function OperationList<T extends { id: string }>({
   path,
@@ -33,7 +53,8 @@ export function OperationList<T extends { id: string }>({
 }: {
   path: string;
   title: string;
-  description: string;
+  /** Optional: page headers no longer show a generic description line. */
+  description?: string;
   createLabel?: string;
   onCreate?: () => void;
   revision: number;
@@ -62,6 +83,7 @@ export function OperationList<T extends { id: string }>({
   const [retry, setRetry] = useState(0);
   const [data, setData] = useState<Page<T> | null>(null);
   const [error, setError] = useState('');
+  const [formError, setFormError] = useState('');
   useEffect(() => {
     const abort = new AbortController();
     const params = new URLSearchParams();
@@ -105,7 +127,7 @@ export function OperationList<T extends { id: string }>({
         <div className="page-heading">
           <div>
             <Heading>{title}</Heading>
-            <p className="page-description">{description}</p>
+            {description && <p className="page-description">{description}</p>}
           </div>
           {onCreate && (
             <button className="primary-button" onClick={onCreate}>
@@ -138,6 +160,12 @@ export function OperationList<T extends { id: string }>({
               e.preventDefault();
               const f = new FormData(e.currentTarget);
               const v = (key: string) => String(f.get(key) ?? '');
+              // Same rule as the server (400 otherwise): the range must not be reversed.
+              if (v('from') && v('to') && v('from') > v('to')) {
+                setFormError(o.invalidRange);
+                return;
+              }
+              setFormError('');
               setData(null);
               setQuery({
                 search: v('search'),
@@ -161,7 +189,7 @@ export function OperationList<T extends { id: string }>({
                   <option value="">{o.allLocations}</option>
                   {locations.map((l) => (
                     <option key={l.id} value={l.id}>
-                      {l.code} · {l.name}
+                      {l.name}
                     </option>
                   ))}
                 </select>
@@ -198,7 +226,8 @@ export function OperationList<T extends { id: string }>({
               <label htmlFor="operation-to">{o.to}</label>
               <input id="operation-to" name="to" type="date" defaultValue={query.to} />
             </div>
-            <button className="secondary-button">{a.applyFilters}</button>
+            <button type="submit" className="primary-button">{a.applyFilters}</button>
+            {formError && <p className="form-error admin-filter-error" role="alert">{formError}</p>}
           </form>
         </FilterPanel>
         {!data && !error && (
@@ -215,7 +244,7 @@ export function OperationList<T extends { id: string }>({
         {!!data?.items.length && <p className="table-scroll-hint">{statusCopy.tableHint}</p>}
         {!!data?.items.length && (
           <div className="admin-table-scroll" tabIndex={0} role="region" aria-label={title}>
-            <table className="admin-table">
+            <table className="admin-table responsive-table operation-table">
               <thead>
                 <tr>
                   {rowNumbers && (
@@ -243,8 +272,8 @@ export function OperationList<T extends { id: string }>({
                   const meta = operationRowMeta(data.page, data.pageSize, index);
                   return (
                     <tr key={record.id}>
-                      {rowNumbers && <td className="row-number-cell">{meta.rowNumber}</td>}
-                      {row(record, meta)}
+                      {rowNumbers && <td className="row-number-cell" data-label={o.rowNumber}>{meta.rowNumber}</td>}
+                      {labelCells(row(record, meta), columns, a.actions)}
                     </tr>
                   );
                 })}

@@ -1,5 +1,4 @@
 'use client';
-import { useFunctionalCopy } from '@/i18n/functional';
 import { useSessionState } from '@/lib/use-session-state';
 import { useFormatters } from '@/i18n/formatters';
 import { Feedback } from '@/i18n/feedback';
@@ -24,7 +23,6 @@ import { operationTone } from '@/lib/presentation-status';
 
 export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
   const { displayDate } = useFormatters();
-  const f = useFunctionalCopy();
   const pay = usePaymentCopy();
   const walletCopy = useWalletCopy();
   const { t, o, a } = usePageCopy();
@@ -56,11 +54,7 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
     <div className="page-content sales-workspace">
       <div className="page-heading">
         <div>
-          <p className="eyebrow">{t.storeTransactions}</p>
           <h1>{canSell ? t.sales : t.salesHistory}</h1>
-          <p className="page-description">
-            {history ? t.lookUpRecordedStoreInvoices : t.selectProductsReviewTheCartAndComplete}
-          </p>
         </div>
         {canSell && <div className="segmented-control" aria-label={t.salesMode}>
           <button
@@ -84,7 +78,6 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
         </div>}
         {historyOnly && user?.role === 'STAFF' && <Link className="primary-button" href="/sales">{t.backToSales}</Link>}
       </div>
-      {historyOnly && <p className="field-hint">{f.salesRetention}</p>}
       {error && (
         <p className="form-error" role="alert">
           {<Feedback text={error} />}
@@ -125,7 +118,7 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
       )}
       {history && view === 'wallet' && (
         <div role="tabpanel" id="sales-history-panel-wallet" aria-labelledby="sales-history-tab-wallet">
-          <WalletHistory hint={t.walletLedgerHint} />
+          <WalletHistory />
         </div>
       )}
       {history && view === 'invoices' && (
@@ -137,7 +130,6 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
             path="/sales"
             paymentFilter={pay}
             title={t.salesHistory}
-            description={t.lookUpRecordedStoreInvoices}
             revision={revision}
             statuses={['COMPLETED', 'VOIDED']}
             columns={[o.saleCode, o.soldAt, o.location, o.total, a.status, a.actions]}
@@ -151,7 +143,7 @@ export function SalesPage({ historyOnly = false }: { historyOnly?: boolean }) {
                     </span>
                   )}
                 </th>
-                <td>{displayDate(sale.soldAt)}</td>
+                <td className="nowrap-cell">{displayDate(sale.soldAt)}</td>
                 <td>{sale.location?.name ?? a.noValue}</td>
                 <td className="numeric-cell">{formatMoney(sale.totalAmount)}</td>
                 <td>

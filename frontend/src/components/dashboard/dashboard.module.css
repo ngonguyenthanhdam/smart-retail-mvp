@@ -56,11 +56,11 @@
   align-items: center;
   justify-content: center;
   gap: var(--rs-space-2);
-  min-height: 40px;
-  padding: 9px 13px;
+  min-height: 42px;
+  padding: 8px 16px;
   border: 1px solid var(--ds-control-border);
   border-radius: var(--rs-radius-sm);
-  font-size: var(--rs-text-control) !important;
+  font-size: 14px !important;
   font-weight: 600 !important;
   line-height: 1.4;
   text-decoration: none;
@@ -78,7 +78,8 @@
 }
 .secondaryButton {
   background: var(--ds-surface);
-  color: var(--ds-text);
+  color: var(--rs-green-800);
+  border-color: #c7d6cf;
 }
 .secondaryButton:hover {
   background: var(--ds-primary-soft);
@@ -96,7 +97,10 @@
 }
 .filters {
   display: grid;
-  grid-template-columns: 1.1fr 1fr 1fr 1.3fr 148px;
+  /* Period · From · To · Store · Payment method · Apply — one row on wide screens. */
+  grid-template-columns:
+    minmax(120px, 1fr) minmax(140px, 1fr) minmax(140px, 1fr) minmax(170px, 1.4fr)
+    minmax(150px, 1.1fr) auto;
   align-items: end;
   gap: var(--rs-space-3);
 }
@@ -107,23 +111,26 @@
   min-width: 0;
 }
 .field label {
-  font-size: var(--rs-text-sm);
-  font-weight: var(--ds-label-strong-weight);
-  color: var(--ds-text);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ds-label-color);
   line-height: 1.5;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .field input,
 .field select {
   min-width: 0;
   width: 100%;
   max-width: 100%;
-  height: 40px;
+  height: 42px;
   border: 1px solid var(--ds-control-border);
   border-radius: var(--rs-radius-sm);
   background: var(--ds-surface);
   color: var(--ds-text);
   padding: 7px 10px;
-  font-size: var(--rs-text-sm);
+  font-size: 14px;
   color-scheme: light;
 }
 .field input:hover,
@@ -226,7 +233,7 @@
 }
 .salesFacts {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: 0 var(--rs-space-4) var(--rs-space-2) !important;
   border: 1px solid var(--ds-border);
   border-radius: var(--rs-radius-lg);
@@ -236,7 +243,7 @@
 .salesFacts > div { padding: var(--rs-space-3) var(--rs-space-4); min-width: 0; }
 .salesFacts > div + div { border-left: 1px solid var(--ds-border); }
 .salesFacts .highlightFact { background: var(--ds-accent-surface); color: var(--ds-primary); }
-.salesFacts dt { font-size: var(--rs-text-xs); margin-bottom: var(--rs-space-1); color: var(--ds-label-color); font-weight: var(--ds-label-weight); }
+.salesFacts dt { font-size: var(--rs-text-sm); margin-bottom: var(--rs-space-1); color: var(--ds-label-color); font-weight: var(--ds-label-weight); }
 .salesFacts dd { font-size: var(--rs-text-section); font-weight: 650; overflow-wrap: anywhere; }
 
 .chartBody {
@@ -275,15 +282,33 @@
   font-weight: 600;
 }
 .chartCanvas {
+  position: relative;
   width: 100%;
-  height: 196px;
+  height: 240px;
 }
 .chartCanvas svg {
   display: block;
   width: 100%;
-  height: 196px;
+  height: 240px;
   overflow: visible;
 }
+.chartTooltip {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--rs-radius-sm);
+  background: var(--ds-surface);
+  box-shadow: 0 4px 14px #043c301f;
+  font-size: var(--rs-text-sm);
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 12px));
+}
+.chartTooltip span { color: var(--ds-muted); }
+.chartTooltip strong { color: var(--ds-text); font-size: 14px; }
 .chartCanvas text {
   font-size: var(--rs-text-sm);
   fill: var(--ds-muted);
@@ -291,11 +316,13 @@
 }
 .chartGrid {
   stroke: var(--ds-border);
-  stroke-dasharray: 3 4;
+}
+.chartBaseline {
+  stroke: var(--ds-control-border);
 }
 .chartLine {
-  stroke: var(--ds-primary);
-  stroke-width: 2.4;
+  stroke: var(--rs-green-700);
+  stroke-width: 2.75;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
@@ -386,7 +413,7 @@
 .alerts dt {
   flex: 1;
   min-width: 0;
-  font-size: var(--rs-text-sm);
+  font-size: 14px;
   font-weight: var(--ds-label-strong-weight);
   line-height: 1.4;
 }
@@ -399,9 +426,9 @@
   margin-top: 3px;
 }
 .alerts dd {
-  font-size: var(--rs-text-base);
+  font-size: 18px;
   font-weight: 700;
-  min-width: 44px;
+  min-width: 48px;
   padding: 5px 10px;
   border-radius: var(--rs-radius-md);
   text-align: center;
@@ -425,7 +452,7 @@
   justify-content: space-between;
   align-items: baseline;
   gap: var(--rs-space-3);
-  font-size: var(--rs-text-sm);
+  font-size: 14px;
 }
 .inventoryFacts dt {
   color: var(--ds-label-color);
@@ -436,7 +463,9 @@
   text-align: right;
 }
 .inventoryFacts > div:first-child dd {
-  font-size: 15px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ds-text);
 }
 .inventoryFooter {
   padding: 0 var(--ds-card-padding) var(--rs-space-3);
@@ -757,8 +786,9 @@
   .filters {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .storeField {
-    grid-column: span 2;
+  .applyButton {
+    justify-self: start;
+    min-width: 140px;
   }
   .products li {
     padding-block: var(--rs-space-3);
@@ -854,11 +884,13 @@
   .field:first-child {
     grid-column: 1 / -1;
   }
-  .storeField {
+  .storeField,
+  .field:nth-last-child(2) {
     grid-column: 1 / -1;
   }
   .applyButton {
     grid-column: 1 / -1;
+    justify-self: stretch;
   }
   .field input,
   .field select {
@@ -889,8 +921,6 @@
   .salesFacts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .salesFacts > div { padding: var(--rs-space-3); }
   .salesFacts > div + div { padding-left: var(--rs-space-3); }
-  .salesFacts > div:nth-child(3) { border-left: 0; }
-  .salesFacts > div:nth-child(n+3) { border-top: 1px solid var(--ds-border); }
   .salesFacts dd { font-size: var(--rs-text-section); }
   .chartBody {
     padding: 0 14px;

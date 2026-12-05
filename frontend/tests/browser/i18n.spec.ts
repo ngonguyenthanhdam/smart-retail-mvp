@@ -42,7 +42,7 @@ test('default VI, instant switching, validation, auth, persistence and navigatio
   page.on('pageerror', (e) => errors.push(e.message));
   await mockApi(page, { authenticated: false });
   await page.goto('/login?next=products');
-  await expect(page.getByRole('heading', { name: 'Chào mừng trở lại' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Đăng nhập' })).toBeVisible();
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   await expect(page.getByText('Nhập mật khẩu.', { exact: true })).toBeVisible();
   await page.locator('#identifier').fill('test');
@@ -116,7 +116,10 @@ test('AI results and every analysis chart keep raw unit selection and display kg
   await mockApi(page);
   await page.goto('/ai-center');
   await page.getByRole('button', { name: 'English', exact: true }).click();
-  await page.getByRole('switch', { name: 'Show the training workflow' }).check();
+  // Prompt 03: the training workflow sits in the Training data tab (no show/hide switch).
+  await page.getByRole('tab', { name: 'Training data' }).click();
+  await expect(page).toHaveURL(/#ai-data$/);
+  await expect(page.getByRole('switch')).toHaveCount(0);
   await page.getByRole('combobox', { name: 'Training run', exact: true }).selectOption('job-1');
   await expect(page.getByRole('combobox', { name: 'Chart unit', exact: true })).toHaveValue('KG');
   await expect(page.getByRole('combobox', { name: 'Chart unit', exact: true })).toContainText('kg');
@@ -173,17 +176,19 @@ test('purchase and expense drafts retain original numeric values and notes', asy
   });
 });
 
-test('inventory lot dialog shows the same quantity and unit in both languages', async ({
+test('inventory list shows the same quantity and unit in both languages without a lots column', async ({
   page,
 }) => {
   await mockApi(page);
   await page.goto('/inventory');
-  await page.getByRole('button', { name: /Xem lô: / }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('500 kg', { exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: 'English', exact: true }).click();
-  await expect(dialog.getByText('500 kg', { exact: true })).toBeVisible();
-  await expect(dialog.getByText('5.000,25 VND', { exact: true })).toBeVisible();
+  const row = page.locator('.admin-table tbody tr').first();
+  await expect(row.getByText('500 kg', { exact: true })).toBeVisible();
+  // Prompt 01: lots stay in the system but the list no longer has a "View lots" action column.
+  await expect(row.getByRole('button')).toHaveCount(0);
+  await expect(row).not.toContainText('COFFEE');
+  await page.getByRole('button', { name: 'English', exact: true }).click();
+  await expect(row.getByText('500 kg', { exact: true })).toBeVisible();
+  await expect(page.locator('thead th')).toHaveCount(7);
 });
 
 test('password recovery and reset validation respond to locale', async ({ page }) => {
@@ -320,7 +325,7 @@ test('sales history tab and return link reflect the staff sales views', async ({
   await page.goto('/sales');
   await page.getByRole('button', { name: 'Lịch sử bán hàng', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Lịch sử bán hàng', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText('Tra cứu hóa đơn đã ghi nhận tại cửa hàng.').first()).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Hóa đơn', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page).toHaveURL(/\/sales$/);
   await page.goto('/sales/history');
   await page.getByRole('button', { name: 'English', exact: true }).click();

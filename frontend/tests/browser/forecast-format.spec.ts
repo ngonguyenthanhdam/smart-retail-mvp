@@ -43,7 +43,8 @@ for (const locale of ['vi', 'en'])
     // The chart uses the unrounded daily values; rounding only affects text labels.
     const chart = page.locator('.demand-chart-canvas svg');
     const pointY = Number(await chart.locator('circle').getAttribute('cy'));
-    expect(pointY).toBeCloseTo(190 - (6.071429 * 155) / 9.99999, 5);
+    // Prompt 03: taller plot area (35–220 px); same exact (unsmoothed) value mapping.
+    expect(pointY).toBeCloseTo(220 - (6.071429 * 185) / 9.99999, 5);
     expect(sample).toEqual(original);
     expect(api.writes).toEqual([]);
     expect(errors).toEqual([]);

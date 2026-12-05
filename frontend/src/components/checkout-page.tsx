@@ -3,50 +3,43 @@ import { LoaderCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { useShopCart } from '@/components/shop-page';
+import { useAuth } from '@/components/auth-provider';
+import { PriceChangeNotice, useCartCatalog, useShopCart } from '@/components/shop-page';
 import { useShopCopy } from '@/i18n/shop';
 import { ApiRequestError } from '@/lib/api';
 import { formatQuantity, formatVND } from '@/lib/format';
 import { normalizePhone } from '@/lib/shop-math';
-import { lineTotal, newRequestId, readStore, shopApi, subscribeShop, sumMoney, type ShopProduct } from '@/lib/shop';
+import { changedPrices, confirmPrices, lineTotal, newRequestId, readStore, shopApi, subscribeShop, sumMoney } from '@/lib/shop';
 
 export function CheckoutPage() {
   const { t } = useShopCopy();
   const router = useRouter();
+  const { user } = useAuth();
   const storeId = useSyncExternalStore(subscribeShop, readStore, () => null);
-  const [storeName, setStoreName] = useState('');
-  const [products, setProducts] = useState<Map<string, ShopProduct> | null>(null);
   const [reload, setReload] = useState(0);
   const { lines, save } = useShopCart(storeId);
-  const [fulfillment, setFulfillment] = useState<'PICKUP' | 'DELIVERY'>('PICKUP');
+  const { products, storeName, failed } = useCartCatalog(storeId, lines, reload);
+  // Delivery is the default; recipient name and phone start from the signed-in account and may be
+  // changed for this order only (the account profile is never updated from checkout).
+  const [fulfillment, setFulfillment] = useState<'PICKUP' | 'DELIVERY'>('DELIVERY');
   const [payment, setPayment] = useState<'CASH' | 'ZALOPAY'>('CASH');
-  const [form, setForm] = useState({ name: '', phone: '', address: '', note: '' });
+  const [form, setForm] = useState(() => ({ name: user?.fullName ?? '', phone: user?.phone ?? '', address: '', note: '' }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const request = useRef<{ key: string; id: string } | null>(null);
 
+  // Lines from before price tracking get the current price as their confirmed price.
   useEffect(() => {
-    if (!storeId || !lines.length) return;
-    let live = true;
-    (async () => {
-      const found = new Map<string, ShopProduct>();
-      for (let page = 1; page <= 10; page++) {
-        const result = await shopApi.products(storeId, '', page);
-        setStoreName(result.store.name);
-        for (const p of result.items) found.set(p.productId, p);
-        if (lines.every((l) => found.has(l.productId)) || page * result.pageSize >= result.total) break;
-      }
-      if (live) setProducts(found);
-    })().catch(() => { if (live) setMessage(t.loadFailed); });
-    return () => { live = false; };
-    // Reload on demand (price/stock change) or when the cart changes.
-  }, [storeId, lines, reload, t.loadFailed]);
+    if (products && lines.some((l) => l.price === undefined)) save(confirmPrices(lines, products));
+  }, [products, lines, save]);
+  const changes = products ? changedPrices(lines, products) : [];
 
   const priced = lines.map((l) => ({ ...l, product: products?.get(l.productId) }));
   const total = sumMoney(priced.flatMap((l) => (l.product ? [lineTotal(l.product.price, l.quantity)] : [])));
   const body = {
-    storeId, fulfillmentMethod: fulfillment, paymentMethod: payment, items: lines, expectedTotal: total,
+    storeId, fulfillmentMethod: fulfillment, paymentMethod: payment, expectedTotal: total,
+    items: lines.map(({ productId, quantity }) => ({ productId, quantity })),
     ...(fulfillment === 'DELIVERY' ? { contactName: form.name.trim(), contactPhone: form.phone.trim(), deliveryAddress: form.address.trim() } : {}),
     ...(form.note.trim() ? { note: form.note.trim() } : {}),
   };
@@ -62,7 +55,8 @@ export function CheckoutPage() {
     }
     setErrors(next);
     setMessage('');
-    if (Object.keys(next).length || priced.some((l) => !l.product)) return;
+    // The customer confirms any price change (e.g. a promotion started or ended) before paying.
+    if (Object.keys(next).length || priced.some((l) => !l.product) || changes.length) return;
     // Same content keeps the same request id, so a retry after a lost response returns the same order.
     const key = JSON.stringify(body);
     if (request.current?.key !== key) request.current = { key, id: newRequestId() };
@@ -93,8 +87,12 @@ export function CheckoutPage() {
     <label className="form-field">
       <span>{label}</span>
       <input value={form[key]} disabled={busy} aria-invalid={Boolean(errors[key])}
-        onChange={(e) => setForm({ ...form, [key]: e.target.value })} {...props} />
-      {errors[key] && <p className="field-error">{errors[key]}</p>}
+        aria-describedby={errors[key] ? `checkout-${key}-error` : undefined}
+        onChange={(e) => {
+          setForm({ ...form, [key]: e.target.value });
+          if (errors[key]) setErrors({ ...errors, [key]: '' });
+        }} {...props} />
+      {errors[key] && <p id={`checkout-${key}-error`} className="field-error">{errors[key]}</p>}
     </label>
   );
   return (
@@ -103,7 +101,7 @@ export function CheckoutPage() {
       <p className="shop-muted">{t.store}: <strong>{storeName}</strong></p>
       <fieldset className="shop-choice">
         <legend>{t.receive}</legend>
-        {(['PICKUP', 'DELIVERY'] as const).map((m) => (
+        {(['DELIVERY', 'PICKUP'] as const).map((m) => (
           <label key={m} className={fulfillment === m ? 'is-selected' : ''}>
             <input type="radio" name="fulfillment" checked={fulfillment === m} onChange={() => setFulfillment(m)} disabled={busy} />
             <strong>{m === 'PICKUP' ? t.pickup : t.delivery}</strong>
@@ -113,6 +111,7 @@ export function CheckoutPage() {
       </fieldset>
       {fulfillment === 'DELIVERY' && (
         <div className="shop-fields">
+          <p className="shop-muted shop-contact-hint">{t.contactHint}</p>
           {field('name', t.recipient, { autoComplete: 'name', maxLength: 150, required: true })}
           {field('phone', t.phone, { autoComplete: 'tel', inputMode: 'tel', maxLength: 20, required: true })}
           {field('address', t.address, { autoComplete: 'street-address', maxLength: 300, required: true })}
@@ -133,17 +132,19 @@ export function CheckoutPage() {
         <ul>
           {priced.map((l) => (
             <li key={l.productId}>
-              <span>{l.product?.name ?? '—'} × {formatQuantity(l.quantity)} {l.product?.unit.name ?? ''}</span>
+              <span>{l.product?.name ?? '—'} × {formatQuantity(l.quantity)} {l.product?.unit.name ?? ''}
+                {l.product?.promotion && <> · <s className="shop-regular-price">{formatVND(l.product.promotion.regularPrice)}</s> <strong className="shop-sale-price">{formatVND(l.product.price)}</strong></>}</span>
               <span>{l.product ? formatVND(lineTotal(l.product.price, l.quantity)) : ''}</span>
             </li>
           ))}
         </ul>
         <p className="shop-total"><span>{t.total}</span><strong>{formatVND(total)}</strong></p>
       </section>
-      {message && <p className="form-error" role="alert">{message}</p>}
+      {products && <PriceChangeNotice changes={changes} products={products} t={t} onConfirm={() => save(confirmPrices(lines, products))} />}
+      {(message || failed) && <p className="form-error" role="alert">{message || t.loadFailed}</p>}
       <div className="shop-actions">
         <Link className="secondary-button" href="/shop">{t.continueShopping}</Link>
-        <button type="submit" className="primary-button" disabled={busy || !products}>
+        <button type="submit" className="primary-button" disabled={busy || !products || changes.length > 0}>
           {busy ? <><LoaderCircle className="loading-icon" size={16} aria-hidden="true" /> {t.placing}</> : t.placeOrder}
         </button>
       </div>

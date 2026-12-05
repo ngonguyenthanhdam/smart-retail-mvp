@@ -31,6 +31,7 @@ test('a visitor browses the store without signing in and is sent to sign in befo
   await expect(page.getByRole('heading', { name: 'Mua sắm' })).toBeVisible();
   await page.getByRole('button', { name: 'Thêm vào giỏ' }).click();
   await page.getByRole('button', { name: 'Thêm vào giỏ' }).click();
+  await page.getByRole('button', { name: /Giỏ hàng/ }).click();
   await expect(page.locator('.shop-total strong')).toContainText('50.000');
   await page.getByRole('link', { name: 'Đặt hàng' }).click();
   await expect(page).toHaveURL(/\/login\?next=%2Fshop%2Fcheckout/);
@@ -49,9 +50,12 @@ test('a customer places a delivery order with validated contact data and sees it
   await page.goto('/shop');
   await page.getByRole('button', { name: 'Thêm vào giỏ' }).click();
   await page.getByRole('button', { name: 'Thêm vào giỏ' }).click();
+  await page.getByRole('button', { name: /Giỏ hàng/ }).click();
   await page.getByRole('link', { name: 'Đặt hàng' }).click();
   await expect(page.getByRole('heading', { name: 'Thanh toán đơn hàng' })).toBeVisible();
-  await page.getByText('Giao tận nơi', { exact: true }).click();
+  // Delivery is preselected and the recipient comes from the signed-in account.
+  await expect(page.getByRole('radio', { name: /Giao tận nơi/ })).toBeChecked();
+  await expect(page.getByLabel('Người nhận')).toHaveValue('Người dùng thử nghiệm');
   await page.getByLabel('Số điện thoại').fill('12345');
   await page.getByRole('button', { name: 'Xác nhận đặt hàng' }).click();
   await expect(page.getByText('Số điện thoại Việt Nam gồm 10 chữ số')).toBeVisible();

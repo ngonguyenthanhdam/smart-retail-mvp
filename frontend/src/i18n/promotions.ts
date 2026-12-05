@@ -1,0 +1,71 @@
+import { useLocale } from './provider';
+
+const vi = {
+  title: 'Giảm giá', hint: 'Giá giảm áp dụng cho khách mua online và bán tại quầy POS của cửa hàng bạn quản lý. Giá bán gốc không bị thay đổi.',
+  store: 'Cửa hàng', add: 'Tạo chương trình', edit: 'Sửa chương trình', search: 'Tìm sản phẩm',
+  views: { all: 'Tất cả', active: 'Đang áp dụng', upcoming: 'Sắp diễn ra', ended: 'Đã kết thúc' } as Record<string, string>,
+  status: { ACTIVE: 'Đang áp dụng', UPCOMING: 'Sắp diễn ra', ENDED: 'Đã kết thúc' } as Record<string, string>,
+  product: 'Sản phẩm', currentPrice: 'Giá bán hiện tại', promoPrice: 'Giá bán sau giảm', percent: 'Mức giảm',
+  startsAt: 'Thời gian bắt đầu', endsAt: 'Thời gian kết thúc', state: 'Trạng thái', actions: 'Thao tác', createdBy: 'Người tạo',
+  endedEarly: 'Kết thúc sớm lúc', choose: 'Chọn sản phẩm', vnd: 'VND, số nguyên', editShort: 'Sửa', endShort: 'Kết thúc',
+  save: 'Lưu', saving: 'Đang lưu…', cancel: 'Hủy', close: 'Đóng', endNow: 'Kết thúc ngay', delete: 'Xóa',
+  confirmEnd: 'Kết thúc chương trình này ngay? Sản phẩm trở về giá bán thông thường.',
+  confirmDelete: 'Xóa chương trình này? Hóa đơn đã bán không bị thay đổi.',
+  empty: 'Chưa có chương trình giảm giá.', loading: 'Đang tải…', retry: 'Thử lại', noProducts: 'Cửa hàng chưa có sản phẩm đang bán.',
+  saved: 'Đã lưu chương trình giảm giá.', ended: 'Đã kết thúc chương trình.', deleted: 'Đã xóa chương trình.',
+  startLocked: 'Chương trình đang chạy giữ nguyên thời gian bắt đầu.', productLocked: 'Không đổi sản phẩm sau khi tạo.',
+  rules: 'Giá sau giảm phải là số VND nguyên dương và thấp hơn giá bán hiện tại. Không được chồng thời gian với chương trình khác của cùng sản phẩm. Hết thời gian, sản phẩm tự trở về giá thường.',
+  errors: {
+    required: 'Nhập đủ sản phẩm, giá và thời gian.',
+    price: 'Giá sau giảm phải là số VND nguyên dương.',
+    notLower: 'Giá sau giảm phải thấp hơn giá bán hiện tại.',
+    time: 'Thời gian kết thúc phải sau thời gian bắt đầu và ở tương lai.',
+    INVALID_PROMO_PRICE: 'Giá sau giảm phải là số VND nguyên dương.',
+    PROMO_PRICE_NOT_LOWER: 'Giá sau giảm phải thấp hơn giá bán hiện tại.',
+    INVALID_PROMO_TIME: 'Thời gian không hợp lệ: kết thúc phải sau bắt đầu, ở tương lai, tối đa 366 ngày; bắt đầu không ở quá khứ.',
+    PROMOTION_OVERLAP: 'Sản phẩm này đã có chương trình giảm giá trùng thời gian tại cửa hàng.',
+    PRODUCT_NOT_AVAILABLE_AT_STORE: 'Sản phẩm không còn được bán tại cửa hàng.',
+    PROMOTION_ENDED: 'Chương trình đã kết thúc, không thể thay đổi.',
+    PROMOTION_STARTED: 'Chương trình đang chạy giữ nguyên thời gian bắt đầu.',
+    PROMOTION_ACTIVE: 'Hãy kết thúc chương trình đang chạy trước khi xóa.',
+    PROMOTION_NOT_STARTED: 'Chương trình chưa bắt đầu: hãy xóa thay vì kết thúc.',
+  } as Record<string, string>,
+  promoTag: 'Giá KM',
+};
+type Copy = typeof vi;
+const en: Copy = {
+  title: 'Promotions', hint: 'Sale prices apply to online customers and to the POS of the store you manage. The regular price is not changed.',
+  store: 'Store', add: 'New promotion', edit: 'Edit promotion', search: 'Search products',
+  views: { all: 'All', active: 'Running', upcoming: 'Upcoming', ended: 'Ended' },
+  status: { ACTIVE: 'Running', UPCOMING: 'Upcoming', ENDED: 'Ended' },
+  product: 'Product', currentPrice: 'Current price', promoPrice: 'Sale price', percent: 'Discount',
+  startsAt: 'Starts', endsAt: 'Ends', state: 'Status', actions: 'Actions', createdBy: 'Created by',
+  endedEarly: 'Ended early at', choose: 'Choose a product', vnd: 'VND, whole number', editShort: 'Edit', endShort: 'End',
+  save: 'Save', saving: 'Saving…', cancel: 'Cancel', close: 'Close', endNow: 'End now', delete: 'Delete',
+  confirmEnd: 'End this promotion now? The product returns to its regular price.',
+  confirmDelete: 'Delete this promotion? Completed invoices are not changed.',
+  empty: 'No promotions yet.', loading: 'Loading…', retry: 'Retry', noProducts: 'The store has no products on sale.',
+  saved: 'Promotion saved.', ended: 'Promotion ended.', deleted: 'Promotion deleted.',
+  startLocked: 'A running promotion keeps its start time.', productLocked: 'The product cannot change after creation.',
+  rules: 'The sale price must be a positive whole VND amount below the current price. Promotions of one product may not overlap. When it ends the product returns to its regular price.',
+  errors: {
+    required: 'Enter the product, price and times.',
+    price: 'The sale price must be a positive whole VND amount.',
+    notLower: 'The sale price must be lower than the current price.',
+    time: 'The end must be after the start and in the future.',
+    INVALID_PROMO_PRICE: 'The sale price must be a positive whole VND amount.',
+    PROMO_PRICE_NOT_LOWER: 'The sale price must be lower than the current price.',
+    INVALID_PROMO_TIME: 'Invalid time: the end must follow the start, be in the future and within 366 days; the start cannot be in the past.',
+    PROMOTION_OVERLAP: 'This product already has a promotion in that period at the store.',
+    PRODUCT_NOT_AVAILABLE_AT_STORE: 'This product is no longer sold at the store.',
+    PROMOTION_ENDED: 'The promotion has ended and cannot change.',
+    PROMOTION_STARTED: 'A running promotion keeps its start time.',
+    PROMOTION_ACTIVE: 'End the running promotion before deleting it.',
+    PROMOTION_NOT_STARTED: 'The promotion has not started: delete it instead.',
+  },
+  promoTag: 'Promo',
+};
+export function usePromotionsCopy() {
+  const { locale } = useLocale();
+  return { p: locale === 'en' ? en : vi, locale };
+}

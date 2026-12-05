@@ -15,6 +15,7 @@ export interface AuthenticatedUser {
   username: string;
   email: string;
   fullName: string;
+  phone: string | null;
   role: RoleCode;
   locationId: string | null;
   location: { id: string; code: string; name: string } | null;

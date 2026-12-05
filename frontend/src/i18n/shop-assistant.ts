@@ -2,7 +2,7 @@ import { useLocale } from './provider';
 
 const vi = {
   open: 'Trợ lý mua sắm', title: 'Trợ lý mua sắm', close: 'Đóng trợ lý', reset: 'Cuộc trò chuyện mới',
-  ready: 'AI sẵn sàng', limited: 'Đang trả lời từ dữ liệu cửa hàng', placeholder: 'Hỏi về sản phẩm, giá, đơn hàng…',
+  ready: 'Sẵn sàng', limited: 'Tra cứu từ dữ liệu cửa hàng', fromStore: 'Từ dữ liệu cửa hàng', fromAi: 'Trợ lý AI · Gemini', placeholder: 'Hỏi về sản phẩm, giá, đơn hàng…',
   send: 'Gửi', thinking: 'Đang tìm câu trả lời…', welcome: 'Xin chào! Mình có thể gợi ý món theo ngân sách, tìm sản phẩm và cửa hàng còn hàng, xem trạng thái đơn hàng của bạn hoặc hướng dẫn đặt hàng.',
   basketAt: (store: string) => `Giỏ hàng gợi ý tại ${store}`, product: 'Sản phẩm', qty: 'SL', unitPrice: 'Đơn giá', lineTotal: 'Thành tiền',
   total: 'Tổng giỏ đề xuất', budget: 'Ngân sách', remaining: 'Còn lại', trimmed: 'Đã bớt số lượng để không vượt ngân sách.',
@@ -14,7 +14,7 @@ const vi = {
 type Copy = typeof vi;
 const en: Copy = {
   open: 'Shopping assistant', title: 'Shopping assistant', close: 'Close assistant', reset: 'New conversation',
-  ready: 'AI ready', limited: 'Answering from store data', placeholder: 'Ask about products, prices, orders…',
+  ready: 'Ready', limited: 'Answering from store data', fromStore: 'From store data', fromAi: 'AI assistant · Gemini', placeholder: 'Ask about products, prices, orders…',
   send: 'Send', thinking: 'Looking that up…', welcome: 'Hi! I can suggest items for your budget, find products and stores that have them, check your order status or explain how to order.',
   basketAt: (store) => `Suggested basket at ${store}`, product: 'Product', qty: 'Qty', unitPrice: 'Unit price', lineTotal: 'Amount',
   total: 'Basket total', budget: 'Budget', remaining: 'Remaining', trimmed: 'Quantities were reduced to stay within your budget.',

@@ -51,7 +51,7 @@ export function ProductsPage() {
     setRevision(revision + 1);
   }
   function deleteAction(row: Product) {
-    return row.deletion && <RecordAction name={`${row.name} · ${row.sku}`} path={`/products/${row.id}`} deletion={row.deletion}
+    return row.deletion && <RecordAction name={row.name} path={`/products/${row.id}`} deletion={row.deletion}
       method="DELETE" onSaved={() => { setSuccess('deleted'); setQuery({ ...query, page: 1 }); reload(); }} />;
   }
   const pages = Math.max(1, Math.ceil((data?.total ?? 0) / 20));
@@ -60,9 +60,7 @@ export function ProductsPage() {
     <div className="page-content catalog-page">
       <div className="page-heading">
         <div>
-          <p className="eyebrow">{t.yourProducts}</p>
           <h1>{c.products}</h1>
-          <p className="page-description">{c.productsDescription}</p>
         </div>
         <button
           className="primary-button"
@@ -71,7 +69,7 @@ export function ProductsPage() {
             setDialog('new');
           }}
         >
-          <Plus size={18} />
+          <Plus size={17} aria-hidden="true" />
           {c.addProduct}
         </button>
       </div>
@@ -168,51 +166,48 @@ export function ProductsPage() {
                   role="region"
                   aria-label={c.products}
                 >
-                  <table className="admin-table">
+                  <table className="admin-table responsive-table products-table">
                     <thead>
                       <tr>
-                        <th>{c.product}</th>
-                        <th>{c.baseUnit}</th>
-                        <th className="numeric-cell">{c.cost}</th>
-                        <th>{c.trackExpiry}</th>
-                        <th>{a.status}</th>
-                        <th>{a.actions}</th>
+                        <th scope="col">{c.product}</th>
+                        <th scope="col">{c.baseUnit}</th>
+                        <th scope="col" className="numeric-cell">{c.cost}</th>
+                        <th scope="col">{a.status}</th>
+                        <th scope="col">{a.actions}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {data.items.map((row) => (
                         <tr key={row.id}>
-                          <th scope="row">
-                            <div className="product-cell"><ProductImage name={row.name} imagePath={row.imagePath} imageKey={row.imageKey} /><span>{row.name}</span></div>
-                            <span className="admin-cell-note">
-                              {row.sku}
-                              {row.barcode ? ` · ${row.barcode}` : ''}
-                            </span>
+                          <th scope="row" data-label={c.product}>
+                            <div className="product-cell"><ProductImage name={row.name} imagePath={row.imagePath} imageKey={row.imageKey} /><span className="cell-title">{row.name}</span></div>
                           </th>
-                          <td>{unitLabel(row.baseUnit)}</td>
-                          <td className="numeric-cell">
+                          <td data-label={c.baseUnit}>{unitLabel(row.baseUnit)}</td>
+                          <td className="numeric-cell" data-label={c.cost}>
                             {row.defaultCost == null ? a.noValue : formatMoney(row.defaultCost)}
                           </td>
-                          <td>{row.trackExpiry ? c.yes : c.no}</td>
-                          <td>
+                          <td data-label={a.status}>
                             <span
                               className={`record-status ${row.isActive ? 'is-active' : 'is-inactive'}`}
                             >
                               {row.isActive ? a.active : a.inactive}
                             </span>
                           </td>
-                          <td>
-                            <button
-                              className="text-button"
-                              aria-label={a.editRecord(row.name)}
-                              onClick={() => {
-                                setSuccess('');
-                                setDialog(row.id);
-                              }}
-                            >
-                              {a.edit}
-                            </button>
-                            {deleteAction(row)}
+                          <td className="actions-cell" data-label={a.actions}>
+                            <div className="admin-row-actions">
+                              <button
+                                type="button"
+                                className="text-button table-action is-edit"
+                                aria-label={a.editRecord(row.name)}
+                                onClick={() => {
+                                  setSuccess('');
+                                  setDialog(row.id);
+                                }}
+                              >
+                                {a.edit}
+                              </button>
+                              {deleteAction(row)}
+                            </div>
                           </td>
                         </tr>
                       ))}

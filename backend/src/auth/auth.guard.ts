@@ -45,8 +45,9 @@ export class AuthGuard implements CanActivate {
     const token = readAuthCookie(request.headers.cookie);
     if (!token) throw new UnauthorizedException();
     let subject: string;
+    let stamp: unknown;
     try {
-      const payload = await this.jwt.verifyAsync<{ sub?: unknown; exp?: unknown }>(token, {
+      const payload = await this.jwt.verifyAsync<{ sub?: unknown; exp?: unknown; pwd?: unknown }>(token, {
         algorithms: ['HS256'],
       });
       if (
@@ -56,10 +57,11 @@ export class AuthGuard implements CanActivate {
       )
         throw new Error('Invalid token claims');
       subject = payload.sub;
+      stamp = payload.pwd;
     } catch {
       throw new UnauthorizedException();
     }
-    request.user = await this.auth.currentUser(subject);
+    request.user = await this.auth.sessionUser(subject, stamp, token);
     return true;
   }
 }

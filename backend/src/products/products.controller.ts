@@ -4,10 +4,15 @@ import { productBody, productUploadOptions } from './product-images';
 import { CurrentUser, Roles } from '../auth/auth.decorators';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { ProductsService } from './products.service';
+import { categoryOptions } from './category-options';
+import { PrismaService } from '../database/prisma.service';
 @Controller('products')
 @Roles('ADMIN')
 export class ProductsController {
-  constructor(private readonly products: ProductsService) {}
+  constructor(
+    private readonly products: ProductsService,
+    private readonly db: PrismaService,
+  ) {}
   @Get('images/:filename')
   @Roles('ADMIN', 'STORE_MANAGER', 'STAFF')
   @Header('Cache-Control', 'private, no-store')
@@ -20,6 +25,13 @@ export class ProductsController {
   @Header('Cache-Control', 'no-store')
   list(@Query() query: unknown, @CurrentUser() user: AuthenticatedUser) {
     return this.products.list(query, user);
+  }
+  // Static path before ':id'. Read-only choices for the product form.
+  @Get('category-options')
+  @Roles('ADMIN', 'STORE_MANAGER', 'STAFF')
+  @Header('Cache-Control', 'no-store')
+  categoryOptions() {
+    return categoryOptions(this.db);
   }
   @Get(':id')
   @Roles('ADMIN', 'STORE_MANAGER', 'STAFF')

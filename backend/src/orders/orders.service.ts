@@ -128,6 +128,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
             id: randomUUID(), productId: line.productId, productName: line.product.name,
             unitName: units.find((u) => u.id === line.productId)?.baseUnit?.name ?? null,
             quantity: line.quantity, unitPrice: line.unitPrice, lineTotal: line.lineTotal,
+            promotionFlag: line.promotionFlag === true,
           })) },
         },
       });
@@ -255,7 +256,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     const quote: SaleQuote = {
       lines: items.map((i) => ({
         productId: i.productId, quantity: i.quantity.toString(), unitPrice: i.unitPrice.toString(),
-        lineTotal: i.lineTotal.toString(),
+        lineTotal: i.lineTotal.toString(), promotionFlag: i.promotionFlag,
         product: { id: i.productId, name: i.productName, trackExpiry: i.product.trackExpiry },
       })),
       subtotal: order.subtotal.toString(), discountAmount: '0', total: order.totalAmount.toString(),
@@ -442,7 +443,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       note: order.note,
       items: order.items.map((i) => ({
         productId: i.productId, productName: i.productName, unitName: i.unitName,
-        quantity: i.quantity.toString(), unitPrice: i.unitPrice.toString(), lineTotal: i.lineTotal.toString(),
+        quantity: i.quantity.toString(), unitPrice: i.unitPrice.toString(), lineTotal: i.lineTotal.toString(), promotionFlag: i.promotionFlag,
       })),
       createdAt: order.createdAt,
       holdExpiresAt: order.holdExpiresAt,

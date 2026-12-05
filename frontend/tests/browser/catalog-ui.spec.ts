@@ -1,13 +1,18 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockApi, product, unit, storeProduct } from './fixtures';
 
-test('Only unused units offer deletion and a new reference is explained in the confirmation dialog', async ({ page }) => {
+test('Every unit shows Delete; a blocked unit explains why without a request, a new reference is explained in the dialog', async ({ page }) => {
   await mockApi(page);
   // P02 deletion contract: the server describes per-row deletion capability.
   const used = { ...unit, name: 'Referenced unit', deletion: { mode: 'BLOCKED', reasons: ['UNIT_IN_USE'] } };
   const unused = { ...unit, id: 'new-unit', name: 'Spare unit', deletion: { mode: 'HARD', reasons: [] } };
   await page.route(url => url.port === '3001' && url.pathname === '/units', route =>
     route.fulfill({ json: { items: [used, unused], page: 1, pageSize: 20, total: 2 } }));
+  const deletes: string[] = [];
+  await page.route(url => url.port === '3001' && url.pathname.startsWith('/units/') && url.pathname !== '/units/new-unit', route => {
+    if (route.request().method() === 'DELETE') deletes.push(route.request().url());
+    return route.fallback();
+  });
   await page.route(url => url.port === '3001' && url.pathname === '/units/new-unit', route => {
     if (route.request().method() !== 'DELETE') return route.fallback();
     return route.fulfill({ status: 409, json: { code: 'RECORD_IN_USE', message: 'This record must be retained for reference.' } });
@@ -15,9 +20,16 @@ test('Only unused units offer deletion and a new reference is explained in the c
   await page.goto('/products/units');
   await english(page);
   const linkedRow = page.getByRole('row').filter({ hasText: used.name });
-  await expect(linkedRow.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
-  await expect(linkedRow.getByRole('button', { name: 'Cannot delete', exact: true })).toBeDisabled();
-  await expect(linkedRow).toContainText('This unit is used by a product.');
+  // Prompt 01: the button is the same on every row; the short reason appears only on click.
+  await expect(linkedRow).not.toContainText('This unit is used by a product.');
+  await linkedRow.getByRole('button', { name: 'Delete', exact: true }).click();
+  const blocked = page.getByRole('dialog');
+  await expect(blocked.getByRole('heading')).toContainText(`Cannot delete: ${used.name}`);
+  await expect(blocked.getByRole('alert')).toHaveText('This unit is used by a product.');
+  await expect(blocked.getByRole('button', { name: /Confirm/ })).toHaveCount(0);
+  await blocked.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(blocked).toHaveCount(0);
+  expect(deletes).toEqual([]);
   await page.getByRole('row').filter({ hasText: unused.name }).getByRole('button', { name: 'Delete', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading')).toContainText(unused.name);
@@ -52,7 +64,8 @@ for (const width of [1440, 1280, 768, 375]) {
         const table = page.locator('.admin-table-scroll');
         await table.focus();
         await expect(table).toBeFocused();
-        if (width === 375) {
+        // Wide catalog lists become cards under 1200px; the simple units table keeps scrolling.
+        if (width === 375 && route === '/products/units') {
           await page.keyboard.press('ArrowRight');
           await expect.poll(() => table.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
         }
@@ -115,7 +128,8 @@ test('Catalog mobile filters preserve query and pagination; grid preserves produ
   expect(requests.at(-1)?.searchParams.get('search')).toBe('coffee');
   await page.getByRole('button', { name: 'Images', exact: true }).click();
   await expect(page.locator('.catalog-product-card h2')).toHaveText(product.name);
-  await expect(page.locator('.catalog-product-card')).toContainText(product.sku);
+  // Technical SKU is hidden from the list (still searchable and shown in the edit form).
+  await expect(page.locator('.catalog-product-card')).not.toContainText(product.sku);
   await page.screenshot({ path: '../.test-artifacts/catalog-review/grid-mobile-en.png', fullPage: true });
   expect(api.writes).toEqual([]);
 });

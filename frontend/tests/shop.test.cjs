@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 require('./load-ts.cjs');
 const { lineTotal, sumMoney, compareDecimal, validQuantity, normalizePhone } = require('../src/lib/shop-math.ts');
-const { isCustomerPath, isPublicShopPath, safeNext } = require('../src/lib/shop-routes.ts');
+const { isCustomerPath, isPublicShopPath, safeNext, storefrontFitsRole } = require('../src/lib/shop-routes.ts');
 
 test('Cart totals round each line half-up to 2 decimals like the server', () => {
   assert.equal(lineTotal('25000', '2'), '50000');
@@ -31,4 +31,32 @@ test('Storefront routing: public, customer-only and safe redirects', () => {
   assert.equal(isCustomerPath('/orders'), false);
   assert.equal(safeNext('/shop/checkout'), '/shop/checkout');
   for (const bad of ['//evil.test', 'https://evil.test', '/\\evil', null]) assert.equal(safeNext(bad), null, String(bad));
+});
+test('A kept sign-in redirect is followed only when it fits the new role', () => {
+  // Regression: a customer signs out on /shop, then an ADMIN signs in from the shop link (?next=/shop).
+  for (const role of ['ADMIN', 'STORE_MANAGER', 'STAFF']) {
+    for (const path of ['/shop', '/shop?store=1', '/shop/checkout', '/account/orders', '/account/orders/x', '/register', '/login'])
+      assert.equal(storefrontFitsRole(role, path), false, role + path);
+    for (const path of ['/dashboard', '/sales/history', '/orders'])
+      assert.equal(storefrontFitsRole(role, path), true, role + path);
+  }
+  for (const path of ['/shop', '/shop/checkout', '/account/orders/x']) assert.equal(storefrontFitsRole('CUSTOMER', path), true, path);
+  for (const path of ['/dashboard', '/users', '/orders', '/login', '/register']) assert.equal(storefrontFitsRole('CUSTOMER', path), false, path);
+});
+test('Cart lines remember the confirmed price and report later price changes (promotion start/end)', () => {
+  const { changedPrices, confirmPrices, parseCart } = require('../src/lib/shop.ts');
+  const current = new Map([['a', { price: '15000' }], ['b', { price: '9000' }]]);
+  const lines = [{ productId: 'a', quantity: '2', price: '20000' }, { productId: 'b', quantity: '1', price: '9000.00' }, { productId: 'c', quantity: '1' }];
+  assert.deepEqual(changedPrices(lines, current), [{ productId: 'a', before: '20000', after: '15000' }]);
+  const confirmed = confirmPrices(lines, current);
+  assert.deepEqual(changedPrices(confirmed, current), []);
+  assert.equal(confirmed[0].price, '15000');
+  assert.equal(confirmed[2].price, undefined, 'unknown products keep their line unchanged');
+  assert.deepEqual(parseCart(JSON.stringify([{ productId: 'a', quantity: '1', price: 5 }, { productId: 'b', quantity: '1' }])), [{ productId: 'b', quantity: '1' }]);
+});
+test('Promotions are a STORE_MANAGER page only', () => {
+  const { canAccessSection } = require('../src/lib/navigation.ts');
+  assert.equal(canAccessSection('STORE_MANAGER', 'promotions'), true);
+  for (const role of ['ADMIN', 'STAFF', 'CUSTOMER']) assert.equal(canAccessSection(role, 'promotions'), false, role);
+  assert.equal(canAccessSection('ADMIN', 'orders'), true, 'other admin sections are unchanged');
 });

@@ -159,14 +159,16 @@ export function DashboardPage() {
         {
           label: c.expenses,
           value: data.metrics.expenses,
-          hint: data.scope?.expenses === 'PERIOD_ALL_METHODS' ? c.expensesAllMethods : c.expenseHint,
+          hint: c.expenseHint,
+          note: data.scope?.expenses === 'PERIOD_ALL_METHODS' ? c.expensesAllMethods : undefined,
           icon: Wallet,
           isProfit: false,
         },
         {
           label: c.operatingProfit,
           value: data.metrics.estimatedOperatingProfit,
-          hint: data.metrics.estimatedOperatingProfit === null ? c.operatingNotByMethod : c.operatingHint,
+          hint: c.operatingHint,
+          note: data.metrics.estimatedOperatingProfit === null ? c.operatingNotByMethod : undefined,
           icon: CircleDollarSign,
           isProfit: true,
         },
@@ -177,14 +179,12 @@ export function DashboardPage() {
     <div className={styles.page}>
       <header className={styles.heading}>
         <div>
-          <p className={styles.eyebrow}>{d.overview}</p>
           <h1>{c.title}</h1>
-          <p className={styles.description}>{c.description}</p>
         </div>
         <div className={styles.headingActions}>
           <button
             type="button"
-            className={styles.secondaryButton}
+            className={`${styles.secondaryButton} secondary-button`}
             onClick={refresh}
             disabled={loading}
           >
@@ -192,7 +192,7 @@ export function DashboardPage() {
             {c.refresh}
           </button>
           {user && canAccessSection(user.role, 'sales') && (
-            <Link className={styles.primaryButton} href="/sales">
+            <Link className={`${styles.primaryButton} primary-button`} href="/sales">
               <ShoppingBasket size={17} aria-hidden="true" />
               {d.sales}
               <ArrowUpRight size={16} aria-hidden="true" />
@@ -252,6 +252,7 @@ export function DashboardPage() {
                 id="report-from"
                 type="date"
                 required
+                title={c.rangeHint}
                 value={draft.from}
                 onChange={(event) => {
                   setPreset('custom');
@@ -265,6 +266,7 @@ export function DashboardPage() {
                 id="report-to"
                 type="date"
                 required
+                title={c.rangeHint}
                 min={draft.from}
                 value={draft.to}
                 onChange={(event) => {
@@ -284,7 +286,7 @@ export function DashboardPage() {
                   <option value="">{c.allStores}</option>
                   {stores.map((store) => (
                     <option key={store.id} value={store.id}>
-                      {store.code} · {store.name}
+                      {store.name}
                     </option>
                   ))}
                 </select>
@@ -309,15 +311,10 @@ export function DashboardPage() {
             </div>
             <button type="submit" className={styles.applyButton}>
               {vi.admin.applyFilters}
-              <ArrowRight size={15} aria-hidden="true" />
             </button>
           </form>
         </div>
         <div className={styles.filterFooter}>
-          <span>
-            <CalendarDays size={14} aria-hidden="true" />
-            {c.rangeHint}
-          </span>
           <span data-revenue-scope>{c.dataScope}</span>
           <div className={styles.sectionMeta}>
             <span>
@@ -359,14 +356,15 @@ export function DashboardPage() {
       {data && (
         <>
           <div className={styles.kpis} data-dashboard-metrics aria-label={d.periodSummary}>
-            {metrics.map(({ label, value, hint, icon, isProfit }, index) => value === null ? (
-              <MetricCard key={label} label={label} value="—" hint={hint} icon={icon} tone="neutral" muted />
+            {metrics.map(({ label, value, hint, note, icon, isProfit }, index) => value === null ? (
+              <MetricCard key={label} label={label} value="—" hint={hint} note={note} icon={icon} tone="neutral" muted />
             ) : (
               <MetricCard
                 key={label}
                 label={label}
                 value={formatMoney(value)}
                 hint={hint}
+                note={note}
                 icon={icon}
                 tone={isProfit ? profitTone(value) : 'neutral'}
                 muted={index === 2}
@@ -391,7 +389,6 @@ export function DashboardPage() {
               <SectionHeading
                 id="revenue-title"
                 title={c.trend}
-                description={d.snapshot}
                 icon={ChartNoAxesCombined}
                 action={
                   <span className={styles.periodBadge}>
@@ -400,11 +397,8 @@ export function DashboardPage() {
                   </span>
                 }
               />
+              {/* Revenue and gross profit are already in the KPI cards above; only the extra facts stay here. */}
               <dl className={styles.salesFacts}>
-                <div className={styles.highlightFact}>
-                  <dt>{c.revenue}</dt>
-                  <dd>{formatMoney(data.metrics.revenue)}</dd>
-                </div>
                 <div>
                   <dt>{c.invoices}</dt>
                   <dd>{formatQuantity(data.metrics.invoices)}</dd>
@@ -412,10 +406,6 @@ export function DashboardPage() {
                 <div>
                   <dt>{c.cogs}</dt>
                   <dd>{formatMoney(data.metrics.cogs)}</dd>
-                </div>
-                <div>
-                  <dt>{c.grossProfit}</dt>
-                  <dd>{formatMoney(data.metrics.grossProfit)}</dd>
                 </div>
               </dl>
               {!data.metrics.invoices && (
@@ -437,12 +427,9 @@ export function DashboardPage() {
               <SectionHeading
                 id="inventory-title"
                 title={d.inventorySummary}
-                description={c.inventory}
+                description={`${d.stockDate} ${displayReportDate(data.inventory.asOf)} · ${d.notByDate}`}
                 icon={Package}
               />
-              <p className={styles.inventoryDate}>
-                {d.stockDate} {displayReportDate(data.inventory.asOf)}
-              </p>
               <dl className={styles.alerts}>
                 {[
                   {
@@ -461,14 +448,11 @@ export function DashboardPage() {
                     tone: styles.warning,
                   },
                 ].map(({ label, hint, count, icon: Icon, tone }) => (
-                  <div key={label} className={count ? tone : styles.quiet}>
+                  <div key={label} className={count ? tone : styles.quiet} title={hint}>
                     <span className={styles.alertIcon}>
                       <Icon size={18} aria-hidden="true" />
                     </span>
-                    <dt>
-                      {label}
-                      <small>{hint}</small>
-                    </dt>
+                    <dt>{label}</dt>
                     <dd>{formatQuantity(count)}</dd>
                   </div>
                 ))}
@@ -494,7 +478,6 @@ export function DashboardPage() {
                   {d.checkInventory}
                   <ArrowRight size={16} aria-hidden="true" />
                 </Link>
-                <p>{d.inventoryScope}</p>
               </div>
             </section>
           </div>
@@ -529,7 +512,6 @@ export function DashboardPage() {
                       </span>
                       <div className={styles.productInfo}>
                         <h3>{product.name}</h3>
-                        <p>{product.sku}</p>
                       </div>
                       <div className={styles.productQuantity}>
                         <strong>{formatQuantity(product.quantity)}</strong>
@@ -546,7 +528,7 @@ export function DashboardPage() {
                 <SectionHeading
                   id="stores-title"
                   title={c.stores}
-                  description={d.storeScope}
+                  description={d.storeDescription}
                   icon={Store}
                 />
                 {!data.storeComparison.length ? (
@@ -578,10 +560,7 @@ export function DashboardPage() {
                         <tbody>
                           {data.storeComparison.map((store) => (
                             <tr key={store.id}>
-                              <th scope="row">
-                                {store.name}
-                                <span>{store.code}</span>
-                              </th>
+                              <th scope="row">{store.name}</th>
                               <td>{formatMoney(store.revenue)}</td>
                               <td>
                                 {formatQuantity(store.quantity)} <small>{d.mixedUnits}</small>
@@ -607,7 +586,6 @@ export function DashboardPage() {
                     </div>
                   </>
                 )}
-                <p className={styles.tableNote}>{d.storeDescription}</p>
               </section>
             )}
           </div>

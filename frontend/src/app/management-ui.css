@@ -1,0 +1,688 @@
+/*
+ * RetailSense management UI — Prompt 01 refinement of the existing design system.
+ * Reuses design-tokens.css (no second palette) and is scoped to the authenticated admin shells
+ * (.dashboard-preview, .catalog-design, .workspace-design). Customer pages (.shop-shell) never
+ * match these selectors. Loaded last so it settles the older cascade layers.
+ *
+ * Reusable classes: .page-heading, .primary-button, .secondary-button, .danger-button,
+ * .table-action (.is-edit / .is-danger), .admin-row-actions, .responsive-table (+ data-label on
+ * cells → cards under 1200px), .cell-title, .cell-clamp, .actions-cell, .record-status,
+ * tabs via .catalog-nav / [role='tablist'] > [role='tab'].
+ */
+
+/* 1. Tokens: larger small text and stronger muted ink, admin scope only. */
+.retail-ui :is(.dashboard-preview, .catalog-design, .workspace-design) {
+  --rs-text-xs: 12px;
+  --rs-text-sm: 13px;
+  --rs-text-control: 14px;
+  --rs-text-section: 18px;
+  --rs-text-title: 30px;
+  --rs-muted: #4d5b66;
+  --rs-sidebar-width: 240px;
+  --rs-table-head: #e2f1e9;
+  --rs-table-head-line: #c9e2d5;
+  --rs-row-line: #e3ebe8;
+  --rs-row-hover: #f5faf7;
+  --rs-action-line: #c7d6cf;
+  --rs-danger-line: #efc2bc;
+}
+
+/* 2. Sidebar and header. */
+.retail-ui :is(.dashboard-preview, .catalog-design, .workspace-design) .nav-link {
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.retail-ui :is(.dashboard-preview, .catalog-design, .workspace-design) .nav-link > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.retail-ui :is(.dashboard-preview, .catalog-design, .workspace-design) .nav-link.is-active { font-weight: 600; }
+.retail-ui :is(.dashboard-preview, .catalog-design, .workspace-design) .nav-group-label {
+  font-size: 12px;
+  font-weight: 600;
+}
+.retail-ui :is(.dashboard-preview, .catalog-design, .workspace-design) .breadcrumb { font-size: 14px; }
+.retail-ui :is(.dashboard-preview, .catalog-design, .workspace-design) .breadcrumb-root { color: var(--rs-muted); }
+
+/* 3. Page header: title on the left, primary action on the right. */
+.retail-ui :is(.catalog-design, .workspace-design) .page-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rs-space-4);
+  margin: var(--rs-space-2) 0 var(--rs-space-5);
+}
+.retail-ui :is(.catalog-design, .workspace-design) .page-heading h1,
+.retail-ui :is(.catalog-design, .workspace-design) .ai-header h1 {
+  margin: 0;
+  color: var(--rs-green-950);
+  font-size: var(--rs-text-title);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.5px;
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(.field-hint, .admin-cell-note, .admin-code, .page-description) {
+  color: var(--ds-muted);
+}
+
+/* 4. Buttons. */
+.retail-ui :is(.catalog-design, .workspace-design) :is(.primary-button, .secondary-button, .danger-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rs-space-2);
+  min-height: 42px;
+  padding: var(--rs-space-2) var(--rs-space-4);
+  border: 1px solid transparent;
+  border-radius: var(--rs-radius-sm);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .primary-button {
+  background: var(--rs-green-700);
+  border-color: var(--rs-green-700);
+  color: var(--rs-white);
+  box-shadow: var(--rs-shadow-control);
+}
+.retail-ui :is(.catalog-design, .workspace-design) .primary-button:hover:not(:disabled) {
+  background: var(--rs-green-800);
+  border-color: var(--rs-green-800);
+}
+.retail-ui :is(.catalog-design, .workspace-design) .secondary-button {
+  background: var(--rs-white);
+  border-color: var(--rs-action-line);
+  color: var(--rs-green-800);
+}
+.retail-ui :is(.catalog-design, .workspace-design) .secondary-button:hover:not(:disabled) {
+  background: var(--rs-green-100);
+  border-color: var(--rs-green-600);
+}
+.retail-ui :is(.catalog-design, .workspace-design) .danger-button {
+  background: #a8322f;
+  border-color: #a8322f;
+  color: var(--rs-white);
+}
+.retail-ui :is(.catalog-design, .workspace-design) .danger-button:hover:not(:disabled) {
+  background: #8c2724;
+  border-color: #8c2724;
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(.primary-button, .secondary-button, .danger-button, .table-action):disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--rs-green-600);
+  outline-offset: 2px;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .admin-pagination .secondary-button {
+  min-height: 36px;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
+/* 5. Table actions: compact, visible button shapes (not bare links). */
+.retail-ui :is(.catalog-design, .workspace-design) :is(.table-action, .admin-table td .text-button, .admin-row-actions .text-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--rs-action-line);
+  border-radius: var(--rs-radius-sm);
+  background: var(--rs-white);
+  color: var(--rs-green-800);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(.table-action, .admin-table td .text-button, .admin-row-actions .text-button):hover:not(:disabled) {
+  background: var(--rs-subtle);
+  border-color: var(--rs-green-600);
+  text-decoration: none;
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(td, div) .table-action.is-edit {
+  background: var(--rs-green-100);
+  border-color: var(--rs-green-200);
+  color: var(--rs-green-800);
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(td, div) .table-action.is-edit:hover:not(:disabled) {
+  background: #d6efe2;
+  border-color: var(--rs-green-600);
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(.table-action.is-danger, .admin-table td .text-button.text-danger, .admin-row-actions .text-button.text-danger) {
+  background: var(--rs-danger-soft);
+  border-color: var(--rs-danger-line);
+  color: var(--rs-danger);
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(.table-action.is-danger, .admin-table td .text-button.text-danger, .admin-row-actions .text-button.text-danger):hover:not(:disabled) {
+  background: #ffe2dd;
+  border-color: #e29a91;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .admin-row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--rs-space-2);
+}
+.retail-ui :is(.catalog-design, .workspace-design) .catalog-product-footer { flex-wrap: wrap; align-items: center; gap: var(--rs-space-2); }
+.retail-ui :is(.catalog-design, .workspace-design) .catalog-product-footer > div:first-child { flex: 1 1 100%; min-width: 0; }
+.retail-ui :is(.catalog-design, .workspace-design) .catalog-product-footer > div:first-child strong { white-space: nowrap; }
+.retail-ui :is(.catalog-design, .workspace-design) .catalog-product-footer > .icon-button { margin-left: auto; }
+
+/* 6. Tables. */
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table thead { background: var(--rs-table-head); }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table :is(th, td) {
+  padding: var(--rs-space-3) var(--rs-space-4);
+  border-bottom: 1px solid var(--rs-row-line);
+  font-size: 14px;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table thead th {
+  border-bottom-color: var(--rs-table-head-line);
+  color: var(--rs-green-900);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table tbody th { color: var(--ds-text); font-weight: 600; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table tbody tr:hover { background: var(--rs-row-hover); }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table .admin-cell-note { margin-top: 2px; font-size: 13px; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table .numeric-cell { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table :is(.record-status, .semantic-badge) { white-space: nowrap; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table .code-cell { white-space: nowrap; color: var(--ds-muted); font-size: 13px; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table .actions-cell { width: 1%; white-space: nowrap; }
+.retail-ui :is(.catalog-design, .workspace-design) .cell-title { font-weight: 600; color: var(--ds-text); }
+.retail-ui :is(.catalog-design, .workspace-design) .cell-clamp {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .product-cell .cell-title { overflow-wrap: break-word; }
+.retail-ui :is(.catalog-design, .workspace-design) .product-cell .record-status { margin-top: var(--rs-space-1); }
+.retail-ui :is(.catalog-design, .workspace-design) .stock-cell .semantic-value strong { font-size: 15px; font-weight: 700; }
+
+/* Responsive tables size to their content: no forced min-width, no mid-word breaking. */
+.retail-ui :is(.catalog-design, .workspace-design) .responsive-table { width: 100%; min-width: 0; table-layout: auto; }
+.retail-ui :is(.catalog-design, .workspace-design) .responsive-table :is(th, td) { max-width: none; overflow-wrap: break-word; }
+.retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody th { min-width: 180px; }
+.retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody th:has(.product-cell) { min-width: 240px; }
+/* Long numeric headers may wrap so the name column keeps its room. */
+.retail-ui :is(.catalog-design, .workspace-design) .responsive-table thead th.numeric-cell { white-space: normal; min-width: 96px; }
+.retail-ui :is(.catalog-design, .workspace-design) .responsive-table td:not(.actions-cell):not(.numeric-cell) { min-width: 96px; }
+.retail-ui :is(.catalog-design, .workspace-design) .responsive-table td .record-status { display: inline-block; }
+.retail-ui :is(.catalog-design, .workspace-design) .responsive-table td:has(> .record-status:only-child) { width: 1%; white-space: nowrap; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-table .nowrap-cell { white-space: nowrap; }
+.retail-ui :is(.catalog-design, .workspace-design) .users-table .email-cell { width: 30%; max-width: 1px; }
+.retail-ui :is(.catalog-design, .workspace-design) .users-table tbody th { min-width: 160px; }
+.retail-ui :is(.catalog-design, .workspace-design) .units-table { min-width: 560px; }
+.retail-ui :is(.catalog-design, .workspace-design) .units-table .col-code { width: 1%; }
+
+/* 7. Status labels: always text + tone. */
+.retail-ui :is(.catalog-design, .workspace-design) .record-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--rs-radius-pill);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .record-status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 6px;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .record-status.is-active { color: #17643f; background: #e3f4ea; border-color: #bfe2cd; }
+.retail-ui :is(.catalog-design, .workspace-design) .record-status.is-inactive { color: #4f5b57; background: #eef1f0; border-color: #d9dfdc; }
+.retail-ui :is(.catalog-design, .workspace-design) .record-status.is-warning { color: var(--rs-warning); background: var(--rs-warning-soft); border-color: #f1cfa8; }
+.retail-ui :is(.catalog-design, .workspace-design) .record-status.is-danger { color: var(--rs-danger); background: var(--rs-danger-soft); border-color: var(--rs-danger-line); }
+.retail-ui :is(.catalog-design, .workspace-design) .semantic-badge { font-size: 13px; font-weight: 600; }
+
+/* 8. Filters: one row on desktop, Apply aligned with the controls. */
+.retail-ui :is(.catalog-design, .workspace-design) .admin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--rs-space-3) var(--rs-space-4);
+  padding: var(--rs-space-4) var(--rs-space-5);
+  background: var(--rs-white);
+  border-bottom: 1px solid var(--ds-border);
+}
+.retail-ui :is(.catalog-design, .workspace-design) .admin-filters .form-field { flex: 1 1 160px; min-width: 0; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-filters .admin-search { flex: 2 1 260px; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-filters .form-field label {
+  color: var(--ds-label-color);
+  font-size: 14px;
+  font-weight: 600;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .admin-filters :is(input:not([type='checkbox']), select) {
+  min-height: 42px;
+  font-size: 14px;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .admin-filters > button:is([type='submit'], :not([type])) {
+  flex: 0 0 auto;
+  min-width: 112px;
+  background: var(--rs-green-700);
+  border-color: var(--rs-green-700);
+  color: var(--rs-white);
+}
+.retail-ui :is(.catalog-design, .workspace-design) .admin-filters > button:is([type='submit'], :not([type])):hover:not(:disabled) {
+  background: var(--rs-green-800);
+  border-color: var(--rs-green-800);
+}
+.retail-ui :is(.catalog-design, .workspace-design) .admin-filters > p { align-self: center; margin: 0; font-weight: 600; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-filters .inventory-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rs-space-2);
+  min-height: 42px;
+  padding: 0 var(--rs-space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--rs-radius-sm);
+  background: var(--rs-accent-canvas);
+  color: var(--ds-text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* 9. Tabs: selected = solid green, others light. Routes and roles are unchanged. */
+.retail-ui :is(.catalog-design, .workspace-design) .catalog-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rs-space-2);
+  margin-bottom: var(--rs-space-5);
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .record-tabs { gap: var(--rs-space-2); border-bottom: 0; }
+.retail-ui :is(.catalog-design, .workspace-design) :is(.catalog-nav a, .record-tabs [role='tab'], [role='tablist'] > [role='tab'], .ai-workspace-nav a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: var(--rs-space-2) var(--rs-space-4);
+  border: 1px solid #cfe0d7;
+  border-radius: var(--rs-radius-sm);
+  background: var(--rs-white);
+  color: var(--rs-green-800);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: none;
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(.catalog-nav a, .record-tabs [role='tab'], [role='tablist'] > [role='tab'], .ai-workspace-nav a):hover {
+  background: var(--rs-green-100);
+  border-color: var(--rs-green-600);
+  color: var(--rs-green-800);
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(.catalog-nav a[aria-current='page'], [role='tab'][aria-selected='true']),
+.retail-ui :is(.catalog-design, .workspace-design) :is(.catalog-nav a[aria-current='page'], [role='tab'][aria-selected='true']):hover {
+  background: var(--rs-green-700);
+  border-color: var(--rs-green-700);
+  color: var(--rs-white);
+}
+
+/* 10. Dialog copy for delete checks. */
+.retail-ui :is(.catalog-design, .workspace-design) .record-action-reasons {
+  margin: 0 0 var(--rs-space-4);
+  padding: var(--rs-space-3) var(--rs-space-4) var(--rs-space-3) 34px;
+  border: 1px solid var(--rs-danger-line);
+  border-radius: var(--rs-radius-md);
+  background: var(--rs-danger-soft);
+  color: var(--rs-danger);
+  font-size: 14px;
+  line-height: 1.6;
+  list-style: disc;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .admin-dialog .form-error ul { margin: 0; padding-left: 18px; list-style: disc; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-dialog h2 { font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-dialog-description { font-size: 14px; line-height: 1.6; }
+
+@media (max-width: 1023px) {
+  .retail-ui :is(.dashboard-preview, .catalog-design, .workspace-design) .nav-link { white-space: normal; }
+}
+@media (min-width: 1200px) and (max-width: 1365px) {
+  /* Small desktops: tighter cells so lists fit without hiding the action buttons. */
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table :is(th, td) { padding-inline: var(--rs-space-3); }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody th { min-width: 150px; }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody th:has(.product-cell) { min-width: 200px; }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table td:not(.actions-cell):not(.numeric-cell) { min-width: 80px; }
+}
+
+/* 11. Mobile: touch sizes and stacked filters. */
+@media (max-width: 639px) {
+  .retail-ui :is(.catalog-design, .workspace-design) .page-heading { align-items: stretch; }
+  .retail-ui :is(.catalog-design, .workspace-design) .page-heading > :is(.primary-button, .secondary-button) { width: 100%; }
+  .retail-ui :is(.catalog-design, .workspace-design) .page-heading h1,
+  .retail-ui :is(.catalog-design, .workspace-design) .ai-header h1 { font-size: 26px; }
+  .retail-ui :is(.catalog-design, .workspace-design) :is(.primary-button, .secondary-button, .danger-button) { min-height: var(--rs-touch-height); }
+  .retail-ui :is(.catalog-design, .workspace-design) :is(.table-action, .admin-table td .text-button, .admin-row-actions .text-button) { min-height: var(--rs-touch-height); padding-inline: var(--rs-space-4); }
+  .retail-ui :is(.catalog-design, .workspace-design) :is(.catalog-nav a, [role='tablist'] > [role='tab']) { min-height: var(--rs-touch-height); }
+  .retail-ui :is(.catalog-design, .workspace-design) .admin-filters { padding: var(--rs-space-4); }
+  .retail-ui :is(.catalog-design, .workspace-design) .admin-filters > button:is([type='submit'], :not([type])) { flex: 1 1 100%; min-height: var(--rs-touch-height); }
+  .retail-ui :is(.catalog-design, .workspace-design) .admin-filters .inventory-checkbox { flex: 1 1 100%; min-height: var(--rs-touch-height); }
+  .retail-ui :is(.catalog-design, .workspace-design) .admin-filters :is(input:not([type='checkbox']), select) { min-height: var(--rs-touch-height); font-size: 16px; }
+}
+
+/* 12. Phones, tablets and narrow desktops (< 1200px): wide tables become cards built from the same rows, filters,
+   pagination and handlers (one data path; only the presentation changes). */
+@media (max-width: 1199px) {
+  .retail-ui :is(.catalog-design, .workspace-design) .table-scroll-hint:has(+ .admin-table-scroll .responsive-table) { display: none; }
+  .retail-ui :is(.catalog-design, .workspace-design) .admin-table-scroll:has(> .responsive-table) { overflow-x: visible; }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table,
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody,
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tr { display: block; width: 100%; min-width: 0; }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table colgroup { display: none; }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody { padding: var(--rs-space-3); }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody tr {
+    margin-bottom: var(--rs-space-3);
+    padding: var(--rs-space-2) var(--rs-space-4);
+    border: 1px solid var(--ds-border);
+    border-radius: var(--rs-radius-md);
+    background: var(--rs-white);
+    box-shadow: var(--rs-shadow-control);
+  }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody tr:last-child { margin-bottom: 0; }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody tr:hover { background: var(--rs-white); }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody :is(th, td) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--rs-space-3);
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: var(--rs-space-2) 0;
+    border-bottom: 1px solid var(--rs-row-line);
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody td::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    max-width: 50%;
+    color: var(--ds-label-color);
+    font-size: 13px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody th {
+    display: block;
+    padding-top: var(--rs-space-3);
+    text-align: left;
+    font-size: 15px;
+  }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody :is(th, td):last-child { border-bottom: 0; }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table .cell-clamp { white-space: normal; overflow: visible; }
+  .retail-ui :is(.catalog-design, .workspace-design) .users-table .email-cell,
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table td:has(> .record-status:only-child) { width: auto; max-width: none; }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table .actions-cell { display: block; padding-top: var(--rs-space-3); }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table .actions-cell::before { content: none; }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table .actions-cell .admin-row-actions > * { flex: 1 1 0; }
+}
+@media (min-width: 640px) and (max-width: 1199px) {
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--rs-space-3);
+  }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table tbody tr { margin-bottom: 0; }
+}
+
+/* 13. Prompt 02 — transaction lists (Purchases, Sales history, ZaloPay Sandbox ledger, Expenses,
+   Customer orders). Same primitives as above; only list-specific sizing lives here. */
+.retail-ui :is(.catalog-design, .workspace-design) .record-tabs { margin-bottom: var(--rs-space-4); }
+.retail-ui :is(.catalog-design, .workspace-design) .admin-filter-error { flex: 1 1 100%; margin: 0; }
+.retail-ui :is(.catalog-design, .workspace-design) .operation-table .row-number-cell {
+  width: 1%;
+  min-width: 0;
+  padding-inline: var(--rs-space-3);
+  color: var(--ds-muted);
+  text-align: center;
+}
+.retail-ui :is(.catalog-design, .workspace-design) :is(.operation-table, .wallet-table) .operation-number { white-space: nowrap; font-weight: 600; }
+.retail-ui :is(.catalog-design, .workspace-design) :is(.operation-table, .wallet-table) tbody th { min-width: 0; }
+.retail-ui :is(.catalog-design, .workspace-design) .operation-table th .admin-cell-note { font-size: 13px; font-weight: 500; color: var(--ds-label-color); }
+.retail-ui :is(.catalog-design, .workspace-design) :is(.operation-table, .wallet-table) td.numeric-cell { font-weight: 700; color: var(--ds-text); }
+.retail-ui :is(.catalog-design, .workspace-design) .operation-table td:not(.numeric-cell):not(.row-number-cell):not(.actions-cell) { min-width: 110px; }
+.retail-ui :is(.catalog-design, .workspace-design) .operation-description { max-width: 320px; }
+.retail-ui :is(.catalog-design, .workspace-design) .cell-lines {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.retail-ui :is(.catalog-design, .workspace-design) .wallet-ledger .empty-state h2 { margin: 0; }
+
+.retail-ui .workspace-design .store-orders { display: grid; gap: var(--rs-space-4); }
+.retail-ui .workspace-design .store-orders > .page-heading { margin-bottom: 0; }
+.retail-ui .workspace-design .store-orders-tabs { gap: var(--rs-space-2); }
+.retail-ui .workspace-design .store-orders-body { gap: var(--rs-space-4); }
+.retail-ui .workspace-design .store-orders .order-list { gap: var(--rs-space-3); }
+.retail-ui .workspace-design .store-orders .order-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--rs-space-2) var(--rs-space-4);
+  padding: var(--rs-space-3) var(--rs-space-4);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--rs-radius-md);
+  background: var(--rs-white);
+  box-shadow: var(--rs-shadow-control);
+  font-size: 14px;
+}
+.retail-ui .workspace-design .store-orders .order-row:hover { border-color: var(--rs-green-600); }
+.retail-ui .workspace-design .store-orders .order-row.is-active {
+  border-color: var(--rs-green-600);
+  background: var(--rs-accent-canvas);
+  box-shadow: inset 0 0 0 1px var(--rs-green-600);
+}
+.retail-ui .workspace-design .store-orders .order-row-main { display: grid; gap: 2px; min-width: 0; }
+.retail-ui .workspace-design .store-orders .order-row-main > strong { font-size: 15px; color: var(--ds-text); }
+.retail-ui .workspace-design .store-orders .order-row-meta { color: var(--ds-muted); font-size: 13px; overflow-wrap: anywhere; }
+.retail-ui .workspace-design .store-orders .order-row-total {
+  grid-row: 1;
+  grid-column: 2;
+  align-self: start;
+  color: var(--ds-text);
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-align: right;
+}
+.retail-ui .workspace-design .store-orders .order-status-group {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rs-space-2) var(--rs-space-3);
+}
+.retail-ui .workspace-design .store-orders .order-status-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.retail-ui .workspace-design .store-orders .order-status-item > small { color: var(--ds-label-color); font-size: 12px; font-weight: 600; }
+.retail-ui .workspace-design .store-orders .order-status-item .record-status { white-space: normal; }
+.retail-ui .workspace-design .store-order-detail.admin-card { padding: var(--ds-card-padding); gap: var(--rs-space-3); font-size: 14px; }
+.retail-ui .workspace-design .store-order-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--rs-space-3); }
+.retail-ui .workspace-design .store-order-title h2 { margin: 0; font-size: 20px; font-weight: 700; }
+.retail-ui .workspace-design .store-order-detail h3 { margin: var(--rs-space-2) 0 0; font-size: 16px; font-weight: 700; }
+.retail-ui .workspace-design .store-order-actions { display: flex; flex-wrap: wrap; gap: var(--rs-space-2); }
+@media (min-width: 1200px) {
+  .retail-ui .workspace-design .store-orders-body { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
+  .retail-ui .workspace-design .store-order-detail { position: sticky; top: var(--rs-space-4); }
+}
+@media (max-width: 1199px) {
+  .retail-ui .workspace-design .store-orders-body { grid-template-columns: minmax(0, 1fr); }
+  .retail-ui :is(.catalog-design, .workspace-design) .operation-description { max-width: none; }
+  .retail-ui :is(.catalog-design, .workspace-design) .responsive-table .cell-lines { display: block; -webkit-line-clamp: unset; line-clamp: none; }
+  .retail-ui :is(.catalog-design, .workspace-design) .operation-table .row-number-cell { width: auto; text-align: right; padding-inline: 0; }
+  .retail-ui :is(.catalog-design, .workspace-design) .wallet-ledger-detail td::before { content: none; }
+  .retail-ui :is(.catalog-design, .workspace-design) .wallet-ledger-detail td { display: block; text-align: left; }
+  .retail-ui :is(.catalog-design, .workspace-design) .wallet-ledger-detail { margin-top: calc(-1 * var(--rs-space-2)); }
+  .retail-ui :is(.catalog-design, .workspace-design) .wallet-ledger-detail .reference-list { position: static; width: 100%; }
+}
+@media (max-width: 639px) {
+  .retail-ui .workspace-design .store-orders > .page-heading > .secondary-button { width: 100%; }
+  .retail-ui .workspace-design .store-orders-tabs [role='tab'] { flex: 1 1 calc(50% - var(--rs-space-2)); }
+  .retail-ui .workspace-design .store-order-actions > button { flex: 1 1 100%; }
+}
+
+/* 14. Prompt 03 — Forecasts, AI Center, Replenishment, Alerts (Dashboard keeps its CSS module). */
+.retail-ui .workspace-design .forecast-controls .admin-filters { padding: var(--rs-space-4) var(--rs-space-5); border: 0; }
+.retail-ui .workspace-design .forecast-controls .forecast-run-field { flex: 2 1 280px; }
+.retail-ui .workspace-design .forecast-controls .admin-filters > .primary-button { flex: 0 0 auto; }
+.retail-ui .workspace-design .forecast-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rs-space-2) var(--rs-space-5);
+  margin: 0;
+  padding: 0 var(--rs-space-5) var(--rs-space-4);
+  color: var(--ds-muted);
+  font-size: 14px;
+}
+.retail-ui .workspace-design .forecast-source strong { color: var(--ds-text); font-weight: 600; }
+.retail-ui .workspace-design .forecast-source-warning { color: var(--rs-warning); font-weight: 600; }
+.retail-ui .workspace-design .forecast-months { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--rs-space-4); }
+.retail-ui .workspace-design .forecast-months button {
+  align-items: flex-start;
+  min-height: 96px;
+  padding: var(--rs-space-4) var(--rs-space-5);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--rs-radius-lg);
+  color: var(--rs-green-700);
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.retail-ui .workspace-design .forecast-months button:hover { border-color: var(--rs-green-600); }
+.retail-ui .workspace-design .forecast-months button[aria-pressed='true'] {
+  border-color: var(--rs-green-600);
+  background: var(--rs-green-100);
+  box-shadow: inset 0 0 0 1px var(--rs-green-600);
+}
+.retail-ui .workspace-design .forecast-months button > span { display: grid; gap: 2px; min-width: 0; }
+.retail-ui .workspace-design .forecast-months strong { font-size: 16px; font-weight: 700; color: var(--ds-text); text-transform: capitalize; }
+.retail-ui .workspace-design .forecast-months small { margin-top: var(--rs-space-1); font-size: 13px; color: var(--ds-muted); }
+.retail-ui .workspace-design .forecast-months b {
+  display: block;
+  margin-top: 2px;
+  color: var(--rs-green-900);
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+.retail-ui .workspace-design .forecast-page .report-section-heading { display: flex; justify-content: space-between; align-items: center; }
+.retail-ui .workspace-design .forecast-page .report-section-heading h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.retail-ui .workspace-design .forecast-heading-month { color: var(--rs-green-700); text-transform: capitalize; }
+.retail-ui .workspace-design .forecast-heading-meta { margin: 2px 0 0; color: var(--ds-muted); font-size: 14px; }
+.retail-ui .workspace-design .chart-product-picker { display: flex; align-items: center; gap: var(--rs-space-2); color: var(--ds-label-color); font-size: 14px; font-weight: 600; }
+.retail-ui .workspace-design .chart-product-picker select { min-height: 42px; min-width: 240px; max-width: 100%; font-size: 14px; }
+.retail-ui .workspace-design .demand-chart { padding: 0 var(--rs-space-5) var(--rs-space-4); }
+.retail-ui .workspace-design :is(.demand-chart-canvas, .demand-chart-canvas svg) { height: 260px; }
+.retail-ui .workspace-design .demand-chart-canvas text { font-size: 12px; }
+.retail-ui .workspace-design .demand-chart-boundary line { stroke: var(--ds-control-border); stroke-dasharray: 2 4; }
+.retail-ui .workspace-design .demand-chart-boundary text { fill: var(--rs-warning); font-size: 12px; font-weight: 600; }
+.retail-ui .workspace-design .chart-legend { font-size: 13px; padding-inline: 0; }
+.retail-ui .workspace-design .chart-legend i { width: 22px; height: 3px; background: var(--rs-green-700); }
+.retail-ui .workspace-design .chart-legend span:nth-child(2) i { height: 0; background: transparent; border-top: 3px dashed var(--rs-warning); }
+.retail-ui .workspace-design .demand-chart-readout { font-size: 14px; font-weight: 600; }
+.retail-ui .workspace-design .forecast-results-table tbody strong { font-size: 15px; color: var(--ds-text); }
+.retail-ui .workspace-design .forecast-results-table .forecast-revenue { font-weight: 700; color: var(--ds-text); }
+.retail-ui .workspace-design .forecast-results-table .forecast-estimate small { display: block; color: var(--ds-muted); font-size: 13px; }
+.retail-ui .workspace-design .forecast-info { padding: 0; }
+.retail-ui .workspace-design .forecast-info > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--rs-space-2);
+  padding: var(--rs-space-4) var(--rs-space-5);
+  color: var(--ds-text);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.retail-ui .workspace-design .forecast-info > summary svg { color: var(--rs-green-700); }
+.retail-ui .workspace-design .forecast-info-count {
+  padding: 2px 10px;
+  border-radius: var(--rs-radius-pill);
+  background: var(--rs-warning-soft);
+  color: var(--rs-warning);
+  font-size: 13px;
+  font-weight: 600;
+}
+.retail-ui .workspace-design .forecast-info-body { display: grid; gap: var(--rs-space-3); padding: 0 var(--rs-space-5) var(--rs-space-5); color: var(--ds-muted); font-size: 14px; line-height: 1.6; }
+.retail-ui .workspace-design .forecast-info-body p { margin: 0; }
+.retail-ui .workspace-design .forecast-info-body .skipped-panel { margin: 0; padding: var(--rs-space-4); border: 1px solid var(--ds-border); border-radius: var(--rs-radius-md); }
+.retail-ui .workspace-design .forecast-info-body .skipped-panel h3 { margin: 0 0 var(--rs-space-2); color: var(--ds-text); font-size: 15px; }
+
+.retail-ui .workspace-design .ai-workspace-nav { gap: var(--rs-space-2); padding-bottom: 0; border-bottom: 0; }
+.retail-ui .workspace-design .ai-page > [role='tabpanel'] { display: grid; gap: var(--rs-space-5); min-width: 0; }
+.retail-ui .workspace-design .ai-page > [role='tabpanel'] > div[id] { min-width: 0; scroll-margin-top: 24px; }
+
+.retail-ui .workspace-design .warning-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--rs-space-3);
+  padding: var(--rs-space-3) var(--rs-space-4);
+  border: 1px solid #f0c27a;
+  border-left: 4px solid #d98a1c;
+  border-radius: var(--rs-radius-md);
+  background: #fff8e8;
+  color: #6b3f05;
+}
+.retail-ui .workspace-design .warning-banner > svg { flex-shrink: 0; margin-top: 1px; color: #b86a00; }
+.retail-ui .workspace-design .warning-banner strong { display: block; color: #6b3f05; font-size: 15px; font-weight: 700; }
+.retail-ui .workspace-design .warning-banner p { margin: 2px 0 0; font-size: 14px; line-height: 1.5; }
+.retail-ui .workspace-design .decision-page { display: grid; gap: var(--rs-space-4); }
+.retail-ui .workspace-design .decision-page > .page-heading { margin-bottom: 0; }
+.retail-ui .workspace-design .decision-flow { margin: 0; color: var(--ds-label-color); font-size: 14px; font-weight: 600; }
+.retail-ui .workspace-design .decision-page > .record-tabs { margin-bottom: 0; }
+.retail-ui .workspace-design .decision-summary > div { gap: var(--rs-space-4); }
+.retail-ui .workspace-design .decision-summary-item { min-height: 88px; padding: var(--rs-space-4); }
+.retail-ui .workspace-design .decision-summary-item strong { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.retail-ui .workspace-design .decision-summary-item p { margin: 2px 0 0; font-size: 14px; font-weight: 600; color: var(--ds-label-color); }
+.retail-ui .workspace-design :is(.planning-caption, .planning-period, .planning-product p, .planning-metrics dt, .planning-reason p, .alert-next p, .alert-reason p, .alert-reason > small, .planning-status-row > small) { font-size: 13px; }
+.retail-ui .workspace-design .planning-quantity strong { font-size: 24px; font-weight: 700; }
+.retail-ui .workspace-design .planning-product h2,
+.retail-ui .workspace-design .planning-product h3 { font-size: 16px; font-weight: 700; }
+.retail-ui .workspace-design .planning-actions { display: flex; flex-wrap: wrap; gap: var(--rs-space-2); }
+.retail-ui .workspace-design .alert-priority .planning-badge { font-weight: 600; }
+.retail-ui .workspace-design .alert-card:not(.alert-high):not(.alert-critical):not(.alert-resolved) .alert-priority .planning-badge { color: var(--rs-warning); background: var(--rs-warning-soft); }
+.retail-ui .workspace-design .alert-resolved .alert-priority .planning-badge { color: #17643f; background: #e3f4ea; }
+.retail-ui .workspace-design .alert-check-info { margin: 0; color: var(--ds-muted); font-size: 14px; }
+@media (max-width: 1023px) {
+  .retail-ui .workspace-design .decision-summary > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 639px) {
+  .retail-ui .workspace-design .forecast-months { grid-template-columns: minmax(0, 1fr); }
+  .retail-ui .workspace-design .forecast-controls .admin-filters > .primary-button { flex: 1 1 100%; }
+  .retail-ui .workspace-design .chart-product-picker { flex-direction: column; align-items: stretch; width: 100%; }
+  .retail-ui .workspace-design .chart-product-picker select { min-width: 0; width: 100%; }
+  .retail-ui .workspace-design .demand-chart { padding-inline: var(--rs-space-3); }
+  .retail-ui .workspace-design .decision-summary-item strong { font-size: 22px; }
+  .retail-ui .workspace-design .ai-workspace-nav [role='tab'] { flex: 1 1 0; }
+}

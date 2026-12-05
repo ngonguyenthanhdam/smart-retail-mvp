@@ -13,6 +13,7 @@ import {
   FileCheck2,
   Pencil,
   RefreshCw,
+  TriangleAlert,
   X,
 } from 'lucide-react';
 import { RecommendationOverview, RuleBasis } from './recommendation-overview';
@@ -203,9 +204,9 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
       <div className="page-heading">
         <div>
           <h1>{c.title}</h1>
-          <p className="page-description">{c.description}</p>
         </div>
         <button
+          type="button"
           className="secondary-button"
           disabled={busy}
           onClick={() => {
@@ -217,14 +218,17 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
           {c.refresh}
         </button>
       </div>
-      <aside className="forecast-notice">
-        <strong>{c.demo}</strong>
-        <p>{c.demoNotice}</p>
-      </aside>
+      <div className="warning-banner" role="note">
+        <TriangleAlert size={20} aria-hidden="true" />
+        <div>
+          <strong>{c.demo}</strong>
+          <p>{c.demoNotice}</p>
+        </div>
+      </div>
       <p className="decision-flow">{f.flow}</p>
-      <div className="admin-form-actions" role="tablist" aria-label={c.title}>
+      <div className="record-tabs" role="tablist" aria-label={c.title}>
         {(['pending', 'history'] as const).map((tab) => <button key={tab} type="button" role="tab" aria-selected={view === tab}
-          className={view === tab ? 'primary-button' : 'secondary-button'} onClick={() => { setView(tab); setSelected([]); state.setData(null); state.setQuery({ ...state.query, status: 'all', page: 1 }); }}>
+          onClick={() => { setView(tab); setSelected([]); state.setData(null); state.setQuery({ ...state.query, status: 'all', page: 1 }); }}>
           {tab === 'pending' ? (f.pending) : (f.history)}
         </button>)}
       </div>
@@ -287,7 +291,7 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
             <RecommendationPrice record={r} />
             {r.decidedAt && <p className="field-hint">{f.processedAt}: {formatTimestamp(r.decidedAt)}</p>}
             <p className="planning-caption">
-              {p.snapshot}. {p.estimateHint} {f.incomingIncluded}
+              {p.snapshot}. {f.incomingIncluded}
             </p>
             {r.purchaseOrder && (
               <p className="planning-linked">
@@ -317,7 +321,7 @@ function ReplenishmentContent({ location, search }: { location: string; search: 
                     {c.adjust}
                   </button>
                   <button
-                    className="text-button planning-reject"
+                    className="text-button table-action is-danger planning-reject"
                     disabled={busy}
                     onClick={() => void open(r.id, 'REJECTED')}
                   >

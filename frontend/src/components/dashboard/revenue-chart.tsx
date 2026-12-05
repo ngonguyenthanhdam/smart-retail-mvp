@@ -12,6 +12,8 @@ export function RevenueChart({ trend }: { trend: Dashboard['trend'] }) {
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [selected, setSelected] = useState<number | null>(null);
+  // On-chart tooltip only while the pointer is over the chart; the readout above stays for keyboard use.
+  const [hovering, setHovering] = useState(false);
   const helpId = useId();
   const areaId = useId();
   useEffect(() => {
@@ -32,7 +34,7 @@ export function RevenueChart({ trend }: { trend: Dashboard['trend'] }) {
   const maximum = divisions * step;
   const left = Math.min(150, Math.max(92, formatMoney(maximum).length * 6));
   const right = width - 16;
-  const bottom = 164;
+  const bottom = 206;
   const top = 14;
   const x = (index: number) =>
     trend.length === 1
@@ -42,9 +44,15 @@ export function RevenueChart({ trend }: { trend: Dashboard['trend'] }) {
   const points = trend.map((day, index) => `${x(index)},${y(day.revenue)}`).join(' ');
   const activeIndex = selected === null ? trend.length - 1 : Math.min(selected, trend.length - 1);
   const active = trend[activeIndex];
-  const labels = [...new Set([0, Math.floor((trend.length - 1) / 2), trend.length - 1])].filter(
-    (index) => index >= 0,
-  );
+  // Evenly spaced date ticks (3 on narrow charts, up to 5 otherwise) so the axis never crowds.
+  const tickCount = Math.min(trend.length, width < 480 ? 3 : 5);
+  const labels = [
+    ...new Set(
+      Array.from({ length: tickCount }, (_, i) =>
+        tickCount === 1 ? 0 : Math.round((i * (trend.length - 1)) / (tickCount - 1)),
+      ),
+    ),
+  ];
 
   return (
     <div className={styles.chartBody}>
@@ -62,9 +70,11 @@ export function RevenueChart({ trend }: { trend: Dashboard['trend'] }) {
       </div>
       <div ref={container} className={styles.chartCanvas}>
         <svg
-          viewBox={`0 0 ${width} 196`}
+          viewBox={`0 0 ${width} 240`}
           role="img"
           aria-label={c.trend}
+          onPointerLeave={() => setHovering(false)}
+          onPointerEnter={() => setHovering(true)}
           onPointerMove={(event) => {
             if (!trend.length) return;
             const rect = event.currentTarget.getBoundingClientRect();
@@ -83,8 +93,8 @@ export function RevenueChart({ trend }: { trend: Dashboard['trend'] }) {
           <title>{c.trend}</title>
           <defs>
             <linearGradient id={areaId} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--ds-primary)" stopOpacity="0.2" />
-              <stop offset="100%" stopColor="var(--ds-primary)" stopOpacity="0.015" />
+              <stop offset="0%" stopColor="var(--rs-green-700)" stopOpacity="0.16" />
+              <stop offset="100%" stopColor="var(--rs-green-700)" stopOpacity="0.01" />
             </linearGradient>
           </defs>
           <desc>
@@ -100,7 +110,7 @@ export function RevenueChart({ trend }: { trend: Dashboard['trend'] }) {
                 x2={right}
                 y1={bottom - ratio * (bottom - top)}
                 y2={bottom - ratio * (bottom - top)}
-                className={styles.chartGrid}
+                className={ratio === 0 ? styles.chartBaseline : styles.chartGrid}
               />
               <text x={left - 9} y={bottom - ratio * (bottom - top) + 4} textAnchor="end">
                 {formatMoney(maximum * ratio)}
@@ -126,7 +136,7 @@ export function RevenueChart({ trend }: { trend: Dashboard['trend'] }) {
               <circle
                 cx={x(activeIndex)}
                 cy={y(active.revenue)}
-                r="4.5"
+                r="5"
                 className={styles.chartPoint}
               />
             </g>
@@ -135,7 +145,7 @@ export function RevenueChart({ trend }: { trend: Dashboard['trend'] }) {
             <text
               key={index}
               x={x(index)}
-              y="190"
+              y="232"
               textAnchor={
                 trend.length === 1
                   ? 'middle'
@@ -150,6 +160,16 @@ export function RevenueChart({ trend }: { trend: Dashboard['trend'] }) {
             </text>
           ))}
         </svg>
+        {active && hovering && (
+          <div
+            className={styles.chartTooltip}
+            style={{ left: `clamp(64px, ${(x(activeIndex) / width) * 100}%, calc(100% - 64px))`, top: `${(y(active.revenue) / 240) * 100}%` }}
+            aria-hidden="true"
+          >
+            <span>{displayReportDate(active.date)}</span>
+            <strong>{formatMoney(active.revenue)}</strong>
+          </div>
+        )}
       </div>
       {trend.length > 1 && (
         <div className={styles.chartControls}>

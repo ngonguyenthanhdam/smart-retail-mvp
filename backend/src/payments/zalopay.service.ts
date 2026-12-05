@@ -11,6 +11,7 @@ import type { Payment } from '../../generated/prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { resolveLocationScope } from '../auth/location-scope';
 import { uuidValue } from '../common/validation';
+import { operationQuery } from '../common/operations';
 import { PrismaService } from '../database/prisma.service';
 import type { SaleQuote } from '../sales/checkout';
 import { PaymentLedger } from './payment-ledger';
@@ -18,6 +19,28 @@ import { ZaloPayGateway, orderId, paymentWindow } from './zalopay-gateway';
 
 const provider = 'ZALOPAY';
 const open = ['CREATING', 'VERIFYING', 'PENDING', 'REVIEW_REQUIRED'];
+/** Every status a Sandbox payment row can hold; the ledger filter accepts only these. */
+export const historyStatuses = [...open, 'PAID', 'FAILED', 'EXPIRED', 'CANCELLED'] as const;
+/**
+ * Ledger search over identifiers that already exist: the request reference shown in the UI
+ * (yymmdd_<request id without dashes>) or the bare request id, the provider transaction id, and
+ * the short invoice code (HD0001) of a linked sale. Nothing personal is searched.
+ */
+function historySearch(search: string) {
+  const text = search.trim();
+  if (!text) return {};
+  const hex = /^(?:\d{6}_)?([0-9a-f]{32})$/i.exec(text)?.[1];
+  const requestId = hex
+    ? `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`.toLowerCase()
+    : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text) ? text.toLowerCase() : undefined;
+  return {
+    OR: [
+      ...(requestId ? [{ requestId }] : []),
+      { transId: { contains: text } },
+      { sale: { is: { displayCode: { contains: text.toUpperCase(), mode: 'insensitive' as const } } } },
+    ],
+  };
+}
 function present(row: Payment) {
   return {
     id: row.id,
@@ -30,7 +53,16 @@ function present(row: Payment) {
     saleId: row.saleId,
     createdAt: row.createdAt,
     transId: row.transId,
+    paid: !!row.paidAt,
+    resolution: resolutionOf(row),
   };
+}
+/** Manager's closing note of a reviewed payment (BUG-PAY-01), if any. */
+function resolutionOf(row: Payment) {
+  const value = (row.snapshot as { resolution?: { reason?: unknown; byName?: unknown; at?: unknown } } | null)?.resolution;
+  return value && typeof value.reason === 'string'
+    ? { reason: value.reason, byName: typeof value.byName === 'string' ? value.byName : '', at: typeof value.at === 'string' ? value.at : null }
+    : null;
 }
 @Injectable()
 export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
@@ -104,13 +136,21 @@ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
       discount: snapshot?.discountAmount,
     };
   }
-  async history(user: AuthenticatedUser, cursor?: string) {
+  async history(user: AuthenticatedUser, input: unknown = {}) {
+    // Same validation and Vietnam business-day bounds as the sales/purchases lists:
+    // from = 00:00 (UTC+7) of that day, to = up to (not including) 00:00 of the next day.
+    const q = operationQuery(input ?? {}, historyStatuses, ['cursor']);
+    const cursor = q.query.cursor === undefined || q.query.cursor === '' ? undefined : uuidValue(q.query.cursor);
     const rows = await this.db.payment.findMany({
       where: {
         provider,
-        locationId: resolveLocationScope(user),
+        // Store scope is unchanged: managers/staff are pinned to their store, a foreign store is 403.
+        locationId: resolveLocationScope(user, q.requestedLocation),
         customerOrderId: null,
         ...(user.role === 'STAFF' ? { userId: user.id } : {}),
+        ...(q.status ? { status: q.status } : {}),
+        ...(Object.keys(q.timestampRange).length ? { createdAt: q.timestampRange } : {}),
+        ...historySearch(q.search),
       },
       include: { location: { select: { name: true } }, sale: { select: { displayCode: true } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -163,6 +203,12 @@ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
   }
   async detail(id: string, user: AuthenticatedUser) {
     return present(await this.owned(id, user));
+  }
+  /** Store manager / admin closes a counter payment stuck in review and returns its goods to stock. */
+  async resolveReview(id: string, input: unknown, user: AuthenticatedUser) {
+    const paymentId = await this.ledger.resolveReview(provider, id, input, user);
+    const row = await this.db.payment.findUniqueOrThrow({ where: { id: paymentId } });
+    return present(row);
   }
   async cancel(id: string, user: AuthenticatedUser) {
     const row = await this.owned(id, user);

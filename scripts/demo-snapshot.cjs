@@ -36,7 +36,9 @@ for (const [table, defaults] of Object.entries(functionalDefaults)) columns[tabl
 const excluded = ['ai_datasets', 'ai_dataset_files', 'ai_training_jobs', 'ai_deployments',
   'ai_chat_sessions', 'ai_chat_messages', 'ai_audit_events', 'payments', 'payment_reservations',
   // Customer orders carry names, phone numbers and addresses: never published.
-  'customer_orders', 'customer_order_items', 'customer_order_holds', 'customer_order_events'];
+  'customer_orders', 'customer_order_items', 'customer_order_holds', 'customer_order_events',
+  // Store promotions are operational decisions of a store manager (account references): not published.
+  'store_promotions'];
 const userReferences = ['created_by', 'requested_by', 'decided_by', 'confirmed_by'];
 const jsonColumns = new Set(['metrics', 'daily_predictions', 'error_report']);
 const snapshotFile = path.join(root, 'datasets/demo/snapshot.json');

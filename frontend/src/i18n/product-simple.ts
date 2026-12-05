@@ -10,6 +10,7 @@ const copy = {
     sku: 'Mã sản phẩm', barcode: 'Mã vạch', conversion: 'Quy đổi nhập', none: 'Không có',
     perUnit: (n: string, purchase: string, base: string) => `1 ${purchase} = ${n} ${base}`,
     noChanges: 'Không có thay đổi nào để lưu.',
+    category: 'Danh mục', noCategory: 'Chưa phân loại', categoryHint: 'Khách hàng lọc sản phẩm theo danh mục này trên trang mua sắm.',
   },
   en: {
     unit: 'Selling and buying unit',
@@ -20,6 +21,7 @@ const copy = {
     sku: 'Product code', barcode: 'Barcode', conversion: 'Purchase conversion', none: 'None',
     perUnit: (n: string, purchase: string, base: string) => `1 ${purchase} = ${n} ${base}`,
     noChanges: 'There are no changes to save.',
+    category: 'Category', noCategory: 'Uncategorized', categoryHint: 'Customers filter products by this category in the shop.',
   },
 };
 export function useProductSimpleCopy() {

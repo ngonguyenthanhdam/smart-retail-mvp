@@ -38,6 +38,7 @@ model Unit {
 
 model Product {
   customerOrderItems CustomerOrderItem[]
+  promotions          StorePromotion[]
   id                  String                        @id @default(uuid()) @db.Uuid
   sku                 String                        @unique @db.VarChar(50)
   barcode             String?                       @unique @db.VarChar(100)
@@ -133,6 +134,7 @@ model Role {
 
 model Location {
   customerOrders CustomerOrder[]
+  promotions     StorePromotion[]
   scopedImportJobs ImportJob[]
   payments   Payment[]
   id             String          @id @default(uuid()) @db.Uuid
@@ -172,6 +174,7 @@ model User {
   collectedOrders        CustomerOrder[]               @relation("OrderCashCollector")
   handedOverOrders       CustomerOrder[]               @relation("OrderHandover")
   orderEvents            CustomerOrderEvent[]
+  createdPromotions      StorePromotion[]              @relation("PromotionCreator")
   payments   Payment[]
   id                     String                        @id @default(uuid()) @db.Uuid
   roleId                 Int                           @map("role_id") @db.SmallInt
@@ -182,6 +185,7 @@ model User {
   passwordResetTokenHash String?                       @map("password_reset_token_hash") @db.Text
   passwordResetExpiresAt DateTime?                     @map("password_reset_expires_at") @db.Timestamptz(6)
   fullName               String                        @map("full_name") @db.VarChar(150)
+  phone                  String?                       @db.VarChar(20)
   isActive               Boolean?                      @default(true) @map("is_active")
   createdAt              DateTime                      @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime                      @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -744,6 +748,8 @@ model CustomerOrderItem {
   quantity    Decimal       @db.Decimal(14, 4)
   unitPrice   Decimal       @map("unit_price") @db.Decimal(14, 2)
   lineTotal   Decimal       @map("line_total") @db.Decimal(14, 2)
+  /// The locked unit price came from a store promotion in effect when the order was placed.
+  promotionFlag Boolean     @default(false) @map("promotion_flag")
   order       CustomerOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
   product     Product       @relation(fields: [productId], references: [id], onDelete: Restrict)
 
@@ -777,4 +783,25 @@ model CustomerOrderEvent {
 
   @@index([orderId, createdAt], map: "customer_order_events_order_idx")
   @@map("customer_order_events")
+}
+
+/// Per-store price promotion decided by that store's manager. The regular price stays in
+/// store_products; while a promotion is in effect the lower promo price is charged everywhere.
+model StorePromotion {
+  id           String    @id @db.Uuid
+  locationId   String    @map("location_id") @db.Uuid
+  productId    String    @map("product_id") @db.Uuid
+  promoPrice   Decimal   @map("promo_price") @db.Decimal(14, 2)
+  startsAt     DateTime  @map("starts_at") @db.Timestamptz(6)
+  endsAt       DateTime  @map("ends_at") @db.Timestamptz(6)
+  endedEarlyAt DateTime? @map("ended_early_at") @db.Timestamptz(6)
+  createdById  String    @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  location     Location  @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  product      Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  createdBy    User      @relation("PromotionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([locationId, productId, startsAt, endsAt], map: "store_promotions_lookup_idx")
+  @@map("store_promotions")
 }

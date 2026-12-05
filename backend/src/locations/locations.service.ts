@@ -20,6 +20,16 @@ const locationSelect = {
   updatedAt: true,
 } as const;
 
+/** OBS-03: location codes differing only by letter case ("FC-ST01" / "fc-st01") are refused. */
+async function codeFree(tx: Prisma.TransactionClient, code: string | undefined, id?: string) {
+  if (!code) return;
+  const other = await tx.location.findFirst({
+    where: { code: { equals: code, mode: 'insensitive' }, ...(id ? { NOT: { id } } : {}) },
+    select: { id: true },
+  });
+  if (other) throw new ConflictException('This code, username or email is already in use.');
+}
+
 @Injectable()
 export class LocationsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -101,6 +111,7 @@ export class LocationsService {
     try {
       return await serializable(this.prisma,
         async (tx) => {
+          await codeFree(tx, data.code);
           const location = await tx.location.create({
             data: { ...data, createdAt: new Date() },
             select: locationSelect,
@@ -123,6 +134,7 @@ export class LocationsService {
         async (tx) => {
           const current = await tx.location.findFirst({ where: { id, deletedAt: null } });
           if (!current) throw new NotFoundException('Location not found.');
+          await codeFree(tx, data.code, id);
           const active = data.isActive ?? current.isActive === true;
           if (!active && current.isActive) {
             if (await tx.payment.count({ where: { locationId: id, status: { in: ['CREATING', 'VERIFYING', 'PENDING', 'REVIEW_REQUIRED'] } } }))

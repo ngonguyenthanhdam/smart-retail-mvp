@@ -28,6 +28,7 @@ export type Product = {
   defaultSafetyStock?: string;
   isGlobalAllStores?: boolean;
   storeProducts?: { locationId: string; isActive: boolean | null }[];
+  categoryId?: string | null;
   baseUnitId: string | null;
   purchaseUnitId: string | null;
   purchaseToBaseRatio: string | null;
@@ -39,11 +40,15 @@ export type Product = {
   baseUnit: Unit | null;
   purchaseUnit: Unit | null;
 };
+export type Category = { id: string; code: string; name: string; parentId: string | null };
 export type StoreProduct = {
   id: string;
   locationId: string;
   productId: string;
   sellingPrice: string;
+  /** Price charged now at this store: the regular price or a lower store promotion in effect. */
+  effectivePrice?: string;
+  promotion?: { promoPrice: string; endsAt: string | null } | null;
   safetyStock: string | null;
   minStockLevel: string | null;
   isActive: boolean | null;

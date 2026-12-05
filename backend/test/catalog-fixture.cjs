@@ -55,6 +55,9 @@ async function catalogFixture(t) {
       await prisma.aiTrainingJob.deleteMany({ where: { ownerId: { in: ids.user } } });
       await prisma.aiDatasetFile.deleteMany({ where: { dataset: { ownerId: { in: ids.user } } } });
       await prisma.aiDataset.deleteMany({ where: { ownerId: { in: ids.user } } });
+      await prisma.storePromotion.deleteMany({
+        where: { OR: [{ locationId: { in: ids.location } }, { productId: { in: ids.product } }, { createdById: { in: ids.user } }] },
+      });
       const runs = await prisma.forecastRun.findMany({
         where: { requestedBy: { in: ids.user } },
         select: { id: true },

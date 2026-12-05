@@ -1,4 +1,5 @@
 import {
+  BadgePercent,
   BarChart3,
   BrainCircuit,
   Bell,
@@ -25,6 +26,7 @@ export const navigation = [
   { id: 'purchases', group: 'operations', icon: ClipboardList },
   { id: 'sales', group: 'operations', icon: ReceiptText },
   { id: 'orders', group: 'operations', icon: ShoppingBag },
+  { id: 'promotions', group: 'operations', icon: BadgePercent },
   { id: 'expenses', group: 'operations', icon: CircleDollarSign },
   { id: 'forecasts', group: 'planning', icon: BarChart3 },
   { id: 'ai-center', group: 'planning', icon: BrainCircuit },
@@ -43,6 +45,8 @@ export function findSection(value: string) {
 
 export function canAccessSection(role: AccountRole, section: SectionId): boolean {
   if (role === 'CUSTOMER') return false;
+  // Store promotions belong to the store manager only (not ADMIN, not STAFF); the API enforces it too.
+  if (section === 'promotions') return role === 'STORE_MANAGER';
   if (role === 'ADMIN') return true;
   if (role === 'STORE_MANAGER')
     return section !== 'stores' && section !== 'users';
@@ -55,4 +59,11 @@ export function defaultRoute(role: AccountRole): string {
   return role === 'CUSTOMER' ? '/shop' : role === 'STAFF' ? '/sales' : '/dashboard';
 }
 
-export { CUSTOMER_PATHS, PUBLIC_SHOP_PATHS, isCustomerPath, isPublicShopPath, safeNext } from '@/lib/shop-routes';
+export {
+  CUSTOMER_PATHS,
+  PUBLIC_SHOP_PATHS,
+  isCustomerPath,
+  isPublicShopPath,
+  safeNext,
+  storefrontFitsRole,
+} from '@/lib/shop-routes';

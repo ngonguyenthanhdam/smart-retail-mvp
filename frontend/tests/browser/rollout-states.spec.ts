@@ -60,6 +60,7 @@ for (const width of [1440, 375]) {
     await page.setViewportSize({ width, height: 960 });
     await page.goto('/ai-center');
     await page.getByRole('button', { name: 'English', exact: true }).click();
+    await page.getByRole('tab', { name: 'Training data' }).click();
     await page.locator('.ai-dataset-toolbar button').click();
     await expect(page.locator('.ai-data-management form')).toBeVisible();
     await capture(page, `ai-dataset-create-${width}`);
@@ -68,6 +69,7 @@ for (const width of [1440, 375]) {
     for (const summary of await page.locator('.ai-file > details > summary').all()) await summary.click();
     await page.locator('.ai-file-options .ai-details > summary').click();
     await capture(page, `ai-mapping-${width}`);
+    await page.getByRole('tab', { name: 'Business assistant' }).click();
     for (let i = 0; i < 4; i++) {
       await page.locator('.ai-tools-button').click();
       await expect(page.getByRole('menu')).toBeVisible();

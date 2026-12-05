@@ -87,6 +87,8 @@ export type SaleDetail = Sale & {
     productId: string;
     quantity: string;
     unitPrice: string;
+    /** The unit price came from a store promotion. */
+    promotionFlag?: boolean | null;
     discountAmount: string;
     lineTotal: string;
     costOfGoodsSold?: string;

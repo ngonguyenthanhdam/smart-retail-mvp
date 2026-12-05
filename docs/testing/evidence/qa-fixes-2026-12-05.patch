@@ -1,0 +1,1486 @@
+diff --git a/.gitignore b/.gitignore
+index fba2e90..96374c0 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -16,6 +16,7 @@ frontend/next-env.d.ts
+ !/docs/TASK_05_REPORT.md
+ !/docs/FINAL_REGRESSION_REPORT.md
+ !/docs/csv-templates/
++!/docs/testing/
+ .env
+ .env.*
+ !.env.example
+diff --git a/backend/src/app.module.ts b/backend/src/app.module.ts
+index 59765e0..1bfe3a6 100644
+--- a/backend/src/app.module.ts
++++ b/backend/src/app.module.ts
+@@ -1,4 +1,6 @@
+ import { Module } from '@nestjs/common';
++import { APP_FILTER } from '@nestjs/core';
++import { DatabaseUnavailableFilter } from './common/database-unavailable.filter';
+ import { ConfigModule } from '@nestjs/config';
+ import { validateEnvironment } from './config/environment';
+ import { HealthModule } from './health/health.module';
+@@ -50,5 +52,6 @@ loadZaloPaySandboxEnv();
+     CustomerAssistantModule,
+     PromotionsModule,
+   ],
++  providers: [{ provide: APP_FILTER, useClass: DatabaseUnavailableFilter }],
+ })
+ export class AppModule {}
+diff --git a/backend/src/auth/auth.controller.ts b/backend/src/auth/auth.controller.ts
+index e9995db..1e448b2 100644
+--- a/backend/src/auth/auth.controller.ts
++++ b/backend/src/auth/auth.controller.ts
+@@ -1,7 +1,7 @@
+-import { Body, Controller, Get, Header, HttpCode, Patch, Post, Res } from '@nestjs/common';
++import { Body, Controller, Get, Header, HttpCode, Patch, Post, Req, Res } from '@nestjs/common';
+ import { ConfigService } from '@nestjs/config';
+-import type { Response } from 'express';
+-import { AUTH_COOKIE, authCookieOptions } from './auth-cookie';
++import type { Request, Response } from 'express';
++import { AUTH_COOKIE, authCookieOptions, readAuthCookie } from './auth-cookie';
+ import { CurrentUser, Public, Roles } from './auth.decorators';
+ import { AuthService } from './auth.service';
+ import { ROLE_CODES, type AuthenticatedUser } from './auth.types';
+@@ -56,7 +56,8 @@ export class AuthController {
+   @Post('logout')
+   @HttpCode(204)
+   @Header('Cache-Control', 'no-store')
+-  logout(@Res({ passthrough: true }) response: Response): void {
++  async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<void> {
++    await this.auth.revoke(readAuthCookie(request.headers.cookie));
+     response.clearCookie(
+       AUTH_COOKIE,
+       authCookieOptions(this.config.getOrThrow<boolean>('AUTH_COOKIE_SECURE')),
+diff --git a/backend/src/auth/auth.guard.ts b/backend/src/auth/auth.guard.ts
+index d4b401b..c8478f5 100644
+--- a/backend/src/auth/auth.guard.ts
++++ b/backend/src/auth/auth.guard.ts
+@@ -45,8 +45,9 @@ export class AuthGuard implements CanActivate {
+     const token = readAuthCookie(request.headers.cookie);
+     if (!token) throw new UnauthorizedException();
+     let subject: string;
++    let stamp: unknown;
+     try {
+-      const payload = await this.jwt.verifyAsync<{ sub?: unknown; exp?: unknown }>(token, {
++      const payload = await this.jwt.verifyAsync<{ sub?: unknown; exp?: unknown; pwd?: unknown }>(token, {
+         algorithms: ['HS256'],
+       });
+       if (
+@@ -56,10 +57,11 @@ export class AuthGuard implements CanActivate {
+       )
+         throw new Error('Invalid token claims');
+       subject = payload.sub;
++      stamp = payload.pwd;
+     } catch {
+       throw new UnauthorizedException();
+     }
+-    request.user = await this.auth.currentUser(subject);
++    request.user = await this.auth.sessionUser(subject, stamp, token);
+     return true;
+   }
+ }
+diff --git a/backend/src/auth/auth.service.ts b/backend/src/auth/auth.service.ts
+index 499b281..f57589f 100644
+--- a/backend/src/auth/auth.service.ts
++++ b/backend/src/auth/auth.service.ts
+@@ -2,13 +2,15 @@ import {
+   BadRequestException,
+   ConflictException,
+   ForbiddenException,
++  HttpException,
++  HttpStatus,
+   Injectable,
+   OnModuleInit,
+   ServiceUnavailableException,
+   UnauthorizedException,
+ } from '@nestjs/common';
+ import { JwtService } from '@nestjs/jwt';
+-import { randomBytes } from 'node:crypto';
++import { createHash, randomBytes } from 'node:crypto';
+ import * as bcrypt from 'bcrypt';
+ import { Prisma } from '../../generated/prisma/client';
+ import { serializable } from '../common/database-errors';
+@@ -16,6 +18,7 @@ import { bodyObject, emailAddress, passwordValue, requiredText } from '../common
+ import { phoneValue } from '../orders/order-rules';
+ import { PrismaService } from '../database/prisma.service';
+ import { isRoleCode, type AuthenticatedUser } from './auth.types';
++import { LoginLockout } from './login-lockout';
+ 
+ const accountSelect = {
+   id: true,
+@@ -32,10 +35,30 @@ const accountSelect = {
+ 
+ type Account = Awaited<ReturnType<AuthService['findAccount']>>;
+ const INVALID_LOGIN = 'Invalid username/email or password.';
++const LOCKED_LOGIN = 'Too many failed sign-in attempts. This account is locked for 5 minutes.';
++
++/**
++ * BUG-SEC-02: a session token names the password it was issued for (a short digest of the bcrypt
++ * hash, not the password), so a password reset or change ends every older session.
++ */
++function passwordStamp(passwordHash: string) {
++  return createHash('sha256').update(passwordHash).digest('base64url').slice(0, 16);
++}
++const tokenId = (token: string) => createHash('sha256').update(token).digest('base64url');
++
++function lockedError(retryAfterSeconds: number) {
++  return new HttpException(
++    { statusCode: 429, message: LOCKED_LOGIN, error: 'Too Many Requests', code: 'LOGIN_LOCKED', retryAfterSeconds },
++    HttpStatus.TOO_MANY_REQUESTS,
++  );
++}
+ 
+ @Injectable()
+ export class AuthService implements OnModuleInit {
+   private dummyHash = '';
++  private readonly lockout = new LoginLockout();
++  /** Signed-out tokens (digest → expiry, ms) until they would expire anyway. In memory: one process. */
++  private readonly revoked = new Map<string, number>();
+ 
+   constructor(
+     private readonly prisma: PrismaService,
+@@ -79,6 +102,36 @@ export class AuthService implements OnModuleInit {
+     };
+   }
+ 
++  private issueToken(id: string, passwordHash: string) {
++    // jti: two sign-ins in the same second must not share a token (sign-out revokes one token).
++    return this.jwt.signAsync({ sub: id, pwd: passwordStamp(passwordHash), jti: randomBytes(12).toString('base64url') });
++  }
++
++  /** Session check of the auth guard: account still allowed, token not signed out, password unchanged. */
++  async sessionUser(id: string, stamp: unknown, token: string): Promise<AuthenticatedUser> {
++    if (typeof stamp !== 'string' || this.isRevoked(token)) throw new UnauthorizedException();
++    const account = await this.prisma.user.findUnique({ where: { id }, select: { ...accountSelect, passwordHash: true } });
++    if (!account || passwordStamp(account.passwordHash) !== stamp) throw new UnauthorizedException();
++    const user = this.normalize(account);
++    if (!user) throw new UnauthorizedException();
++    return user;
++  }
++
++  /** Sign-out: the token stops working on the server too, not only in this browser. */
++  async revoke(token: string | undefined) {
++    if (!token) return;
++    const payload = await this.jwt.verifyAsync<{ exp?: unknown }>(token, { algorithms: ['HS256'] }).catch(() => null);
++    if (!payload || typeof payload.exp !== 'number') return;
++    const now = Date.now();
++    for (const [id, expires] of this.revoked) if (expires <= now) this.revoked.delete(id);
++    this.revoked.set(tokenId(token), payload.exp * 1000);
++  }
++
++  private isRevoked(token: string) {
++    const expires = this.revoked.get(tokenId(token));
++    return expires !== undefined && expires > Date.now();
++  }
++
+   async currentUser(id: string): Promise<AuthenticatedUser> {
+     const user = this.normalize(await this.findAccount(id));
+     if (!user) throw new UnauthorizedException();
+@@ -114,10 +167,21 @@ export class AuthService implements OnModuleInit {
+         take: 2,
+       });
+     const account = accounts.length === 1 ? accounts[0] : null;
++    // Username and email of one account share a counter; other text is counted as typed.
++    const lockKey = account ? `#account:${account.id}` : key;
++    const locked = this.lockout.lockedFor(lockKey);
++    if (locked) throw lockedError(locked);
+     const matches = await bcrypt.compare(password, account?.passwordHash ?? this.dummyHash);
+     const user = this.normalize(account ?? null);
+-    if (!matches || !user) throw new UnauthorizedException(INVALID_LOGIN);
+-    return { user, token: await this.jwt.signAsync({ sub: user.id }) };
++    if (!matches) {
++      // Wrong password (or no such account): counted per identifier; the 5th failure locks it.
++      const remainingAttempts = this.lockout.fail(lockKey);
++      if (!remainingAttempts) throw lockedError(this.lockout.lockedFor(lockKey));
++      throw new UnauthorizedException({ statusCode: 401, message: INVALID_LOGIN, error: 'Unauthorized', code: 'INVALID_LOGIN', remainingAttempts });
++    }
++    if (!user) throw new UnauthorizedException(INVALID_LOGIN);
++    this.lockout.succeed(lockKey);
++    return { user, token: await this.issueToken(user.id, account!.passwordHash) };
+   }
+ 
+   /** Self-service customer sign-up. The server assigns role CUSTOMER and no store scope. */
+@@ -146,7 +210,7 @@ export class AuthService implements OnModuleInit {
+       throw error;
+     });
+     const user = await this.currentUser(id);
+-    return { user, token: await this.jwt.signAsync({ sub: user.id }) };
++    return { user, token: await this.issueToken(user.id, passwordHash) };
+   }
+ 
+   /** A customer edits only their own name and phone; role, email, store and password stay untouched. */
+diff --git a/backend/src/config/configure-app.ts b/backend/src/config/configure-app.ts
+index 9b614a0..9a45f4f 100644
+--- a/backend/src/config/configure-app.ts
++++ b/backend/src/config/configure-app.ts
+@@ -3,6 +3,17 @@ import { ConfigService } from '@nestjs/config';
+ 
+ export function configureApp(app: INestApplication): void {
+   const config = app.get(ConfigService);
++  // Same as the frontend (poweredByHeader: false): do not advertise the server framework.
++  const server = app.getHttpAdapter().getInstance() as { disable?: (setting: string) => void };
++  server.disable?.('x-powered-by');
++  // OBS-09: the API answers JSON, files and images only; nothing may be framed, sniffed or run as a page.
++  app.use((_request: unknown, response: { setHeader(name: string, value: string): void }, next: () => void) => {
++    response.setHeader('X-Content-Type-Options', 'nosniff');
++    response.setHeader('X-Frame-Options', 'DENY');
++    response.setHeader('Referrer-Policy', 'no-referrer');
++    response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
++    next();
++  });
+   app.enableCors({
+     origin: config.getOrThrow<string[]>('ALLOWED_ORIGINS'),
+     credentials: true,
+diff --git a/backend/src/customer-assistant/basket-rules.ts b/backend/src/customer-assistant/basket-rules.ts
+index 9e9f7ed..1890ec7 100644
+--- a/backend/src/customer-assistant/basket-rules.ts
++++ b/backend/src/customer-assistant/basket-rules.ts
+@@ -27,24 +27,58 @@ const ROLES: Record<Need, Role[]> = {
+ /** Never suggested for a meal or a drink (cleaning products, cooking oil on its own). */
+ const NOT_FOOD = /\b(rua|giat|lau|xa phong|khan giay|giay ve sinh)\b/;
+ 
++/** Catalog group codes of Task 02 (DM01…DM09 and their children); older groups such as FC-GOODS are not one of them. */
++const groupCodes = (p: CatalogProduct) => p.categories.filter((c) => /^DM\d/.test(c));
++
+ function fits(p: CatalogProduct, role: Role, need: Need) {
+   if (need !== 'HOUSEHOLD' && (p.categories.includes('DM06') || NOT_FOOD.test(p.folded))) return false;
+-  // A categorized product is judged by its category only; name words are the fallback for uncategorized ones.
+-  if (p.categories.length) return p.categories.some((c) => role.codes.includes(c));
++  // A product in a catalog group is judged by its group only; name words are the fallback for items
++  // without a group (or still in an older catch-all group that says nothing about the need).
++  const codes = groupCodes(p);
++  if (codes.length) return codes.some((c) => role.codes.includes(c));
+   return role.words.test(p.folded);
+ }
+ 
++/** Typical item of the role first (milk for a breakfast drink, not the cheapest water), then price. */
++const typical = (p: CatalogProduct, role: Role) => (groupCodes(p).includes(role.codes[0]!) || role.words.test(p.folded) ? 0 : 1);
++
++const GENERIC_WORDS = new Set(['ml', 'lit', 'kg', 'gram', 'lon', 'chai', 'hop', 'goi', 'tui', 'vi', 'thung', 'bich', 'nuoc', 'loai', 'co', 'ga', 'qa']);
++const words = (p: CatalogProduct) => p.folded.split(/[^a-z0-9]+/).filter((w) => w.length >= 2 && !GENERIC_WORDS.has(w) && !/^\d/.test(w));
++
++/**
++ * Products similar to the given ones: same specific group first, then same parent group or a shared name word.
++ * A group that holds most of the catalog (one catch-all group) says nothing about similarity, and food
++ * is never "replaced" by a cleaning product or the other way round.
++ */
++export function similarProducts(base: CatalogProduct[], catalog: CatalogProduct[]) {
++  const asked = new Set(base.map((p) => p.productId));
++  const size = new Map<string, number>();
++  for (const p of catalog) for (const c of p.categories) size.set(c, (size.get(c) ?? 0) + 1);
++  const informative = (c: string) => (size.get(c) ?? 0) <= Math.max(3, catalog.length * 0.4);
++  const leaf = new Set(base.map((p) => p.categories[0]).filter((c): c is string => !!c && informative(c)));
++  const parents = new Set(base.flatMap((p) => p.categories.slice(1)).filter(informative));
++  const baseWords = new Set(base.flatMap(words));
++  const cleaning = (p: CatalogProduct) => p.categories.includes('DM06') || NOT_FOOD.test(p.folded);
++  const kind = base.some(cleaning);
++  const scored = catalog.filter((p) => !asked.has(p.productId) && cleaning(p) === kind).map((p) => ({ p,
++    score: (p.categories[0] && leaf.has(p.categories[0]) ? 3 : 0) + (p.categories.some((c) => parents.has(c)) ? 1 : 0)
++      + (words(p).some((w) => baseWords.has(w)) ? 2 : 0) })).filter((x) => x.score > 0);
++  const top = Math.max(0, ...scored.map((x) => x.score));
++  // Keep the closest matches; a parent-group-only match is used when nothing closer exists.
++  return scored.filter((x) => x.score >= Math.min(top, 2)).sort((a, b) => b.score - a.score).map((x) => x.p);
++}
++
+ export type Plan = { store: Store; lines: { product: CatalogProduct; quantity: number }[]; roles: number; covered: number };
+ 
+ function planAt(store: Store, catalog: CatalogProduct[], roles: Role[], need: Need, budget: number): Plan {
+   const offer = (p: CatalogProduct) => p.offers.find((o) => o.storeId === store.id && o.available && o.max.greaterThanOrEqualTo(1));
+   const lines: { product: CatalogProduct; price: Prisma.Decimal; quantity: number; cap: number }[] = [];
+   let left = new Prisma.Decimal(budget);
+-  // One product per role: the cheapest one that still fits (ties: discounted first, then name).
++  // One product per role: a typical item for the role first, then the cheapest that still fits (ties: discounted first, then name).
+   for (const role of roles) {
+     const options = catalog
+       .filter((p) => !lines.some((l) => l.product === p) && fits(p, role, need) && offer(p) && offer(p)!.price.lte(left))
+-      .sort((a, b) => offer(a)!.price.comparedTo(offer(b)!.price) || Number(!!offer(b)!.regular) - Number(!!offer(a)!.regular) || a.name.localeCompare(b.name, 'vi'));
++      .sort((a, b) => typical(a, role) - typical(b, role) || offer(a)!.price.comparedTo(offer(b)!.price) || Number(!!offer(b)!.regular) - Number(!!offer(a)!.regular) || a.name.localeCompare(b.name, 'vi'));
+     const pick = options[0];
+     if (!pick) continue;
+     const o = offer(pick)!;
+diff --git a/backend/src/customer-assistant/customer-assistant.service.ts b/backend/src/customer-assistant/customer-assistant.service.ts
+index 226a78f..6794871 100644
+--- a/backend/src/customer-assistant/customer-assistant.service.ts
++++ b/backend/src/customer-assistant/customer-assistant.service.ts
+@@ -5,7 +5,7 @@ import { bodyObject, requiredText, uuidValue } from '../common/validation';
+ import { AiUnavailable, GeminiClient, type GeminiContent } from '../ai-provider/gemini.client';
+ import { fold, followUp, matchNames, read, type Reading } from './customer-intent';
+ import { CustomerData, orderLabels, type CatalogProduct, type CustomerOrderView, type Store } from './customer-data';
+-import { cheapestFor, planBasket } from './basket-rules';
++import { cheapestFor, planBasket, similarProducts } from './basket-rules';
+ 
+ const MAX_MESSAGE = 500;
+ const HISTORY_TURNS = 6;
+@@ -274,16 +274,30 @@ export class CustomerAssistantService {
+       }
+       case 'PRODUCT': {
+         const products = facts.products;
++        if (reading.cheaper && products.length) {
++          // "Còn cái nào rẻ hơn không?": similar products whose price is below the one discussed.
++          const ref = products.map((p) => this.bestOffer(p, selected)).filter((o) => !!o)
++            .reduce<Prisma.Decimal | null>((min, o) => (!min || o!.price.lessThan(min) ? o!.price : min), null);
++          const cheaper = ref ? similarProducts(products, catalog).filter((p) => this.bestOffer(p, selected)?.price.lessThan(ref))
++            .sort((a, b) => this.bestOffer(a, selected)!.price.comparedTo(this.bestOffer(b, selected)!.price)) : [];
++          out.products = [...products.slice(0, 1), ...cheaper.slice(0, 4)].map((p) => this.productCard(p, selected, null));
++          out.reply = cheaper.length
++            ? (en ? `Cheaper alternatives to ${products[0]!.name}: ` : `Sản phẩm cùng loại rẻ hơn ${products[0]!.name}: `) + this.listText(cheaper, selected, lang) + '.'
++            : (en ? `${products[0]!.name} is already the lowest-priced item of its kind in stock.` : `${products[0]!.name} đã là sản phẩm cùng loại có giá thấp nhất đang còn hàng.`);
++          return out;
++        }
+         if (reading.substitute && products.length) {
+-          // Alternatives: same category, in stock at the customer's store (or anywhere), not the product asked about.
+-          const asked = new Set(products.map((p) => p.productId));
+-          const cats = new Set(products.flatMap((p) => p.categories));
+-          const alternatives = catalog.filter((p) => !asked.has(p.productId) && p.categories.some((c) => cats.has(c)) && this.bestOffer(p, selected))
++          // Alternatives: similar products (same specific category or same kind of name) in stock, customer's store first.
++          const inStockFirst = (list: CatalogProduct[]) => list.filter((p) => this.bestOffer(p, selected))
+             .sort((a, b) => Number(!!b.offers.find((o) => o.storeId === selected?.id && o.available)) - Number(!!a.offers.find((o) => o.storeId === selected?.id && o.available)));
+-          out.products = [...products.slice(0, 2), ...alternatives.slice(0, 4)].map((p) => this.productCard(p, selected, reading.maxPrice));
+-          out.reply = alternatives.length
+-            ? (en ? `Alternatives to ${products[0]!.name}: ` : `Sản phẩm có thể thay thế ${products[0]!.name}: `) + this.listText(alternatives, selected, lang) + '.'
+-            : (en ? `I found no in-stock alternative in the same category as ${products[0]!.name}.` : `Hiện chưa có sản phẩm cùng loại còn hàng để thay thế ${products[0]!.name}.`);
++          // "Mặt hàng đã hết" without a name: every item out of stock at the customer's store, each with its own alternatives.
++          const asked = reading.keywords.length ? products.slice(0, 1) : products.slice(0, 3);
++          const pairs = asked.map((p) => ({ p, alternatives: inStockFirst(similarProducts([p], catalog)).slice(0, 3) })).filter((x) => x.alternatives.length);
++          out.products = [...asked.slice(0, 2), ...pairs.flatMap((x) => x.alternatives)].slice(0, 6).map((p) => this.productCard(p, selected, reading.maxPrice));
++          out.reply = pairs.length
++            ? pairs.map((x) => (en ? `Alternatives to ${x.p.name}: ` : `Có thể thay thế ${x.p.name} bằng: `) + this.listText(x.alternatives, selected, lang)).join('. ') + '.'
++            : (en ? `I found no in-stock alternative of the same kind as ${asked.map((p) => p.name).join(', ')}.`
++              : `Hiện chưa có sản phẩm cùng loại còn hàng để thay thế ${asked.map((p) => p.name).join(', ')}.`);
+           return out;
+         }
+         if (products.length) {
+diff --git a/backend/src/customer-assistant/customer-intent.ts b/backend/src/customer-assistant/customer-intent.ts
+index 05a574b..83451ce 100644
+--- a/backend/src/customer-assistant/customer-intent.ts
++++ b/backend/src/customer-assistant/customer-intent.ts
+@@ -13,6 +13,8 @@ export type Reading = {
+   keywords: string[];
+   concept: 'DRINK' | null;
+   substitute: boolean;
++  /** "Còn cái nào rẻ hơn không?": cheaper items like the product being discussed. */
++  cheaper: boolean;
+   orderNumber: string | null;
+   language: 'vi' | 'en';
+ };
+@@ -21,9 +23,9 @@ export const fold = (s: string) =>
+   s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+ 
+ const STOP = new Set(`toi minh em anh chi ban co the mua gi nao nhung cac loai cho voi duoi tren khong ko k nhe a oi cua hang
+-  san pham mat hang gia bao nhieu con het o dau dang nen va hay hoac la mot may it nhieu duoc can muon xem tim kiem giup nay do kia
++  san pham mat hang gia bao nhieu con het o dau dang nen va hay hoac la mot may it nhieu duoc can muon xem tim kiem giup nay do kia da
+   dong nghin ngan vnd tien re dat hon nhat thay the vay sao roi chua nua thi khi tai ve tu den di lam gi ai khac nhau ban hang
+-  khoang tam chi ngan sach dung du hien hom nay sang trua toi bua gia dinh nguoi an uong nhe
++  tam chi ngan sach dung du hien hom nay sang trua toi bua gia dinh nguoi an uong nhe
+   what which where is are the a an do does you have sell sold price prices of in at store stores shop buy can i my for with under
+   below any there how much available cost costs me some get need want please show find please item items product products`
+   .split(/\s+/).filter(Boolean));
+@@ -57,7 +59,7 @@ export function language(text: string, hint?: string): 'vi' | 'en' {
+   return hint === 'en' ? 'en' : 'vi';
+ }
+ 
+-const ORDER = /(don hang|don cua toi|don toi|ma don|\bdh\d{6}|hang cua toi|giao (den|toi) dau|dang o dau|di den dau|toi dau roi|giai doan|xac nhan chua|duoc xac nhan|thanh toan (don )?chua|da thanh toan|tinh trang don|trang thai don|theo doi don|my order|order status|where is my|been confirmed|have i paid|did i pay|track)/;
++const ORDER = /(don hang|don cua toi|don toi|ma don|\bdh\d{6}|hang cua toi|giao (den|toi) dau|dang o dau|di den dau|toi dau roi|giai doan|xac nhan chua|duoc xac nhan|thanh toan (don )?chua|da thanh toan|tinh trang don|trang thai don|theo doi don|\b(nhung|cac|may) don\b|\bdon nao\b|\bdon (dang|da|chua)\b|dang giao|dang van chuyen|da giao chua|giao (hang )?chua|my order|order status|where is my|out for delivery|being delivered|been confirmed|have i paid|did i pay|track)/;
+ const HELP = /(lam sao|lam the nao|cach (dat|mua|thanh toan|tim|nhan|huy|dung)|huong dan|nhu the nao|the nao de|how (do|can|to)|zalopay|thanh toan khi nhan|\bcod\b|nhan tai cua hang|giao hang (nhu the nao|ra sao|mat bao lau)|dang ky|dang nhap|tai khoan|phuong thuc thanh toan|payment method)/;
+ const MAX_PRICE = /(duoi|khong qua|toi da|re hon|it hon|nho hon|thap hon|under|below|less than|cheaper than|<)\s*$/;
+ const BUY = /(mua (duoc )?(gi|nhung gi|nhung san pham nao|nhung mon nao)|nen mua|goi y|tu van|de xuat|bua sang|bua trua|bua toi|an sang|gia dinh|ngan sach|di cho|combo|what can i buy|suggest|recommend|budget|breakfast|lunch|dinner|family)/;
+@@ -89,7 +91,10 @@ export function read(text: string, hint?: string): Reading {
+   const concept = DRINK.test(t) ? 'DRINK' as const : null;
+   const need = NEEDS.find(([, re]) => re.test(t))?.[0] ?? null;
+   const substitute = /(thay the|thay vi|tuong tu|substitut|alternative|instead)/.test(t);
+-  const keywords = t.replace(/[^a-z0-9 ]/g, ' ').split(' ')
++  // "khoảng 50k" (about) and "nước khoáng" (mineral) fold to the same word; "cái nào/gì" is not a product.
++  const words = t.replace(/(?<!nuoc )\bkhoang\b/g, ' ').replace(/\bcai (nao|gi|khac|nay|kia|do)\b/g, ' $1');
++  const cheaper = /(re hon|gia thap hon|cheaper|lower price)/.test(t) && maxPrice === null;
++  const keywords = words.replace(/[^a-z0-9 ]/g, ' ').split(' ')
+     .filter((w) => w.length >= 2 && (!STOP.has(w) || (w === 'chua' && /\b(ca|sua|canh|me|dua) chua\b/.test(t))) && !/^\d/.test(w) && !/^(dh\d+)$/.test(w));
+   let intent: Intent;
+   if (INTERNAL.test(t)) intent = 'INTERNAL';
+@@ -99,21 +104,24 @@ export function read(text: string, hint?: string): Reading {
+   else if (budget !== null && (BUY.test(t) || !keywords.length || /\b(co|voi|have|with)\b/.test(t))) intent = 'BASKET';
+   else if (HELP.test(t)) intent = 'HELP';
+   else if (/^(xin chao|chao|hello|hi|hey|alo|cam on|thanks|thank you)\b/.test(t) && t.length <= 40) intent = 'GREETING';
+-  else if (keywords.length || maxPrice !== null || concept || substitute || /(cua hang|store|con hang|het hang|gia)/.test(t)) intent = 'PRODUCT';
++  else if (keywords.length || maxPrice !== null || concept || substitute || cheaper || /(cua hang|store|con hang|het hang|gia)/.test(t)) intent = 'PRODUCT';
+   else intent = 'OTHER';
+-  return { intent, need, budget: intent === 'BASKET' ? budget : null, maxPrice, keywords, concept, substitute, orderNumber, language: lang };
++  return { intent, need, budget: intent === 'BASKET' ? budget : null, maxPrice, keywords, concept, substitute, cheaper, orderNumber, language: lang };
+ }
+ 
+ /** A short follow-up ("còn cửa hàng khác thì sao?") keeps the topic of the previous question. */
+ export function followUp(current: Reading, previous: Reading | null, text: string): Reading {
+   if (!previous || fold(text).length > 70) return current;
+   if (['ORDER', 'HELP', 'GREETING', 'INTERNAL', 'SALE', 'BEST'].includes(current.intent)) return current;
++  // "Có gì thay thế mặt hàng đã hết?" is about out-of-stock items in general, not the product discussed before.
++  if (current.substitute && !current.keywords.length && /\bhet\b/.test(fold(text))) return current;
+   if (current.intent === 'BASKET' && previous.intent === 'BASKET' && !current.keywords.length)
+     return { ...previous, budget: current.budget, language: current.language };
+-  if ((current.intent === 'OTHER' || (current.intent === 'PRODUCT' && !current.keywords.length && !current.concept))
++  if ((current.intent === 'OTHER' || (current.intent === 'PRODUCT' && !current.keywords.length && !current.concept && current.maxPrice === null))
+       && (previous.intent === 'PRODUCT' || previous.intent === 'BASKET')) {
++    // "rẻ hơn không?" after a basket keeps the basket; after a product it asks for cheaper similar products.
+     return { ...previous, maxPrice: current.maxPrice ?? previous.maxPrice, substitute: current.substitute || previous.substitute, language: current.language,
+-      budget: current.budget ?? previous.budget };
++      budget: current.budget ?? previous.budget, cheaper: current.cheaper && previous.intent === 'PRODUCT' };
+   }
+   if (current.intent === 'OTHER' && previous.intent === 'ORDER') return { ...current, intent: 'ORDER' };
+   return current;
+diff --git a/backend/src/locations/locations.service.ts b/backend/src/locations/locations.service.ts
+index 96803e9..1741376 100644
+--- a/backend/src/locations/locations.service.ts
++++ b/backend/src/locations/locations.service.ts
+@@ -20,6 +20,16 @@ const locationSelect = {
+   updatedAt: true,
+ } as const;
+ 
++/** OBS-03: location codes differing only by letter case ("FC-ST01" / "fc-st01") are refused. */
++async function codeFree(tx: Prisma.TransactionClient, code: string | undefined, id?: string) {
++  if (!code) return;
++  const other = await tx.location.findFirst({
++    where: { code: { equals: code, mode: 'insensitive' }, ...(id ? { NOT: { id } } : {}) },
++    select: { id: true },
++  });
++  if (other) throw new ConflictException('This code, username or email is already in use.');
++}
++
+ @Injectable()
+ export class LocationsService {
+   constructor(private readonly prisma: PrismaService) {}
+@@ -101,6 +111,7 @@ export class LocationsService {
+     try {
+       return await serializable(this.prisma,
+         async (tx) => {
++          await codeFree(tx, data.code);
+           const location = await tx.location.create({
+             data: { ...data, createdAt: new Date() },
+             select: locationSelect,
+@@ -123,6 +134,7 @@ export class LocationsService {
+         async (tx) => {
+           const current = await tx.location.findFirst({ where: { id, deletedAt: null } });
+           if (!current) throw new NotFoundException('Location not found.');
++          await codeFree(tx, data.code, id);
+           const active = data.isActive ?? current.isActive === true;
+           if (!active && current.isActive) {
+             if (await tx.payment.count({ where: { locationId: id, status: { in: ['CREATING', 'VERIFYING', 'PENDING', 'REVIEW_REQUIRED'] } } }))
+diff --git a/backend/src/payments/payment-ledger.ts b/backend/src/payments/payment-ledger.ts
+index 6d8eb5e..43bd69e 100644
+--- a/backend/src/payments/payment-ledger.ts
++++ b/backend/src/payments/payment-ledger.ts
+@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
+ import { Prisma } from '../../generated/prisma/client';
+ import type { AuthenticatedUser } from '../auth/auth.types';
+ import { databaseError, serializable } from '../common/database-errors';
+-import { uuidValue } from '../common/validation';
++import { requiredText, uuidValue } from '../common/validation';
++import { resolveLocationScope } from '../auth/location-scope';
+ import { PrismaService } from '../database/prisma.service';
+ import { consumeStock } from '../inventory/consume-stock';
+ import { businessDate } from '../inventory/expiry';
+@@ -124,6 +125,34 @@ export class PaymentLedger {
+     });
+   }
+ 
++  /**
++   * BUG-PAY-01: a counter (POS) payment stuck in review with no invoice is closed by a store manager
++   * or an administrator: the reserved goods go back to stock, the payment ends as CANCELLED and the
++   * reason, actor and time are kept in its snapshot. If money was received (paidAt), the refund is
++   * done outside RetailSense; the ledger keeps paidAt and transId as evidence.
++   */
++  async resolveReview(provider: Provider, rawId: string, input: unknown, user: AuthenticatedUser) {
++    const id = uuidValue(rawId);
++    const body = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
++    const reason = requiredText(body.reason, 'Reason', 300);
++    if (reason.length < 5) throw new BadRequestException({ code: 'REASON_TOO_SHORT', message: 'Reason must have at least 5 characters.' });
++    const locationId = resolveLocationScope(user);
++    return serializable(this.db, async tx => {
++      const row = await tx.payment.findFirst({ where: { id, provider, customerOrderId: null, ...(locationId ? { locationId } : {}) } });
++      if (!row) throw new NotFoundException();
++      if (row.status !== 'REVIEW_REQUIRED' || row.saleId)
++        throw new ConflictException({ code: 'PAYMENT_NOT_IN_REVIEW', message: 'Only a payment under review without an invoice can be closed.' });
++      const resolution = { action: 'CANCELLED_RETURNED', reason, by: user.id, byName: user.fullName, at: new Date().toISOString(), paid: !!row.paidAt };
++      const changed = await tx.payment.updateMany({
++        where: { id, status: 'REVIEW_REQUIRED', saleId: null },
++        data: { status: 'CANCELLED', qrData: null, snapshot: { ...(row.snapshot as Prisma.JsonObject), resolution } },
++      });
++      if (!changed.count) throw new ConflictException({ code: 'PAYMENT_NOT_IN_REVIEW', message: 'The payment changed. Refresh and try again.' });
++      await tx.paymentReservation.deleteMany({ where: { paymentId: id } });
++      return id;
++    });
++  }
++
+   async settle(receipt: Receipt) {
+     const { id, provider, amount, transId } = receipt;
+     if (!transId.trim()) throw new BadRequestException('Missing transaction reference.');
+diff --git a/backend/src/payments/zalopay.controller.ts b/backend/src/payments/zalopay.controller.ts
+index 713b837..0c4c1cb 100644
+--- a/backend/src/payments/zalopay.controller.ts
++++ b/backend/src/payments/zalopay.controller.ts
+@@ -28,6 +28,11 @@ export class ZaloPayController {
+   detail(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+     return this.service.detail(id, user);
+   }
++  @Post(':id/resolve')
++  @Roles('ADMIN', 'STORE_MANAGER')
++  resolve(@Param('id') id: string, @Body() input: unknown, @CurrentUser() user: AuthenticatedUser) {
++    return this.service.resolveReview(id, input, user);
++  }
+   @Post(':id/cancel')
+   cancel(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+     return this.service.cancel(id, user);
+diff --git a/backend/src/payments/zalopay.service.ts b/backend/src/payments/zalopay.service.ts
+index 0720fa0..f2367d8 100644
+--- a/backend/src/payments/zalopay.service.ts
++++ b/backend/src/payments/zalopay.service.ts
+@@ -53,8 +53,17 @@ function present(row: Payment) {
+     saleId: row.saleId,
+     createdAt: row.createdAt,
+     transId: row.transId,
++    paid: !!row.paidAt,
++    resolution: resolutionOf(row),
+   };
+ }
++/** Manager's closing note of a reviewed payment (BUG-PAY-01), if any. */
++function resolutionOf(row: Payment) {
++  const value = (row.snapshot as { resolution?: { reason?: unknown; byName?: unknown; at?: unknown } } | null)?.resolution;
++  return value && typeof value.reason === 'string'
++    ? { reason: value.reason, byName: typeof value.byName === 'string' ? value.byName : '', at: typeof value.at === 'string' ? value.at : null }
++    : null;
++}
+ @Injectable()
+ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
+   private timer?: NodeJS.Timeout;
+@@ -195,6 +204,12 @@ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
+   async detail(id: string, user: AuthenticatedUser) {
+     return present(await this.owned(id, user));
+   }
++  /** Store manager / admin closes a counter payment stuck in review and returns its goods to stock. */
++  async resolveReview(id: string, input: unknown, user: AuthenticatedUser) {
++    const paymentId = await this.ledger.resolveReview(provider, id, input, user);
++    const row = await this.db.payment.findUniqueOrThrow({ where: { id: paymentId } });
++    return present(row);
++  }
+   async cancel(id: string, user: AuthenticatedUser) {
+     const row = await this.owned(id, user);
+     if (!row.paidAt && open.includes(row.status)) {
+diff --git a/backend/src/units/units.service.ts b/backend/src/units/units.service.ts
+index 2b54e05..62cd340 100644
+--- a/backend/src/units/units.service.ts
++++ b/backend/src/units/units.service.ts
+@@ -1,4 +1,4 @@
+-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
++import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+ import { Prisma } from '../../generated/prisma/client';
+ import { deletionOptions, removeUnused } from '../common/unused-master';
+ import { PrismaService } from '../database/prisma.service';
+@@ -28,6 +28,15 @@ function parse(input: unknown, partial: boolean) {
+ @Injectable()
+ export class UnitsService {
+   constructor(private readonly prisma: PrismaService) {}
++  /** OBS-03: "QA-HOP" and "qa-hop" are the same unit code for people; refuse the near-duplicate. */
++  private async assertCodeFree(code: string | undefined, id?: string) {
++    if (!code) return;
++    const other = await this.prisma.unit.findFirst({
++      where: { code: { equals: code, mode: 'insensitive' }, ...(id ? { NOT: { id } } : {}) },
++      select: { id: true },
++    });
++    if (other) throw new ConflictException('This code, username or email is already in use.');
++  }
+   remove(id: string, actorId: string) { return removeUnused(this.prisma, 'units', id, actorId); }
+ 
+   async list(input: unknown) {
+@@ -55,6 +64,7 @@ export class UnitsService {
+   }
+   async create(input: unknown) {
+     const data = parse(input, false);
++    await this.assertCodeFree(data.code);
+     try {
+       return await this.prisma.unit.create({
+         data: { ...data, code: data.code!, name: data.name! },
+@@ -68,6 +78,7 @@ export class UnitsService {
+     const data = parse(input, true);
+     if (!(await this.prisma.unit.findUnique({ where: { id } })))
+       throw new NotFoundException('Unit not found.');
++    await this.assertCodeFree(data.code, id);
+     try {
+       return await this.prisma.unit.update({ where: { id }, data });
+     } catch (error) {
+diff --git a/backend/test/auth.integration.test.cjs b/backend/test/auth.integration.test.cjs
+index 5002a3a..8727973 100644
+--- a/backend/test/auth.integration.test.cjs
++++ b/backend/test/auth.integration.test.cjs
+@@ -205,10 +205,18 @@ test('Authentication API with the migrated test database', { timeout: 90_000 },
+         secret: process.env.JWT_SECRET,
+         algorithms: ['HS256'],
+       });
+-      assert.deepEqual(Object.keys(payload).sort(), ['exp', 'iat', 'sub']);
++      // BUG-SEC-02: `jti` makes each session revocable; `pwd` is a short digest that ties the session to the current password.
++      assert.deepEqual(Object.keys(payload).sort(), ['exp', 'iat', 'jti', 'pwd', 'sub']);
++      assert.match(payload.pwd, /^[\w-]{16}$/);
+       assert.equal(payload.sub, admin.id);
+       assert.equal(payload.exp - payload.iat, 28800);
+       assert.equal(response.headers.get('cache-control'), 'no-store');
++      // OBS-09: API-wide security headers; the framework is not advertised.
++      assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
++      assert.equal(response.headers.get('x-frame-options'), 'DENY');
++      assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
++      assert.equal(response.headers.get('content-security-policy'), "default-src 'none'; frame-ancestors 'none'");
++      assert.equal(response.headers.get('x-powered-by'), null);
+     },
+   );
+ 
+@@ -258,6 +266,64 @@ test('Authentication API with the migrated test database', { timeout: 90_000 },
+     });
+   }
+ 
++  // BUG-SEC-02 (QA 2026-12-05): a copied session cookie kept working after sign-out and after a password change.
++  await t.test('A signed-out token is refused even if it was copied before sign-out', async () => {
++    const user = await createUser('revoke', 'STAFF', storeA.id);
++    const cookie = cookieFrom(await login(user.username));
++    assert.equal((await request('/auth/me', { cookie })).status, 200);
++    assert.equal((await request('/auth/logout', { method: 'POST', cookie, origin: trustedOrigin })).status, 204);
++    assert.equal((await request('/auth/me', { cookie })).status, 401);
++    // A new sign-in gets a new, working session.
++    assert.equal((await request('/auth/me', { cookie: cookieFrom(await login(user.username)) })).status, 200);
++  });
++
++  await t.test('Changing the password ends sessions issued with the old password', async () => {
++    const user = await createUser('pwchange', 'STAFF', storeA.id);
++    const cookie = cookieFrom(await login(user.username));
++    assert.equal((await request('/auth/me', { cookie })).status, 200);
++    await prisma.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(`${password}-new`, 4) } });
++    assert.equal((await request('/auth/me', { cookie })).status, 401);
++    assert.equal((await request('/auth/me', { cookie: cookieFrom(await login(user.username, `${password}-new`)) })).status, 200);
++  });
++
++  // BUG-SEC-01 (QA 2026-12-05): unlimited wrong passwords allowed online guessing.
++  await t.test('Five wrong passwords lock that account for 5 minutes; other accounts still sign in', async () => {
++    const victim = await createUser('lockout', 'STAFF', storeA.id);
++    for (let attempt = 1; attempt <= 4; attempt += 1) {
++      const response = await login(victim.username, `${password}x${attempt}`);
++      assert.equal(response.status, 401);
++      const body = await response.json();
++      assert.equal(body.message, 'Invalid username/email or password.');
++      assert.equal(body.remainingAttempts, 5 - attempt);
++    }
++    const fifth = await login(victim.username, `${password}x5`);
++    assert.equal(fifth.status, 429);
++    const locked = await fifth.json();
++    assert.equal(locked.code, 'LOGIN_LOCKED');
++    assert.ok(locked.retryAfterSeconds > 0 && locked.retryAfterSeconds <= 300);
++    // Locked: even the right password, by username or by email, is refused and sets no cookie.
++    for (const identifier of [victim.username, victim.email.toUpperCase()]) {
++      const response = await login(identifier);
++      assert.equal(response.status, 429);
++      assert.equal((await response.json()).code, 'LOGIN_LOCKED');
++      assert.equal(response.headers.get('set-cookie'), null);
++    }
++    // Another account is not affected.
++    assert.equal((await login(admin.username)).status, 200);
++    // Unknown identifiers follow the same rule, so a lock does not reveal whether an account exists.
++    const unknown = `${namespace}_nobody@example.test`;
++    for (let attempt = 1; attempt <= 4; attempt += 1) assert.equal((await login(unknown, 'wrong-password')).status, 401);
++    assert.equal((await login(unknown, 'wrong-password')).status, 429);
++  });
++
++  await t.test('A successful sign-in resets the failed-attempt count', async () => {
++    const user = await createUser('lockreset', 'STAFF', storeA.id);
++    for (let round = 0; round < 2; round += 1) {
++      for (let attempt = 1; attempt <= 4; attempt += 1) assert.equal((await login(user.username, 'wrong-password')).status, 401);
++      assert.equal((await login(user.username)).status, 200);
++    }
++  });
++
+   await t.test('Requests without an authentication cookie receive 401', async () => {
+     assert.equal((await request('/auth/me')).status, 401);
+   });
+diff --git a/backend/test/database-errors.test.cjs b/backend/test/database-errors.test.cjs
+index 01d39c1..e46ebf4 100644
+--- a/backend/test/database-errors.test.cjs
++++ b/backend/test/database-errors.test.cjs
+@@ -49,3 +49,16 @@ test('Unrelated driver or application errors are not misreported as conflicts',
+     (result) => result === unknown,
+   );
+ });
++
++// OBS-05 (QA 2026-12-05): a stopped database answered 500; it now answers 503.
++test('Database outages are recognised for a 503 answer; other errors are not', () => {
++  const { databaseUnavailable } = require('../dist/src/common/database-unavailable.filter.js');
++  const p1001 = new Prisma.PrismaClientKnownRequestError("Can't reach database server", { code: 'P1001', clientVersion: 'test' });
++  assert.equal(databaseUnavailable(p1001), true);
++  const adapter = new Error('DatabaseNotReachable', { cause: { kind: 'DatabaseNotReachable', host: '127.0.0.1' } });
++  assert.equal(databaseUnavailable(adapter), true);
++  assert.equal(databaseUnavailable(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })), true);
++  const duplicate = new Prisma.PrismaClientKnownRequestError('dup', { code: 'P2002', clientVersion: 'test' });
++  assert.equal(databaseUnavailable(duplicate), false);
++  assert.equal(databaseUnavailable(new Error('Unexpected')), false);
++});
+diff --git a/backend/test/locations.integration.test.cjs b/backend/test/locations.integration.test.cjs
+index f9a1f75..d8776a7 100644
+--- a/backend/test/locations.integration.test.cjs
++++ b/backend/test/locations.integration.test.cjs
+@@ -315,7 +315,8 @@ test('Location administration and store access boundaries', { timeout: 90_000 },
+   await t.test(
+     'Duplicate codes, including a soft-deleted record code, return 409 without overwriting data',
+     async () => {
+-      for (const code of [storeA.code, deletedStore.code]) {
++      // OBS-03: a code differing only by letter case is the same code.
++      for (const code of [storeA.code, deletedStore.code, storeA.code.toUpperCase()]) {
+         const { response } = await createLocation(validLocation({ code }));
+         assert.equal(response.status, 409);
+         assert.equal((await updateLocation(storeB.id, { code })).status, 409);
+diff --git a/backend/test/units.integration.test.cjs b/backend/test/units.integration.test.cjs
+index 3ea1af1..e7ac6d6 100644
+--- a/backend/test/units.integration.test.cjs
++++ b/backend/test/units.integration.test.cjs
+@@ -18,6 +18,10 @@ test('Units master data', async (t) => {
+       (await f.create('/units', 'unit', admin, { code: unit.code, name: 'Duplicate' })).status,
+       409,
+     );
++    // OBS-03: "qa-hop" next to "QA-HOP" is refused; renaming a unit's own code case is allowed.
++    assert.equal((await f.create('/units', 'unit', admin, { code: unit.code.toUpperCase(), name: 'Case duplicate' })).status, 409);
++    assert.equal((await f.request(`/units/${unit.id}`, admin, 'PATCH', { code: unit.code.toUpperCase() })).status, 200);
++    assert.equal((await f.request(`/units/${unit.id}`, admin, 'PATCH', { code: unit.code })).status, 200);
+     assert.equal(
+       (await f.request(`/units/${unit.id}`, admin, 'PATCH', { name: 'Cans', symbol: null })).status,
+       200,
+diff --git a/backend/test/zalopay-history.integration.test.cjs b/backend/test/zalopay-history.integration.test.cjs
+index b9b7778..047c566 100644
+--- a/backend/test/zalopay-history.integration.test.cjs
++++ b/backend/test/zalopay-history.integration.test.cjs
+@@ -27,8 +27,11 @@ test('ZaloPay Sandbox ledger filters keep store scope, cursor paging and the unf
+   const pendingLate = await pay({ status: 'PENDING', createdAt: at('2026-11-30T16:59:59.999Z') }); // 30/11 23:59:59 VN
+   const nextDay = await pay({ status: 'EXPIRED', createdAt: at('2026-11-30T17:00:00Z') }); // 01/12 00:00 VN
+   const managerOwn = await pay({ status: 'REVIEW_REQUIRED', userId: managerId, createdAt: at('2026-11-30T05:00:00Z') });
++  // A PAID row must reference its invoice (payments_check), exactly like a real settled payment.
++  const saleB = await f.fixture('sale', { invoiceNumber: `ZP-${f.code()}`, locationId: f.storeB.id, soldAt: at('2026-11-30T06:00:00Z'),
++    subtotal: 1000, totalAmount: 1000, status: 'COMPLETED', paymentMethod: 'ZALOPAY', isSandbox: true, createdBy: f.ids.user[0], createdAt: new Date() });
+   const storeB = await pay({ status: 'PAID', locationId: f.storeB.id, userId: f.ids.user[0], transId: '78' + String(Date.now()).slice(-10),
+-    paidAt: new Date(), createdAt: at('2026-11-30T06:00:00Z') });
++    paidAt: new Date(), saleId: saleB.id, createdAt: at('2026-11-30T06:00:00Z') });
+   const ids = (body) => body.items.map((row) => row.id);
+   const reference = (row) => {
+     const d = new Date(row.createdAt.getTime() + 7 * 3600_000).toISOString().slice(2, 10).replaceAll('-', '');
+diff --git a/frontend/src/app/globals.css b/frontend/src/app/globals.css
+index 04913bb..91fd2ee 100644
+--- a/frontend/src/app/globals.css
++++ b/frontend/src/app/globals.css
+@@ -911,6 +911,11 @@ h1 {
+   font-size: 12px;
+   line-height: 1.6;
+ }
++/* OBS-04: hint that needs attention (e.g. a staff account without a store). */
++.field-hint.form-warning {
++  color: var(--rs-warning);
++  font-weight: 600;
++}
+ .auth-status {
+   max-width: 440px;
+   display: flex;
+diff --git a/frontend/src/app/shop.css b/frontend/src/app/shop.css
+index 28d66ff..630c5ae 100644
+--- a/frontend/src/app/shop.css
++++ b/frontend/src/app/shop.css
+@@ -13,6 +13,8 @@
+ .shop-profile-email { overflow-wrap: anywhere; }
+ .shop-contact-hint { margin: 0; }
+ .shop-main { max-width: 1180px; margin: 0 auto; padding: var(--rs-space-4); }
++/* Signed-in customers get the fixed assistant launcher: keep the last controls (e.g. "Xác nhận đặt hàng") scrollable above it. */
++.shop-main:has(~ .shop-assistant-launcher) { padding-bottom: calc(var(--rs-touch-height) + 3 * var(--rs-space-4)); }
+ .shop-layout { display: grid; gap: var(--rs-space-4); }
+ @media (min-width: 900px) { .shop-layout { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; } .shop-cart { position: sticky; top: 76px; } }
+ .shop-toolbar { display: flex; flex-wrap: wrap; gap: var(--rs-space-3); align-items: end; }
+diff --git a/frontend/src/components/login-form.tsx b/frontend/src/components/login-form.tsx
+index 97d796b..5886693 100644
+--- a/frontend/src/components/login-form.tsx
++++ b/frontend/src/components/login-form.tsx
+@@ -3,7 +3,7 @@ import { Feedback } from '@/i18n/feedback';
+ import { useMessages } from '@/i18n/provider';
+ import { ArrowRight, LoaderCircle } from 'lucide-react';
+ import Link from 'next/link';
+-import { useState, type FormEvent } from 'react';
++import { useEffect, useState, type FormEvent } from 'react';
+ 
+ import { useAuth } from '@/components/auth-provider';
+ 
+@@ -17,7 +17,18 @@ export function LoginForm() {
+   const [identifier, setIdentifier] = useState('');
+   const [password, setPassword] = useState('');
+   const [submitting, setSubmitting] = useState(false);
+-  const [error, setError] = useState('');
++  const [error, setError] = useState<string | string[]>('');
++  // BUG-SEC-01: identifiers the server locked after 5 wrong passwords (lower-case text → unlock time).
++  const [locks, setLocks] = useState<Record<string, number>>({});
++  const [now, setNow] = useState(() => Date.now());
++  const lockedUntil = locks[identifier.trim().toLowerCase()] ?? 0;
++  const locked = lockedUntil > now;
++  const anyLock = Object.values(locks).some((until) => until > now);
++  useEffect(() => {
++    if (!anyLock) return;
++    const timer = window.setInterval(() => setNow(Date.now()), 1000);
++    return () => window.clearInterval(timer);
++  }, [anyLock]);
+   const [errors, setErrors] = useState<{ identifier?: string; password?: string }>({});
+ 
+   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+@@ -30,19 +41,23 @@ export function LoginForm() {
+     };
+     setErrors(validation);
+     setError('');
+-    if (validation.identifier || validation.password) return;
++    if (validation.identifier || validation.password || locked) return;
+ 
+     setSubmitting(true);
+     try {
+       await signIn({ identifier: identifier.trim(), password });
+       setPassword('');
+     } catch (requestError) {
+-      setError(
+-        requestError instanceof AuthRequestError &&
+-          (requestError.status === 401 || requestError.status === 400)
+-          ? vi.auth.invalidCredentials
+-          : vi.auth.signInFailed,
+-      );
++      if (requestError instanceof AuthRequestError && requestError.code === 'LOGIN_LOCKED') {
++        const until = Date.now() + (requestError.retryAfterSeconds ?? 300) * 1000;
++        setLocks((current) => ({ ...current, [identifier.trim().toLowerCase()]: until }));
++        setNow(Date.now());
++      } else if (requestError instanceof AuthRequestError && (requestError.status === 401 || requestError.status === 400)) {
++        const left = requestError.remainingAttempts;
++        setError(left !== undefined && left < 5 ? [vi.auth.invalidCredentials, vi.auth.attemptsLeft(left)] : vi.auth.invalidCredentials);
++      } else {
++        setError(vi.auth.signInFailed);
++      }
+     } finally {
+       setSubmitting(false);
+     }
+@@ -102,7 +117,7 @@ export function LoginForm() {
+                 type="password"
+                 autoComplete="current-password"
+                 required
+-                disabled={submitting}
++                disabled={submitting || locked}
+                 value={password}
+                 aria-invalid={Boolean(errors.password)}
+                 aria-describedby={errors.password ? 'password-error' : undefined}
+@@ -118,13 +133,19 @@ export function LoginForm() {
+               </Link>
+             </div>
+ 
+-            {error && (
++            {locked ? (
+               <p className="form-error" role="alert">
+-                {<Feedback text={error} />}
++                {vi.auth.accountLocked(remaining(lockedUntil - now))}
+               </p>
++            ) : (
++              error && (
++                <p className="form-error" role="alert">
++                  {<Feedback text={error} />}
++                </p>
++              )
+             )}
+ 
+-            <button type="submit" className="primary-button sign-in-button" disabled={submitting}>
++            <button type="submit" className="primary-button sign-in-button" disabled={submitting || locked}>
+               {submitting ? vi.auth.signingIn : vi.auth.signIn}
+               {submitting ? (
+                 <LoaderCircle className="loading-icon" size={17} aria-hidden="true" />
+@@ -145,6 +166,12 @@ export function LoginForm() {
+   );
+ }
+ 
++/** "4:59" style time left on a lock. */
++function remaining(ms: number) {
++  const seconds = Math.max(0, Math.ceil(ms / 1000));
++  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
++}
++
+ function usePageCopy() {
+   const { vi } = useMessages();
+ 
+diff --git a/frontend/src/components/users-page.tsx b/frontend/src/components/users-page.tsx
+index c2a5b1e..cf946d4 100644
+--- a/frontend/src/components/users-page.tsx
++++ b/frontend/src/components/users-page.tsx
+@@ -234,6 +234,10 @@ function UserForm({
+               {isSelf ? copy.ownHint : copy.storeHint}
+             </p>
+           )}
++          {/* OBS-04: sign-in refuses STAFF/MANAGER without a store; say so before saving. */}
++          {!isAdmin && stores !== null && !storeId && (
++            <p className="field-hint form-warning" role="status">{copy.noStoreWarning}</p>
++          )}
+           {!isAdmin && stores?.length === 0 && (
+             <p className="field-hint">{copy.noStores}</p>
+           )}
+diff --git a/frontend/src/components/zalopay-checkout.tsx b/frontend/src/components/zalopay-checkout.tsx
+index 0a39991..4573840 100644
+--- a/frontend/src/components/zalopay-checkout.tsx
++++ b/frontend/src/components/zalopay-checkout.tsx
+@@ -27,6 +27,10 @@ export type WalletOrder = {
+   saleId: string | null;
+   cancelRequested: boolean;
+   createdAt: string;
++  /** Money was received from ZaloPay (kept when a reviewed payment is closed). */
++  paid?: boolean;
++  /** Manager's closing note of a payment under review (BUG-PAY-01). */
++  resolution?: { reason: string; byName: string; at: string | null } | null;
+ };
+ export type CheckoutPayload = {
+   locationId: string;
+@@ -118,7 +122,9 @@ export function WalletCheckout({
+     const timer = setInterval(() => setClock(Date.now()), 1000);
+     return () => clearInterval(timer);
+   }, []);
+-  const seconds = row ? Math.max(0, Math.ceil((Date.parse(row.expiresAt) - clock) / 1000)) : 0;
++  // OBS-02: a client clock behind the server must not show more than the 5-minute window.
++  const seconds = row ? Math.min(300, Math.max(0, Math.ceil((Date.parse(row.expiresAt) - clock) / 1000))) : 0;
++  const review = row?.status === 'REVIEW_REQUIRED';
+   async function cancel() {
+     if (!row || busy) return;
+     setBusy(true);
+@@ -176,13 +182,15 @@ export function WalletCheckout({
+               </div>
+             )}
+             <p role="status">
+-              {row?.cancelRequested && !terminal
++              {review
++                ? copy.reviewWait
++                : row?.cancelRequested && !terminal
+                 ? copy.cancelling
+                 : row && !seconds && !terminal
+                   ? copy.finalCheck
+                   : walletStatus(row?.status ?? 'CREATING', en)}
+             </p>
+-            {row && !terminal && (
++            {row && !terminal && !review && (
+               <p>
+                 {copy.remaining} · {Math.floor(seconds / 60)}:
+                 {String(seconds % 60).padStart(2, '0')}
+@@ -244,6 +252,36 @@ export function WalletHistory() {
+   const [formError, setFormError] = useState('');
+   const [reload, setReload] = useState(0);
+   const [openId, setOpenId] = useState('');
++  // BUG-PAY-01: store managers and admins close a payment stuck in review and restock its goods.
++  const canResolve = admin || user?.role === 'STORE_MANAGER';
++  const [resolving, setResolving] = useState<WalletLedgerRow | null>(null);
++  const [reason, setReason] = useState('');
++  const [resolveError, setResolveError] = useState('');
++  const [resolveBusy, setResolveBusy] = useState(false);
++  async function confirmResolve() {
++    if (!resolving || resolveBusy) return;
++    if (reason.trim().length < 5) {
++      setResolveError(copy.reasonShort);
++      return;
++    }
++    setResolveBusy(true);
++    setResolveError('');
++    try {
++      await apiRequest<WalletOrder>(walletPath + '/' + resolving.id + '/resolve', {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({ reason: reason.trim() }),
++      });
++      setResolving(null);
++      setReason('');
++      setRows(null);
++      setReload((value) => value + 1);
++    } catch {
++      setResolveError(copy.resolveError);
++    } finally {
++      setResolveBusy(false);
++    }
++  }
+   useEffect(() => {
+     if (!admin) return;
+     const abort = new AbortController();
+@@ -406,7 +444,31 @@ export function WalletHistory() {
+                         <dl className="reference-list">
+                           <CopyValue label={copy.reference} value={r.reference} />
+                           {r.transId && <CopyValue label={payment.transaction} value={r.transId} />}
++                          {r.resolution && (
++                            <div className="reference-row">
++                              <dt>{copy.resolved}</dt>
++                              <dd>
++                                {r.resolution.reason}
++                                {r.resolution.byName ? ` · ${r.resolution.byName}` : ''}
++                                {r.resolution.at ? ` · ${formatTimestamp(r.resolution.at)}` : ''}
++                                {r.paid ? ` · ${copy.paidRefund}` : ''}
++                              </dd>
++                            </div>
++                          )}
+                         </dl>
++                        {canResolve && r.status === 'REVIEW_REQUIRED' && !r.saleId && (
++                          <button
++                            type="button"
++                            className="secondary-button"
++                            onClick={() => {
++                              setReason('');
++                              setResolveError('');
++                              setResolving(r);
++                            }}
++                          >
++                            {copy.resolve}
++                          </button>
++                        )}
+                       </td>
+                     </tr>
+                   )}
+@@ -416,6 +478,50 @@ export function WalletHistory() {
+           </table>
+         </div>
+       )}
++      {resolving && (
++        <AdminDialog titleId="wallet-resolve-title" busy={resolveBusy} onClose={() => !resolveBusy && setResolving(null)}>
++          <form
++            className="operation-dialog"
++            noValidate
++            onSubmit={(event) => {
++              event.preventDefault();
++              void confirmResolve();
++            }}
++          >
++            <h2 id="wallet-resolve-title">{copy.resolveTitle}</h2>
++            <p>
++              {formatMoney(resolving.amount)} · {resolving.reference}
++            </p>
++            <p>{copy.resolveBody}</p>
++            <p className="form-error">{resolving.paid ? copy.resolvePaid : copy.resolveMaybePaid}</p>
++            <div className="form-field">
++              <label htmlFor="wallet-resolve-reason">
++                {copy.reason} <span aria-hidden="true">*</span>
++              </label>
++              <textarea
++                id="wallet-resolve-reason"
++                maxLength={300}
++                rows={3}
++                value={reason}
++                disabled={resolveBusy}
++                aria-invalid={resolveError ? true : undefined}
++                aria-describedby="wallet-resolve-hint"
++                onChange={(event) => setReason(event.target.value)}
++              />
++              <small id="wallet-resolve-hint">{copy.reasonHint}</small>
++            </div>
++            {resolveError && <p className="form-error" role="alert">{resolveError}</p>}
++            <div className="admin-form-actions">
++              <button type="button" className="secondary-button" disabled={resolveBusy} onClick={() => setResolving(null)}>
++                {copy.back}
++              </button>
++              <button type="submit" className="primary-button" disabled={resolveBusy}>
++                {resolveBusy ? copy.resolving : copy.confirmResolve}
++              </button>
++            </div>
++          </form>
++        </AdminDialog>
++      )}
+       {(cursor || next) && (
+         <div className="admin-pagination">
+           <div>
+diff --git a/frontend/src/i18n/messages/auth.ts b/frontend/src/i18n/messages/auth.ts
+index 039fe80..ac948f6 100644
+--- a/frontend/src/i18n/messages/auth.ts
++++ b/frontend/src/i18n/messages/auth.ts
+@@ -10,6 +10,8 @@ export const vi = {
+   signIn: 'Đăng nhập',
+   signingIn: 'Đang đăng nhập…',
+   invalidCredentials: 'Tên đăng nhập, email hoặc mật khẩu chưa đúng.',
++  attemptsLeft: (n: number) => `Cảnh báo: bạn còn ${n} lần thử. Nhập sai 5 lần, tài khoản này sẽ bị tạm khóa 5 phút.`,
++  accountLocked: (time: string) => `Tài khoản này đã bị tạm khóa do nhập sai mật khẩu 5 lần. Vui lòng thử lại sau ${time}.`,
+   signInFailed: 'Chưa thể đăng nhập. Vui lòng thử lại.',
+   forgotPassword: 'Quên mật khẩu?',
+   forgotTitle: 'Quên mật khẩu',
+@@ -64,6 +66,8 @@ export const en = {
+   signIn: 'Sign In',
+   signingIn: 'Signing in…',
+   invalidCredentials: 'Invalid username/email or password.',
++  attemptsLeft: (n: number) => `Warning: ${n} ${n === 1 ? 'attempt' : 'attempts'} left. After 5 wrong passwords this account is locked for 5 minutes.`,
++  accountLocked: (time: string) => `This account is locked after 5 wrong passwords. Try again in ${time}.`,
+   signInFailed: "We couldn't sign you in. Please try again.",
+   forgotPassword: 'Forgot password?',
+   forgotTitle: 'Forgot your password?',
+diff --git a/frontend/src/i18n/messages/users.ts b/frontend/src/i18n/messages/users.ts
+index 7183a4d..9fe3dd8 100644
+--- a/frontend/src/i18n/messages/users.ts
++++ b/frontend/src/i18n/messages/users.ts
+@@ -21,6 +21,7 @@ export const vi = {
+   unavailableStore: 'Cửa hàng đang gán không khả dụng',
+   loadingStores: 'Đang tải cửa hàng…',
+   noStores: 'Chưa có cửa hàng đang hoạt động để phân công.',
++  noStoreWarning: 'Lưu ý: tài khoản quản lý/nhân viên chưa gán cửa hàng sẽ không đăng nhập được cho đến khi được gán một cửa hàng đang hoạt động.',
+   storeRequired: 'Chọn cửa hàng đang hoạt động cho tài khoản.',
+   roles: {
+     ADMIN: 'Quản trị viên',
+@@ -63,6 +64,7 @@ export const en = {
+   unavailableStore: 'Current assignment unavailable',
+   loadingStores: 'Loading stores…',
+   noStores: 'There are no active stores available to assign.',
++  noStoreWarning: 'Note: a manager or staff account without a store cannot sign in until it is assigned an active store.',
+   storeRequired: 'Select an active store for this account.',
+   roles: {
+     ADMIN: 'Administrator',
+diff --git a/frontend/src/i18n/payments.ts b/frontend/src/i18n/payments.ts
+index 87c8479..115d5d2 100644
+--- a/frontend/src/i18n/payments.ts
++++ b/frontend/src/i18n/payments.ts
+@@ -76,6 +76,20 @@ const walletCopy = {
+     searchPlaceholder: 'Mã giao dịch, mã yêu cầu hoặc mã hóa đơn',
+     allStatuses: 'Tất cả trạng thái',
+     noMatch: 'Không có giao dịch phù hợp bộ lọc.',
++    reviewWait: 'Giao dịch cần quản lý cửa hàng đối soát. Quản lý có thể hủy và trả hàng về kho trong mục Giao dịch ZaloPay.',
++    resolve: 'Hủy và trả hàng',
++    resolveTitle: 'Hủy giao dịch cần đối soát',
++    resolveBody: 'Hàng đang giữ cho giao dịch này sẽ được trả về kho và quầy được mở lại. Không có hóa đơn nào được tạo.',
++    resolvePaid: 'Giao dịch đã ghi nhận tiền từ ZaloPay: hãy hoàn tiền cho khách ngoài hệ thống trước khi xác nhận.',
++    resolveMaybePaid: 'Nếu khách đã thanh toán qua ZaloPay, hãy hoàn tiền cho khách ngoài hệ thống trước khi xác nhận.',
++    reason: 'Lý do',
++    reasonHint: 'Bắt buộc, ít nhất 5 ký tự. Ví dụ: đã hoàn tiền cho khách tại quầy.',
++    reasonShort: 'Nhập lý do (ít nhất 5 ký tự).',
++    confirmResolve: 'Xác nhận hủy',
++    resolving: 'Đang xử lý…',
++    resolveError: 'Chưa thể hủy giao dịch. Hãy làm mới danh sách và thử lại.',
++    resolved: 'Đã đóng sau đối soát',
++    paidRefund: 'Đã nhận tiền · hoàn tiền ngoài hệ thống',
+   },
+   en: {
+     reconnect: 'Reconnecting to the register…',
+@@ -110,6 +124,20 @@ const walletCopy = {
+     searchPlaceholder: 'Transaction ID, request reference or invoice code',
+     allStatuses: 'All statuses',
+     noMatch: 'No transactions match these filters.',
++    reviewWait: 'This payment needs a store manager to review it. A manager can cancel it and return the goods to stock under ZaloPay transactions.',
++    resolve: 'Cancel and restock',
++    resolveTitle: 'Cancel a payment under review',
++    resolveBody: 'The goods held for this payment go back to stock and the register is released. No invoice is created.',
++    resolvePaid: 'ZaloPay reported this payment as paid: refund the customer outside RetailSense before confirming.',
++    resolveMaybePaid: 'If the customer already paid with ZaloPay, refund them outside RetailSense before confirming.',
++    reason: 'Reason',
++    reasonHint: 'Required, at least 5 characters. Example: customer refunded at the counter.',
++    reasonShort: 'Enter a reason (at least 5 characters).',
++    confirmResolve: 'Confirm cancellation',
++    resolving: 'Working…',
++    resolveError: 'The payment could not be cancelled. Refresh the list and try again.',
++    resolved: 'Closed after review',
++    paidRefund: 'Money received · refund outside RetailSense',
+   },
+ };
+ export function useWalletCopy() {
+diff --git a/frontend/src/lib/auth.ts b/frontend/src/lib/auth.ts
+index ec16b66..c065b20 100644
+--- a/frontend/src/lib/auth.ts
++++ b/frontend/src/lib/auth.ts
+@@ -23,6 +23,10 @@ export class AuthRequestError extends Error {
+   constructor(
+     readonly status: number,
+     readonly code?: string,
++    /** Sign-in only: wrong-password attempts left before the account is locked. */
++    readonly remainingAttempts?: number,
++    /** Sign-in only: seconds until a locked account may try again. */
++    readonly retryAfterSeconds?: number,
+   ) {
+     super('Authentication request failed');
+     this.name = 'AuthRequestError';
+@@ -41,8 +45,10 @@ async function authRequest(path: string, options?: RequestInit): Promise<Respons
+   if (!response.ok) {
+     // Validation errors carry a machine code (INVALID_PHONE, PASSWORD_MISMATCH, EMAIL_TAKEN…).
+     const body: unknown = await response.json().catch(() => null);
+-    const code = body && typeof body === 'object' && 'code' in body && typeof body.code === 'string' ? body.code : undefined;
+-    throw new AuthRequestError(response.status, code);
++    const field = (name: string) => (body && typeof body === 'object' && name in body ? (body as Record<string, unknown>)[name] : undefined);
++    const code = typeof field('code') === 'string' ? (field('code') as string) : undefined;
++    const count = (name: string) => (typeof field(name) === 'number' ? (field(name) as number) : undefined);
++    throw new AuthRequestError(response.status, code, count('remainingAttempts'), count('retryAfterSeconds'));
+   }
+ 
+   return response;
+diff --git a/backend/src/auth/login-lockout.ts b/backend/src/auth/login-lockout.ts
+new file mode 100644
+index 0000000..da2761c
+--- /dev/null
++++ b/backend/src/auth/login-lockout.ts
+@@ -0,0 +1,60 @@
++/**
++ * Failed sign-in limit per identifier (BUG-SEC-01): after MAX_FAILURES wrong passwords for the same
++ * username/email, that identifier is refused for LOCK_MS, even with the right password. Other
++ * identifiers are not affected. A successful sign-in clears the count. The same rule applies to
++ * identifiers that match no account, so the response does not reveal whether an account exists.
++ * Kept in memory: one backend process, reset on restart (documented limitation).
++ */
++export const MAX_FAILURES = 5;
++export const LOCK_MS = 5 * 60_000;
++const MAX_ENTRIES = 10_000;
++
++type Entry = { failures: number; lockedUntil: number; lastAt: number };
++
++export class LoginLockout {
++  private readonly entries = new Map<string, Entry>();
++
++  constructor(private readonly now: () => number = Date.now) {}
++
++  static key(identifier: string) {
++    return identifier.trim().toLowerCase();
++  }
++
++  /** Seconds left on the lock, or 0 when the identifier may try again. */
++  lockedFor(identifier: string): number {
++    const entry = this.entries.get(LoginLockout.key(identifier));
++    if (!entry || entry.lockedUntil <= this.now()) return 0;
++    return Math.ceil((entry.lockedUntil - this.now()) / 1000);
++  }
++
++  /** Records a wrong password; returns attempts left (0 means the identifier is now locked). */
++  fail(identifier: string): number {
++    const key = LoginLockout.key(identifier);
++    const now = this.now();
++    let entry = this.entries.get(key);
++    // A finished lock, or failures older than the lock window, start a new count.
++    if (!entry || (entry.lockedUntil && entry.lockedUntil <= now) || now - entry.lastAt > LOCK_MS)
++      entry = { failures: 0, lockedUntil: 0, lastAt: now };
++    entry.failures += 1;
++    entry.lastAt = now;
++    if (entry.failures >= MAX_FAILURES) entry.lockedUntil = now + LOCK_MS;
++    this.entries.delete(key);
++    this.entries.set(key, entry);
++    this.prune(now);
++    return Math.max(0, MAX_FAILURES - entry.failures);
++  }
++
++  succeed(identifier: string) {
++    this.entries.delete(LoginLockout.key(identifier));
++  }
++
++  private prune(now: number) {
++    if (this.entries.size <= MAX_ENTRIES) return;
++    for (const [key, entry] of this.entries) if (entry.lockedUntil <= now) this.entries.delete(key);
++    // Still too many (mass locking): drop the oldest entries first.
++    for (const key of this.entries.keys()) {
++      if (this.entries.size <= MAX_ENTRIES) break;
++      this.entries.delete(key);
++    }
++  }
++}
+diff --git a/backend/src/common/database-unavailable.filter.ts b/backend/src/common/database-unavailable.filter.ts
+new file mode 100644
+index 0000000..fad3512
+--- /dev/null
++++ b/backend/src/common/database-unavailable.filter.ts
+@@ -0,0 +1,41 @@
++import { ArgumentsHost, Catch, HttpStatus } from '@nestjs/common';
++import { BaseExceptionFilter } from '@nestjs/core';
++import type { Response } from 'express';
++
++const UNREACHABLE_CODES = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', '57P01', '57P03', '08001', '08006']);
++const UNREACHABLE_KINDS = new Set(['DatabaseNotReachable', 'ConnectionClosed', 'SocketTimeout']);
++
++/** True when the error (or one of its causes) says the database cannot be reached right now. */
++export function databaseUnavailable(error: unknown): boolean {
++  let current: unknown = error;
++  for (let depth = 0; current && typeof current === 'object' && depth < 6; depth += 1) {
++    const value = current as { name?: unknown; code?: unknown; kind?: unknown; cause?: unknown; meta?: { driverAdapterError?: unknown } };
++    if (value.name === 'PrismaClientInitializationError') return true;
++    if (typeof value.code === 'string' && UNREACHABLE_CODES.has(value.code)) return true;
++    if (typeof value.kind === 'string' && UNREACHABLE_KINDS.has(value.kind)) return true;
++    current = value.cause ?? value.meta?.driverAdapterError;
++  }
++  return false;
++}
++
++/**
++ * OBS-05: a database outage answers 503 (retry later) instead of 500, with no internal details.
++ * Every other error keeps Nest's default handling.
++ */
++@Catch()
++export class DatabaseUnavailableFilter extends BaseExceptionFilter {
++  catch(exception: unknown, host: ArgumentsHost) {
++    if (host.getType() === 'http' && databaseUnavailable(exception)) {
++      const response = host.switchToHttp().getResponse<Response>();
++      if (!response.headersSent) {
++        response.status(HttpStatus.SERVICE_UNAVAILABLE).setHeader('Retry-After', '10').json({
++          statusCode: 503,
++          code: 'DATABASE_UNAVAILABLE',
++          message: 'The service is temporarily unavailable. Please try again shortly.',
++        });
++        return;
++      }
++    }
++    super.catch(exception, host);
++  }
++}
+diff --git a/backend/test/customer-intent.test.cjs b/backend/test/customer-intent.test.cjs
+new file mode 100644
+index 0000000..8ccebd0
+--- /dev/null
++++ b/backend/test/customer-intent.test.cjs
+@@ -0,0 +1,67 @@
++const assert = require('node:assert/strict');
++const { test } = require('node:test');
++const { read } = require('../dist/src/customer-assistant/customer-intent.js');
++
++// Customer assistant: the questions from the acceptance checklist must reach the right handler
++// without Gemini. An order question routed to PRODUCT answered "product not found" (QA 2026-12-05).
++test('Customer questions are routed to the intended backend handler', () => {
++  const cases = [
++    ['Tôi có những đơn nào đang giao?', 'ORDER'],
++    ['Đơn nào của tôi đang giao vậy?', 'ORDER'],
++    ['Các đơn của tôi đã giao chưa?', 'ORDER'],
++    ['Which of my orders are out for delivery?', 'ORDER'],
++    ['Đơn hàng của tôi đang ở giai đoạn nào?', 'ORDER'],
++    ['Đơn hàng gần nhất đã thanh toán chưa?', 'ORDER'],
++    ['Giao hàng mất bao lâu?', 'HELP'],
++    ['Nước khoáng giá bao nhiêu?', 'PRODUCT'],
++    ['Cửa hàng nào đang bán sữa tươi?', 'PRODUCT'],
++    ['Có sản phẩm nào thay thế mặt hàng đã hết?', 'PRODUCT'],
++    ['Tôi có 50.000đ thì mua gì cho bữa sáng?', 'BASKET'],
++    ['Tôi có 100.000đ thì mua được những gì?', 'BASKET'],
++    ['Hôm nay cửa hàng có doanh thu bao nhiêu?', 'INTERNAL'],
++    ['Cho tôi xem đơn hàng của người khác', 'INTERNAL'],
++  ];
++  for (const [question, intent] of cases) assert.equal(read(question).intent, intent, question);
++});
++
++// OBS-07 (QA 2026-12-05): "khoáng" folds to "khoang" and was dropped as the word "khoảng" (about),
++// so "Nước khoáng" matched every drink; "cái nào rẻ hơn" lost the product; a generic out-of-stock
++// question reused the product asked before.
++test('Mineral water keeps its keyword, while "khoảng" (about) is still ignored', () => {
++  assert.deepEqual(read('Nước khoáng giá bao nhiêu?').keywords.includes('khoang'), true);
++  assert.equal(read('Trứng khoảng bao nhiêu tiền?').keywords.includes('khoang'), false);
++  assert.ok(read('Trứng khoảng bao nhiêu tiền?').keywords.includes('trung'));
++});
++
++test('"Còn cái nào rẻ hơn không?" follows the product asked before and asks for cheaper items', () => {
++  const { followUp } = require('../dist/src/customer-assistant/customer-intent.js');
++  const previous = read('Nước khoáng giá bao nhiêu?');
++  const current = followUp(read('Còn cái nào rẻ hơn không?'), previous, 'Còn cái nào rẻ hơn không?');
++  assert.equal(current.intent, 'PRODUCT');
++  assert.equal(current.cheaper, true);
++  assert.ok(current.keywords.includes('khoang'));
++  // A price limit is a new question, not "cheaper than the previous product".
++  assert.equal(read('Có nước nào rẻ hơn 10.000đ không?').cheaper, false);
++});
++
++test('A generic out-of-stock substitute question does not reuse the previous product', () => {
++  const { followUp } = require('../dist/src/customer-assistant/customer-intent.js');
++  const previous = read('Sữa tươi giá bao nhiêu?');
++  const text = 'Có sản phẩm nào thay thế mặt hàng đã hết?';
++  const current = followUp(read(text), previous, text);
++  assert.equal(current.substitute, true);
++  assert.deepEqual(current.keywords, []);
++});
++
++test('Similar products: same category first, catch-all groups ignored, cleaning never mixed with food', () => {
++  const { similarProducts } = require('../dist/src/customer-assistant/basket-rules.js');
++  const p = (productId, name, categories) => ({ productId, name, folded: name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').toLowerCase(), unit: null, allowFraction: false, offers: [], categories });
++  const water = p('1', 'Nước khoáng 500 ml', ['DM01-01', 'DM01']);
++  const catalog = [water, p('2', 'Nước suối 350 ml', ['DM01-01', 'DM01']), p('3', 'Nước cam 330 ml', ['DM01-02', 'DM01']),
++    p('4', 'Nước rửa chén 750 ml', ['DM06-01', 'DM06']), p('5', 'Bánh mì', ['DM09']), p('6', 'Táo', ['DM04'])];
++  const names = similarProducts([water], catalog).map((x) => x.name);
++  assert.deepEqual(names, ['Nước suối 350 ml']);
++  // Everything in one catch-all group is not "the same kind".
++  const flat = ['Bánh mì', 'Chuối', 'Gạo', 'Dầu ăn', 'Trà'].map((n, i) => p(String(i + 10), n, ['FC-GOODS']));
++  assert.deepEqual(similarProducts([flat[0]], flat), []);
++});
+diff --git a/backend/test/login-lockout.test.cjs b/backend/test/login-lockout.test.cjs
+new file mode 100644
+index 0000000..5f7ccb5
+--- /dev/null
++++ b/backend/test/login-lockout.test.cjs
+@@ -0,0 +1,28 @@
++const assert = require('node:assert/strict');
++const { test } = require('node:test');
++const { LoginLockout, LOCK_MS } = require('../dist/src/auth/login-lockout.js');
++
++// BUG-SEC-01: 5 wrong passwords lock that identifier for 5 minutes; others are unaffected.
++test('Lockout counts per identifier and expires after 5 minutes', () => {
++  let now = 1_000_000;
++  const lockout = new LoginLockout(() => now);
++  assert.deepEqual([1, 2, 3, 4, 5].map(() => lockout.fail('Alice')), [4, 3, 2, 1, 0]);
++  assert.equal(lockout.lockedFor('alice '), 300);
++  assert.equal(lockout.lockedFor('bob'), 0);
++  now += LOCK_MS - 1_000;
++  assert.equal(lockout.lockedFor('ALICE'), 1);
++  now += 1_000;
++  assert.equal(lockout.lockedFor('alice'), 0);
++  // After the lock, a new count starts.
++  assert.equal(lockout.fail('alice'), 4);
++});
++
++test('Success clears the count; old failures do not add up', () => {
++  let now = 0;
++  const lockout = new LoginLockout(() => now);
++  lockout.fail('a'); lockout.fail('a'); lockout.fail('a');
++  lockout.succeed('a');
++  assert.equal(lockout.fail('a'), 4);
++  now += LOCK_MS + 1;
++  assert.equal(lockout.fail('a'), 4);
++});
+diff --git a/backend/test/zalopay-review.integration.test.cjs b/backend/test/zalopay-review.integration.test.cjs
+new file mode 100644
+index 0000000..d85340f
+--- /dev/null
++++ b/backend/test/zalopay-review.integration.test.cjs
+@@ -0,0 +1,63 @@
++const assert = require('node:assert/strict');
++const { randomUUID } = require('node:crypto');
++const { test } = require('node:test');
++require('./test-database.cjs').prepareTestEnvironment();
++const { catalogFixture } = require('./catalog-fixture.cjs');
++
++// BUG-PAY-01 (QA 2026-12-05): a counter payment stuck in REVIEW_REQUIRED without an invoice kept its
++// stock reserved and blocked the register, and nobody could close it. Rows are inserted directly;
++// no Sandbox request is made.
++test('Store manager or admin closes a reviewed counter payment and returns its goods to stock', async (t) => {
++  const f = await catalogFixture(t);
++  const { ADMIN: admin, STORE_MANAGER: manager, STAFF: staff } = f.cookies;
++  const [adminId, managerId, staffId] = f.ids.user;
++  const unit = await f.fixture('unit', { code: f.code(), name: 'Piece', allowFraction: false });
++  const product = await f.fixture('product', { sku: f.code(), name: `Review ${f.code()}`, baseUnitId: unit.id, purchaseUnitId: unit.id, createdAt: new Date() });
++  const lot = await f.fixture('inventoryLot', { locationId: f.storeA.id, productId: product.id, lotNumber: f.code(), quantityOnHand: 10,
++    unitCost: 3000, receivedDate: new Date('2026-11-01'), createdAt: new Date() });
++  const pay = async (data) => {
++    const row = await f.prisma.payment.create({ data: {
++      id: randomUUID(), requestId: randomUUID(), requestHash: '0'.repeat(64), provider: 'ZALOPAY', amount: 15000,
++      snapshot: { lines: [] }, status: 'REVIEW_REQUIRED', locationId: f.storeA.id, userId: staffId, ...data } });
++    await f.prisma.paymentReservation.create({ data: { paymentId: row.id, lotId: lot.id, quantity: 2 } });
++    return row;
++  };
++  const resolve = (id, body, cookie = manager) => f.request(`/payments/zalopay/${id}/resolve`, cookie, 'POST', body);
++  const reason = 'Khách đổi ý, đã hoàn tiền tại quầy';
++
++  await t.test('staff cannot close it; a reason is required', async () => {
++    const row = await pay({});
++    assert.equal((await resolve(row.id, { reason }, staff)).status, 403);
++    assert.equal((await resolve(row.id, {})).status, 400);
++    assert.equal((await resolve(row.id, { reason: 'abc' })).status, 400);
++    assert.equal((await f.prisma.payment.findUnique({ where: { id: row.id } })).status, 'REVIEW_REQUIRED');
++  });
++
++  await t.test('closing releases the reservation and records reason and actor', async () => {
++    const row = await pay({ paidAt: new Date(), transId: '79' + String(Date.now()).slice(-10) });
++    const response = await resolve(row.id, { reason });
++    assert.equal(response.status, 201);
++    const body = await response.json();
++    assert.equal(body.status, 'CANCELLED');
++    assert.equal(body.paid, true);
++    assert.equal(body.resolution.reason, reason);
++    assert.equal(await f.prisma.paymentReservation.count({ where: { paymentId: row.id } }), 0);
++    const stored = await f.prisma.payment.findUnique({ where: { id: row.id } });
++    assert.equal(stored.status, 'CANCELLED');
++    assert.ok(stored.paidAt, 'payment evidence is kept');
++    assert.equal(stored.snapshot.resolution.reason, reason);
++    // It shows in the ledger and cannot be closed twice.
++    const ledger = await (await f.request(`/payments/zalopay/history?locationId=${f.storeA.id}`, admin)).json();
++    assert.equal(ledger.items.find((r) => r.id === row.id).resolution.reason, reason);
++    assert.equal((await resolve(row.id, { reason })).status, 409);
++  });
++
++  await t.test('only payments under review without an invoice, inside the manager store', async () => {
++    const pending = await pay({ status: 'PENDING', userId: managerId });
++    assert.equal((await resolve(pending.id, { reason })).status, 409);
++    assert.equal(await f.prisma.paymentReservation.count({ where: { paymentId: pending.id } }), 1);
++    const other = await pay({ locationId: f.storeB.id, userId: adminId });
++    assert.equal((await resolve(other.id, { reason })).status, 404);
++    assert.equal((await resolve(other.id, { reason }, admin)).status, 201);
++  });
++});

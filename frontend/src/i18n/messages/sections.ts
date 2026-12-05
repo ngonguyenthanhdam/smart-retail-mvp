@@ -36,6 +36,10 @@ export const vi = {
     label: 'Đơn khách hàng',
     description: 'Đơn đặt qua web: nhận tại cửa hàng hoặc giao tận nơi.',
   },
+  promotions: {
+    label: 'Giảm giá',
+    description: 'Chương trình giảm giá theo sản phẩm của cửa hàng bạn quản lý.',
+  },
   expenses: {
     label: 'Chi phí',
     description: 'Chi phí vận hành.',
@@ -89,6 +93,10 @@ export const en = {
   orders: {
     label: 'Customer orders',
     description: 'Web orders for pickup or home delivery.',
+  },
+  promotions: {
+    label: 'Promotions',
+    description: 'Product sale prices at the store you manage.',
   },
   expenses: {
     label: 'Expenses',

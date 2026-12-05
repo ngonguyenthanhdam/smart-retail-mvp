@@ -16,6 +16,7 @@ frontend/next-env.d.ts
 !/docs/TASK_05_REPORT.md
 !/docs/FINAL_REGRESSION_REPORT.md
 !/docs/csv-templates/
+!/docs/testing/
 .env
 .env.*
 !.env.example

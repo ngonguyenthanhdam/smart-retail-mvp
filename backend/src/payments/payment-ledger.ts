@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '../../generated/prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { databaseError, serializable } from '../common/database-errors';
-import { uuidValue } from '../common/validation';
+import { requiredText, uuidValue } from '../common/validation';
+import { resolveLocationScope } from '../auth/location-scope';
 import { PrismaService } from '../database/prisma.service';
 import { consumeStock } from '../inventory/consume-stock';
 import { businessDate } from '../inventory/expiry';
@@ -121,6 +122,34 @@ export class PaymentLedger {
       });
       const row = await tx.payment.findUniqueOrThrow({ where: { id } });
       if (changed.count && row.customerOrderId) await syncOrderPayment(tx, row.customerOrderId, null);
+    });
+  }
+
+  /**
+   * BUG-PAY-01: a counter (POS) payment stuck in review with no invoice is closed by a store manager
+   * or an administrator: the reserved goods go back to stock, the payment ends as CANCELLED and the
+   * reason, actor and time are kept in its snapshot. If money was received (paidAt), the refund is
+   * done outside RetailSense; the ledger keeps paidAt and transId as evidence.
+   */
+  async resolveReview(provider: Provider, rawId: string, input: unknown, user: AuthenticatedUser) {
+    const id = uuidValue(rawId);
+    const body = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+    const reason = requiredText(body.reason, 'Reason', 300);
+    if (reason.length < 5) throw new BadRequestException({ code: 'REASON_TOO_SHORT', message: 'Reason must have at least 5 characters.' });
+    const locationId = resolveLocationScope(user);
+    return serializable(this.db, async tx => {
+      const row = await tx.payment.findFirst({ where: { id, provider, customerOrderId: null, ...(locationId ? { locationId } : {}) } });
+      if (!row) throw new NotFoundException();
+      if (row.status !== 'REVIEW_REQUIRED' || row.saleId)
+        throw new ConflictException({ code: 'PAYMENT_NOT_IN_REVIEW', message: 'Only a payment under review without an invoice can be closed.' });
+      const resolution = { action: 'CANCELLED_RETURNED', reason, by: user.id, byName: user.fullName, at: new Date().toISOString(), paid: !!row.paidAt };
+      const changed = await tx.payment.updateMany({
+        where: { id, status: 'REVIEW_REQUIRED', saleId: null },
+        data: { status: 'CANCELLED', qrData: null, snapshot: { ...(row.snapshot as Prisma.JsonObject), resolution } },
+      });
+      if (!changed.count) throw new ConflictException({ code: 'PAYMENT_NOT_IN_REVIEW', message: 'The payment changed. Refresh and try again.' });
+      await tx.paymentReservation.deleteMany({ where: { paymentId: id } });
+      return id;
     });
   }
 

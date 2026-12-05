@@ -1,0 +1,317 @@
+[
+ {
+  "method": "GET",
+  "path": "/reports/dashboard",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/locations",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/users",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/units",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/products",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 200,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/store-products",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 200,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/inventory",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 200,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/purchases",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/sales",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 200,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/expenses",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/replenishment",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/alerts",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/forecasts/runs",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/forecasts/data",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/ai-center/config",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/payments/zalopay/history",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 200,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/payments/zalopay/register",
+  "ANON": 401,
+  "ADMIN": 403,
+  "STORE_MANAGER": 403,
+  "STAFF": 200,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/promotions",
+  "ANON": 401,
+  "ADMIN": 403,
+  "STORE_MANAGER": 200,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "GET",
+  "path": "/orders",
+  "ANON": 401,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 200,
+  "CUSTOMER": 200
+ },
+ {
+  "method": "GET",
+  "path": "/shop/stores",
+  "ANON": 200,
+  "ADMIN": 200,
+  "STORE_MANAGER": 200,
+  "STAFF": 200,
+  "CUSTOMER": 200
+ },
+ {
+  "method": "GET",
+  "path": "/shop/products",
+  "ANON": 400,
+  "ADMIN": 400,
+  "STORE_MANAGER": 400,
+  "STAFF": 400,
+  "CUSTOMER": 400
+ },
+ {
+  "method": "GET",
+  "path": "/shop/assistant/status",
+  "ANON": 401,
+  "ADMIN": 403,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 200
+ },
+ {
+  "method": "POST",
+  "path": "/sales",
+  "ANON": 401,
+  "ADMIN": 403,
+  "STORE_MANAGER": 403,
+  "STAFF": 400,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "POST",
+  "path": "/users",
+  "ANON": 401,
+  "ADMIN": 400,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "POST",
+  "path": "/locations",
+  "ANON": 401,
+  "ADMIN": 400,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "POST",
+  "path": "/units",
+  "ANON": 401,
+  "ADMIN": 400,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "POST",
+  "path": "/expenses",
+  "ANON": 401,
+  "ADMIN": 400,
+  "STORE_MANAGER": 400,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "POST",
+  "path": "/purchases",
+  "ANON": 401,
+  "ADMIN": 400,
+  "STORE_MANAGER": 400,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "POST",
+  "path": "/orders",
+  "ANON": 401,
+  "ADMIN": 403,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 400
+ },
+ {
+  "method": "POST",
+  "path": "/forecasts/runs",
+  "ANON": 401,
+  "ADMIN": 400,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "POST",
+  "path": "/store-products",
+  "ANON": 401,
+  "ADMIN": 400,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "POST",
+  "path": "/promotions",
+  "ANON": 401,
+  "ADMIN": 403,
+  "STORE_MANAGER": 400,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "DELETE",
+  "path": "/products/00000000-0000-4000-8000-000000000000",
+  "ANON": 401,
+  "ADMIN": 404,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/00000000-0000-4000-8000-000000000000",
+  "ANON": 401,
+  "ADMIN": 404,
+  "STORE_MANAGER": 403,
+  "STAFF": 403,
+  "CUSTOMER": 403
+ },
+ {
+  "method": "PATCH",
+  "path": "/orders/00000000-0000-4000-8000-000000000000/status",
+  "ANON": 401,
+  "ADMIN": 400,
+  "STORE_MANAGER": 400,
+  "STAFF": 400,
+  "CUSTOMER": 403
+ }
+]

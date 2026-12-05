@@ -41,9 +41,9 @@ test('Customer accounts, store orders (pickup/delivery x cash/ZaloPay), holds an
     return result;
   };
 
-  async function register(email, fullName = 'Nguyễn Văn A') {
+  async function register(email, fullName = 'Nguyễn Văn A', phone = '0912 345 678') {
     const password = randomBytes(12).toString('hex');
-    const r = await f.request('/auth/register', null, 'POST', { fullName, email, password });
+    const r = await f.request('/auth/register', null, 'POST', { fullName, email, phone, password, confirmPassword: password });
     const body = await r.json();
     if (r.status === 201) f.ids.user.push(body.id);
     return { status: r.status, body, cookie: r.headers.get('set-cookie')?.split(';')[0], password };
@@ -60,10 +60,18 @@ test('Customer accounts, store orders (pickup/delivery x cash/ZaloPay), holds an
     assert.equal(alice.body.fullName, 'Trần Thị Alice');
     assert.match(alice.body.username, /^alice\.[a-z0-9._-]+$/);
     assert.equal((await register(`ALICE.${tag}@example.TEST`)).body.code, 'EMAIL_TAKEN');
-    const smuggled = await f.request('/auth/register', null, 'POST', { fullName: 'X Y', email: `x.${tag}@example.test`, password: 'abcdefgh1', role: 'ADMIN' });
+    const smuggled = await f.request('/auth/register', null, 'POST', { fullName: 'X Y', email: `x.${tag}@example.test`, phone: '0912345678', password: 'abcdefgh1', role: 'ADMIN' });
     assert.equal(smuggled.status, 400);
-    assert.equal((await f.request('/auth/register', null, 'POST', { fullName: 'X Y', email: 'bad', password: 'abcdefgh1' })).status, 400);
-    assert.equal((await f.request('/auth/register', null, 'POST', { fullName: 'X Y', email: `y.${tag}@example.test`, password: 'short' })).status, 400);
+    assert.equal((await f.request('/auth/register', null, 'POST', { fullName: 'X Y', email: 'bad', phone: '0912345678', password: 'abcdefgh1' })).status, 400);
+    assert.equal((await f.request('/auth/register', null, 'POST', { fullName: 'X Y', email: `y.${tag}@example.test`, phone: '0912345678', password: 'short' })).status, 400);
+    // Phone is required and validated; the confirmation must match and is never stored.
+    const bad = async (extra) => (await json(await f.request('/auth/register', null, 'POST',
+      { fullName: 'X Y', email: `z.${tag}@example.test`, password: 'abcdefgh1', ...extra }))).body.code;
+    assert.equal(await bad({}), 'INVALID_PHONE');
+    assert.equal(await bad({ phone: '12345' }), 'INVALID_PHONE');
+    assert.equal(await bad({ phone: '0912345678', confirmPassword: 'abcdefgh2' }), 'PASSWORD_MISMATCH');
+    assert.equal(await f.prisma.user.count({ where: { email: `z.${tag}@example.test` } }), 0);
+    assert.equal(alice.body.phone, '0912345678');
     const login = await f.request('/auth/login', null, 'POST', { identifier: `ALICE.${tag}@EXAMPLE.TEST`, password: alice.password });
     assert.equal(login.status, 200);
     assert.equal((await call('/auth/me', alice.cookie)).body.role, 'CUSTOMER');
@@ -71,6 +79,37 @@ test('Customer accounts, store orders (pickup/delivery x cash/ZaloPay), holds an
     assert.equal(row.role.code, 'CUSTOMER');
     assert.equal(row.locationId, null);
     assert.notEqual(row.passwordHash, alice.password);
+    assert.equal(row.phone, '0912345678');
+    assert.equal('confirmPassword' in row, false);
+  });
+
+  await t.test('Customer profile: own name and phone only; legacy accounts without phone still sign in', async () => {
+    const updated = await call('/auth/me', bob.cookie, 'PATCH', { fullName: '  Phạm   Bob ', phone: '+84 987 654 321' });
+    assert.equal(updated.status, 200, JSON.stringify(updated.body));
+    assert.equal(updated.body.fullName, 'Phạm Bob');
+    assert.equal(updated.body.phone, '0987654321');
+    assert.equal((await call('/auth/me', bob.cookie)).body.fullName, 'Phạm Bob');
+    assert.equal((await call('/auth/me', alice.cookie)).body.fullName, 'Trần Thị Alice', 'another customer is untouched');
+    assert.equal((await call('/auth/me', bob.cookie, 'PATCH', { fullName: 'B', phone: '' })).body.code, 'INVALID_NAME');
+    assert.equal((await call('/auth/me', bob.cookie, 'PATCH', { fullName: 'Phạm Bob', phone: '123' })).body.code, 'INVALID_PHONE');
+    for (const extra of [{ role: 'ADMIN' }, { email: 'x@example.test' }, { locationId: f.storeA.id }, { id: alice.body.id }])
+      assert.equal((await call('/auth/me', bob.cookie, 'PATCH', { fullName: 'Phạm Bob', phone: '', ...extra })).status, 400, JSON.stringify(extra));
+    assert.equal((await f.prisma.user.findUniqueOrThrow({ where: { id: bob.body.id }, include: { role: true } })).role.code, 'CUSTOMER');
+    for (const cookie of [admin, manager, staff])
+      assert.equal((await call('/auth/me', cookie, 'PATCH', { fullName: 'Hacker', phone: '' })).status, 403);
+    assert.equal((await call('/auth/me', null, 'PATCH', { fullName: 'Nobody', phone: '' })).status, 401);
+    // A customer created before phones existed (phone NULL) signs in and adds a phone later.
+    const role = await f.prisma.role.findUniqueOrThrow({ where: { code: 'CUSTOMER' } });
+    const password = randomBytes(12).toString('hex');
+    const legacy = await f.fixture('user', { username: 'legacy-' + tag, email: `legacy.${tag}@example.test`, fullName: 'Khách Cũ',
+      roleId: role.id, passwordHash: await bcrypt.hash(password, 10), createdAt: new Date() });
+    const login = await f.request('/auth/login', null, 'POST', { identifier: legacy.email, password });
+    assert.equal(login.status, 200);
+    const cookie = login.headers.get('set-cookie').split(';')[0];
+    assert.equal((await call('/auth/me', cookie)).body.phone, null);
+    const added = await call('/auth/me', cookie, 'PATCH', { fullName: 'Khách Cũ', phone: '0356789012' });
+    assert.equal(added.body.phone, '0356789012');
+    assert.equal((await call('/auth/me', cookie, 'PATCH', { fullName: 'Khách Cũ', phone: '' })).body.phone, null);
   });
 
   await t.test('CUSTOMER is denied every internal API; staff roles keep their routes', async () => {
@@ -104,7 +143,7 @@ test('Customer accounts, store orders (pickup/delivery x cash/ZaloPay), holds an
     const shop = await call(`/shop/products?storeId=${f.storeA.id}&pageSize=100`, null);
     assert.equal(shop.status, 200);
     const item = shop.body.items.find((i) => i.productId === p.id);
-    assert.deepEqual(Object.keys(item).sort(), ['available', 'category', 'imageKey', 'imagePath', 'maxQuantity', 'name', 'price', 'productId', 'unit']);
+    assert.deepEqual(Object.keys(item).sort(), ['available', 'bestSellerRank', 'category', 'categoryId', 'imageKey', 'imagePath', 'maxQuantity', 'name', 'price', 'productId', 'promotion', 'unit']);
     assert.equal(item.price, '15000');
     assert.equal(item.available, true);
     assert.equal(item.maxQuantity, '3');
@@ -170,6 +209,8 @@ test('Customer accounts, store orders (pickup/delivery x cash/ZaloPay), holds an
       assert.deepEqual([order.status, order.fulfillmentStatus, order.paymentStatus], ['OPEN', 'PLACED', 'UNPAID']);
       if (fulfillment === 'DELIVERY') assert.deepEqual(order.contact, { name: 'Lê Văn B', phone: '0912345678', address: '12 Nguyễn Huệ, Quận 1, TP.HCM' });
       else assert.equal(order.contact, null);
+      const me = (await call('/auth/me', alice.cookie)).body;
+      assert.deepEqual([me.fullName, me.phone], ['Trần Thị Alice', '0912345678'], 'order contact never rewrites the profile');
       assert.equal(await qty(stock), 5);
       assert.equal(await sellable(p), 3);
       assert.equal(await holds(order.id), 1);

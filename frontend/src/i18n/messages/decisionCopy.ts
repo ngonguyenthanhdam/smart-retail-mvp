@@ -5,8 +5,7 @@ export const vi = {
   alertsTitle: 'Cảnh báo tồn kho',
   alertsDescription: 'Những sản phẩm cần chú ý về số lượng hoặc hạn sử dụng.',
   demo: 'Bạn quyết định số lượng nhập',
-  demoNotice:
-    'Đề xuất là thông tin hỗ trợ. Hãy kiểm tra lượng hàng, hạn dùng và kế hoạch kinh doanh trước khi tạo phiếu nhập.',
+  demoNotice: 'Kiểm tra tồn kho và nhu cầu kinh doanh trước khi duyệt số lượng nhập.',
   flow: 'Dự báo → Đề xuất → Bạn duyệt → Phiếu nhập nháp → Nhận hàng',
   forecast: 'Dự báo đã hoàn tất',
   chooseForecast: 'Chọn lần dự báo',
@@ -102,8 +101,7 @@ export const en = {
   alertsDescription:
     'Review stock and expiry conditions. Refresh evaluates current inventory; no orders are placed.',
   demo: 'You decide the purchase quantity',
-  demoNotice:
-    'Recommendations support your decision. Check stock, expiry and business plans before creating a purchase order.',
+  demoNotice: 'Check stock and business demand before approving a purchase quantity.',
   flow: 'Forecast → Recommendation → Your decision → Purchase draft → Receive goods',
   forecast: 'Completed forecast',
   chooseForecast: 'Choose a forecast',

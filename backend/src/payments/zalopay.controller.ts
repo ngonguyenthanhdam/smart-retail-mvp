@@ -15,8 +15,9 @@ export class ZaloPayController {
   @Get('history')
   @Roles('ADMIN', 'STORE_MANAGER', 'STAFF')
   @Header('Cache-Control', 'no-store')
-  history(@CurrentUser() user: AuthenticatedUser, @Query('cursor') cursor?: string) {
-    return this.service.history(user, cursor);
+  history(@CurrentUser() user: AuthenticatedUser, @Query() query: Record<string, unknown>) {
+    // Read-only ledger list. Optional filters: search, locationId, status, from, to, cursor.
+    return this.service.history(user, query);
   }
   @Post()
   create(@Body() input: unknown, @CurrentUser() user: AuthenticatedUser) {
@@ -26,6 +27,11 @@ export class ZaloPayController {
   @Header('Cache-Control', 'no-store')
   detail(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.service.detail(id, user);
+  }
+  @Post(':id/resolve')
+  @Roles('ADMIN', 'STORE_MANAGER')
+  resolve(@Param('id') id: string, @Body() input: unknown, @CurrentUser() user: AuthenticatedUser) {
+    return this.service.resolveReview(id, input, user);
   }
   @Post(':id/cancel')
   cancel(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {

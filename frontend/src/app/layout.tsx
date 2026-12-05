@@ -13,6 +13,9 @@ import './dashboard-shell.css';
 import './catalog-design.css';
 import './workspace-design.css';
 import './shop.css';
+import './shop-storefront.css';
+import './management-ui.css';
+import './auth-split.css';
 
 export async function generateMetadata(): Promise<Metadata> {
   const { vi } = await getServerMessages();

@@ -2,6 +2,7 @@
 import { useFormatters } from '@/i18n/formatters';
 import { useMessages } from '@/i18n/provider';
 import { usePaymentCopy } from '@/i18n/payments';
+import { usePromotionsCopy } from '@/i18n/promotions';
 import { AdminDialog } from '@/components/admin-dialog';
 import { useAuth } from '@/components/auth-provider';
 import { type SaleDetail as Detail } from '@/lib/operations';
@@ -16,6 +17,7 @@ export function SaleDetail({ record, onClose, newTransaction = false }: { record
   const { statusCopy, vi, importCopy, o } = usePageCopy();
   const { user } = useAuth();
   const payment = usePaymentCopy();
+  const { p: promo } = usePromotionsCopy();
   const costs = user?.role !== 'STAFF';
   return (
     <AdminDialog titleId="sale-detail-title" onClose={onClose}>
@@ -65,7 +67,7 @@ export function SaleDetail({ record, onClose, newTransaction = false }: { record
                   <td className="numeric-cell">
                     {formatQuantity(i.quantity)} {unitLabel(i.product?.baseUnit)}
                   </td>
-                  <td className="numeric-cell">{formatMoney(i.unitPrice)}</td>
+                  <td className="numeric-cell">{formatMoney(i.unitPrice)}{i.promotionFlag && <span className="admin-cell-note">{promo.promoTag}</span>}</td>
                   <td className="numeric-cell">{formatMoney(i.lineTotal)}</td>
                   {costs && (
                     <td className="numeric-cell">

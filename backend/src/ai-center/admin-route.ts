@@ -96,7 +96,9 @@ export function routeAdminQuestion(question: string, previous: string | null, to
   let period = periodOf(question, today);
   const t0 = fold(question);
   // A follow-up names a new period ("còn hôm qua?"), starts like one ("còn…", "thế còn…", "what about…") or is very short.
-  const followUp = !!period || /^(con|the con|vay|con lai|what about|how about|and)\b/.test(t0) || t0.length <= 25;
+  // Small talk ("bạn là ai?", "cảm ơn") is never a follow-up: no data is read for it.
+  const smallTalk = /^(xin chao|chao|hello|hi|hey|cam on|thanks|thank you|ok|oke|ban la ai|ban ten (la )?gi|ban lam (duoc )?gi|ban giup (duoc )?gi|who are you|what can you do|what are you)\b/.test(t0);
+  const followUp = !smallTalk && (!!period || /^(con|the con|vay|con lai|what about|how about|and)\b/.test(t0) || t0.length <= 25);
   if (!topics.length && previous && followUp) {
     topics = topicsOf(previous);
     period = period ?? periodOf(previous, today);

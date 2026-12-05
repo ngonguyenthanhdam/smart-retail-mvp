@@ -16,6 +16,7 @@ import {
   saveRecord,
   remainingStock,
   type RemainingStock,
+  type Category,
   type Product,
   type Unit,
 } from '@/lib/catalog';
@@ -38,6 +39,7 @@ export function ProductForm({
     units: Unit[];
     record: Product | null;
     stores: Location[];
+    categories: Category[];
   } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -62,10 +64,11 @@ export function ProductForm({
       allOptions<Unit>('/units', abort.signal),
       id ? apiRequest<Product>(`/products/${id}`, { signal: abort.signal }) : Promise.resolve(null),
       allOptions<Location>('/locations?type=STORE&status=active', abort.signal),
+      apiRequest<{ items: Category[] }>('/products/category-options', { signal: abort.signal }),
     ])
-      .then(([units, record, stores]) => {
+      .then(([units, record, stores, categories]) => {
         if (!abort.signal.aborted) {
-          setOptions({ units, record, stores });
+          setOptions({ units, record, stores, categories: categories.items ?? [] });
           setAllStores(record?.isGlobalAllStores ?? false);
           setStoreIds(record?.storeProducts?.filter((s) => s.isActive && stores.some((l) => l.id === s.locationId)).map((s) => s.locationId) ?? []);
           setImagePath(record?.imagePath ?? '');
@@ -110,6 +113,8 @@ export function ProductForm({
     const fields: Record<string, string | boolean> = {
       name: v('name'),
       ...(f.has('baseUnitId') ? { baseUnitId: v('baseUnitId') } : {}),
+      // Optional: a new product without a choice stays uncategorized (field not sent).
+      ...(id || v('categoryId') ? { categoryId: v('categoryId') } : {}),
       defaultCost: v('defaultCost'),
       ...(v('defaultSellingPrice') ? { defaultSellingPrice: v('defaultSellingPrice') } : {}),
       defaultMinStockLevel: v('defaultMinStockLevel'),
@@ -127,6 +132,8 @@ export function ProductForm({
     const changed = id ? Object.fromEntries(Object.entries(fields).filter(([key, value]) => !same(key, value))) : fields;
     const values = {
       ...changed,
+      // An empty choice clears the category (the API takes null, never an empty id).
+      ...('categoryId' in changed ? { categoryId: changed.categoryId || null } : {}),
       ...(imagePath !== (record?.imagePath ?? '') ? { imagePath: imagePath || null } : {}),
       ...(imageKey !== (record?.imageKey ?? '') ? { imageKey: imageKey || null } : {}),
       ...((!id || assignmentChanged) && active ? {
@@ -198,6 +205,23 @@ export function ProductForm({
                   ))}
                 </select>
                 <p className="field-hint" id="product-unit-hint">{id ? s.unitLocked : s.unitHint}</p>
+              </div>
+              <div className="form-field">
+                <label htmlFor="product-categoryId">{s.category}</label>
+                <select id="product-categoryId" name="categoryId" defaultValue={record?.categoryId ?? ''} aria-describedby="product-category-hint">
+                  <option value="">{s.noCategory}</option>
+                  {options.categories.filter((c) => !c.parentId).map((parent) => {
+                    const children = options.categories.filter((c) => c.parentId === parent.id);
+                    return children.length ? (
+                      <optgroup key={parent.id} label={parent.name}>
+                        <option value={parent.id}>{parent.name}</option>
+                        {children.map((c) => <option key={c.id} value={c.id}>{parent.name} › {c.name}</option>)}
+                      </optgroup>
+                    ) : <option key={parent.id} value={parent.id}>{parent.name}</option>;
+                  })}
+                  {record?.categoryId && !options.categories.some((c) => c.id === record.categoryId) && <option value={record.categoryId}>{s.noCategory}</option>}
+                </select>
+                <p className="field-hint" id="product-category-hint">{s.categoryHint}</p>
               </div>
               <div className="form-field">
                 <label htmlFor="product-cost">{c.cost} (VND)</label>

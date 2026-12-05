@@ -19,6 +19,7 @@ import type { Page, StoreProduct } from '@/lib/catalog';
 import { CatalogCard, CatalogViewToggle } from './catalog-cards';
 import { RecordAction } from './record-action';
 import { formatMoney } from '@/lib/format';
+import { Plus } from 'lucide-react';
 
 export function StoreProductsPage() {
   const { formatQuantityWithUnit } = useFormatters();
@@ -77,10 +78,10 @@ export function StoreProductsPage() {
       <div className="page-heading">
         <div>
           <h1>{admin ? c.storeProducts : c.products}</h1>
-          <p className="page-description">{admin ? c.storeDescription : c.ownProducts}</p>
         </div>
         {admin && (
           <button
+            type="button"
             className="primary-button"
             disabled={!locationId}
             onClick={() => {
@@ -88,6 +89,7 @@ export function StoreProductsPage() {
               setDialog('new');
             }}
           >
+            <Plus size={17} aria-hidden="true" />
             {c.addStoreProduct}
           </button>
         )}
@@ -139,7 +141,7 @@ export function StoreProductsPage() {
                   <option value="">{c.selectStore}</option>
                   {stores?.map((row) => (
                     <option key={row.id} value={row.id}>
-                      {row.code} · {row.name}
+                      {row.name}
                     </option>
                   ))}
                 </select>
@@ -222,43 +224,39 @@ export function StoreProductsPage() {
                   role="region"
                   aria-label={c.storeProducts}
                 >
-                  <table className="admin-table">
+                  <table className="admin-table responsive-table store-products-table">
                     <thead>
                       <tr>
-                        <th>{c.product}</th>
-                        <th className="numeric-cell">{c.sellingPrice}</th>
-                        <th className="numeric-cell">{c.safetyStock}</th>
-                        <th className="numeric-cell">{c.minStock}</th>
-                        {canEdit && <th className="numeric-cell">{c.cost}</th>}
-                        <th>{a.status}</th>
-                        {canEdit && <th>{a.actions}</th>}
+                        <th scope="col">{c.product}</th>
+                        <th scope="col" className="numeric-cell">{c.sellingPrice}</th>
+                        <th scope="col" className="numeric-cell">{c.safetyStock}</th>
+                        <th scope="col" className="numeric-cell">{c.minStock}</th>
+                        {canEdit && <th scope="col" className="numeric-cell">{c.cost}</th>}
+                        <th scope="col">{a.status}</th>
+                        {canEdit && <th scope="col">{a.actions}</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {data.items.map((row) => (
                         <tr key={row.id}>
-                          <th scope="row">
-                            <div className="product-cell"><ProductImage name={row.product.name} imagePath={row.product.imagePath} imageKey={row.product.imageKey} /><span>{row.product.name}</span></div>
-                            <span className="admin-cell-note">
-                              {row.product.sku} ·{' '}
-                              {row.product.baseUnit?.symbol ?? row.product.baseUnit?.code}
-                            </span>
+                          <th scope="row" data-label={c.product}>
+                            <div className="product-cell"><ProductImage name={row.product.name} imagePath={row.product.imagePath} imageKey={row.product.imageKey} /><span className="cell-title">{row.product.name}</span></div>
                           </th>
-                          <td className="numeric-cell">{formatMoney(row.sellingPrice)}</td>
-                          <td className="numeric-cell">
+                          <td className="numeric-cell" data-label={c.sellingPrice}>{formatMoney(row.sellingPrice)}</td>
+                          <td className="numeric-cell" data-label={c.safetyStock}>
                             {formatQuantityWithUnit(row.safetyStock, row.product.baseUnit)}
                           </td>
-                          <td className="numeric-cell">
+                          <td className="numeric-cell" data-label={c.minStock}>
                             {formatQuantityWithUnit(row.minStockLevel, row.product.baseUnit)}
                           </td>
                           {canEdit && (
-                            <td className="numeric-cell">
+                            <td className="numeric-cell" data-label={c.cost}>
                               {row.product.defaultCost == null
                                 ? a.noValue
                                 : formatMoney(row.product.defaultCost)}
                             </td>
                           )}
-                          <td>
+                          <td data-label={a.status}>
                             <span
                               className={`record-status ${row.isActive && row.product.isActive ? 'is-active' : 'is-inactive'}`}
                             >
@@ -270,20 +268,25 @@ export function StoreProductsPage() {
                             </span>
                           </td>
                           {canEdit && (
-                            <td>
-                              <button
-                                className="text-button"
-                                aria-label={a.editRecord(row.product.name)}
-                                onClick={() => {
-                                  setSuccess(false);
-                                  setDialog(row);
-                                }}
-                              >
-                                {a.edit}
-                              </button>
-                              {row.deletion && <RecordAction name={`${row.product.name} · ${row.location.name}`}
-                                path={`/store-products/${row.id}`} method="DELETE" deletion={row.deletion}
-                                onSaved={() => { setSuccess(true); reload(); }} />}
+                            <td className="actions-cell" data-label={a.actions}>
+                              <div className="admin-row-actions">
+                                <button
+                                  type="button"
+                                  className="text-button table-action is-edit"
+                                  aria-label={a.editRecord(row.product.name)}
+                                  onClick={() => {
+                                    setSuccess(false);
+                                    setDialog(row);
+                                  }}
+                                >
+                                  {a.edit}
+                                </button>
+                                {row.deletion && <RecordAction name={`${row.product.name} · ${row.location.name}`}
+                                  path={`/store-products/${row.id}`} method="DELETE" deletion={row.deletion}
+                                  // Already discontinued: discontinuing again cannot help, so say why it is kept.
+                                  blockedReasons={row.deletion.mode === 'BLOCKED' && row.deletion.reasons.includes('DISCONTINUE_INSTEAD') && !row.isActive ? ['DISCONTINUED_KEPT'] : undefined}
+                                  onSaved={() => { setSuccess(true); reload(); }} />}
+                              </div>
                             </td>
                           )}
                         </tr>

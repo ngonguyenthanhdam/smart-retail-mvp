@@ -1,0 +1,92 @@
+[
+ {
+  "name": "Dashboard 30 days (all stores)",
+  "path": "/reports/dashboard",
+  "median": 10,
+  "max": 11
+ },
+ {
+  "name": "Dashboard 366 days",
+  "path": "/reports/dashboard?from=2025-12-05&to=2026-12-05",
+  "median": 15,
+  "max": 17
+ },
+ {
+  "name": "Dashboard demo history range",
+  "path": "/reports/dashboard?from=2026-06-29&to=2026-10-16",
+  "median": 13,
+  "max": 19
+ },
+ {
+  "name": "Sales history page 1",
+  "path": "/sales?pageSize=20",
+  "median": 5,
+  "max": 5
+ },
+ {
+  "name": "Sales search",
+  "path": "/sales?search=HD04",
+  "median": 5,
+  "max": 6
+ },
+ {
+  "name": "Inventory list",
+  "path": "/inventory?pageSize=50",
+  "median": 6,
+  "max": 9
+ },
+ {
+  "name": "Products list",
+  "path": "/products?pageSize=50",
+  "median": 6,
+  "max": 7
+ },
+ {
+  "name": "Store products",
+  "path": "/store-products?pageSize=50",
+  "median": 65,
+  "max": 95
+ },
+ {
+  "name": "Purchases list",
+  "path": "/purchases",
+  "median": 4,
+  "max": 5
+ },
+ {
+  "name": "Replenishment list",
+  "path": "/replenishment?locationId=d5202600-0000-4000-8000-000000000100",
+  "median": 83,
+  "max": 96
+ },
+ {
+  "name": "Alerts list",
+  "path": "/alerts?locationId=d5202600-0000-4000-8000-000000000100",
+  "median": 10,
+  "max": 13
+ },
+ {
+  "name": "Forecast run detail",
+  "path": "/forecasts/runs/03de78b9-62bc-4d6c-98da-9fc44f8ca585",
+  "median": 6,
+  "max": 8
+ },
+ {
+  "name": "Shop products (public)",
+  "path": "/shop/products?storeId=d5202600-0000-4000-8000-000000000100",
+  "median": 7,
+  "max": 24
+ },
+ {
+  "name": "Orders list",
+  "path": "/orders",
+  "median": 5,
+  "max": 5
+ },
+ {
+  "name": "ZaloPay ledger",
+  "path": "/payments/zalopay/history",
+  "median": 3,
+  "max": 4
+ }
+]

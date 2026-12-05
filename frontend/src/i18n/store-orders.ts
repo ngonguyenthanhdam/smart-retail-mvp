@@ -13,6 +13,8 @@ const vi = {
   submit: 'Xác nhận', cancel: 'Đóng', refundHint: 'Đơn đã thanh toán ví: hủy sẽ trả hàng về kho và chuyển sang "Cần hoàn tiền". Không tự đánh dấu đã hoàn.',
   cancelRequest: 'Khách yêu cầu hủy', collectedBy: 'Thu tiền bởi', handedBy: 'Bàn giao bởi', cancelledBy: 'Hủy bởi',
   adminNote: 'Quản trị viên chỉ xem, hủy hoặc ghi chú; nhân viên cửa hàng xác nhận, giao và thu tiền.',
+  statusLabels: { order: 'Đơn hàng', fulfillment: 'Giao nhận', payment: 'Thanh toán' },
+  actionsTitle: 'Thao tác',
 };
 type Copy = typeof vi;
 const en: Copy = {
@@ -28,6 +30,8 @@ const en: Copy = {
   submit: 'Confirm', cancel: 'Close', refundHint: 'Wallet-paid order: cancelling returns the items to stock and marks it "Refund required". It is never marked refunded automatically.',
   cancelRequest: 'Customer asked to cancel', collectedBy: 'Cash collected by', handedBy: 'Handed over by', cancelledBy: 'Cancelled by',
   adminNote: 'Administrators view, cancel or annotate; store staff confirm, deliver and collect cash.',
+  statusLabels: { order: 'Order', fulfillment: 'Fulfilment', payment: 'Payment' },
+  actionsTitle: 'Actions',
 };
 export function useStoreOrdersCopy() {
   const { locale } = useLocale();

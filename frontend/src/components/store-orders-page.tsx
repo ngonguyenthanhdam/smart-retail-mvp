@@ -1,21 +1,50 @@
 'use client';
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { useAuth } from '@/components/auth-provider';
-import { OrderBadges, OrderItems, Timeline, formatTime } from '@/components/customer-orders';
+import { OrderItems, Timeline, formatTime } from '@/components/customer-orders';
 import { useShopCopy } from '@/i18n/shop';
 import { useStoreOrdersCopy } from '@/i18n/store-orders';
 import { ApiRequestError } from '@/lib/api';
 import { formatVND } from '@/lib/format';
-import { shopApi, type OrderDetail, type OrderSummary } from '@/lib/shop';
+import { orderLabels, shopApi, type OrderDetail, type OrderSummary } from '@/lib/shop';
 
 const VIEWS = ['open', 'attention', 'closed', 'all'] as const;
 const REASON_ACTIONS = ['CANCEL', 'NOTE', 'DELIVERY_FAILED'];
+type StatusOrder = Pick<OrderDetail, 'status' | 'fulfillmentMethod' | 'fulfillmentStatus' | 'paymentMethod' | 'paymentStatus'>;
+const tone = (value: string, done: string[], problem: string[]) =>
+  done.includes(value) ? 'is-active' : problem.includes(value) ? 'is-danger' : 'is-warning';
+
+/**
+ * Back-office status: order, fulfilment and payment are labelled separately so "paid" is never
+ * read as "delivered". Same values and transitions as the customer badges; presentation only.
+ */
+function StoreOrderStatus({ order }: { order: StatusOrder }) {
+  const s = useStoreOrdersCopy();
+  const { t } = useShopCopy();
+  const { fulfillment, payment } = orderLabels(order);
+  const items = [
+    { key: 'order', label: s.statusLabels.order, text: t.status[order.status] ?? order.status,
+      className: tone(order.status, ['COMPLETED'], ['CANCELLED']) },
+    ...(order.status !== 'CANCELLED' ? [{ key: 'fulfillment', label: s.statusLabels.fulfillment, text: t.fulfillment[fulfillment] ?? fulfillment,
+      className: tone(fulfillment, ['HANDED_OVER_PICKUP', 'HANDED_OVER_DELIVERY'], ['DELIVERY_FAILED']) }] : []),
+    { key: 'payment', label: s.statusLabels.payment, text: t.payment[payment] ?? payment,
+      className: tone(payment, ['PAID_CASH', 'PAID_DONE', 'PAID'], ['REFUND_REQUIRED', 'REVIEW_REQUIRED']) },
+  ];
+  return (
+    <span className="order-status-group">
+      {items.map((item) => (
+        <span key={item.key} className="order-status-item">
+          <small>{item.label}</small>
+          <span className={`record-status ${item.className}`}>{item.text}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
 
 export function StoreOrdersPage() {
   const s = useStoreOrdersCopy();
   const { t, locale } = useShopCopy();
-  const { user } = useAuth();
   const [view, setView] = useState<(typeof VIEWS)[number]>('open');
   const [orders, setOrders] = useState<OrderSummary[] | null>(null);
   const [selected, setSelected] = useState<OrderDetail | null>(null);
@@ -50,11 +79,11 @@ export function StoreOrdersPage() {
     } finally { setBusy(false); }
   }
   return (
-    <div className="store-orders">
-      <header className="store-orders-head">
-        <div><h1>{s.title}</h1><p className="shop-muted">{s.hint}</p>{user?.role === 'ADMIN' && <p className="shop-muted">{s.adminNote}</p>}</div>
-        <button className="secondary-button" onClick={() => void list()}><RefreshCw size={15} aria-hidden="true" /> {s.refresh}</button>
-      </header>
+    <div className="page-content store-orders">
+      <div className="page-heading">
+        <div><h1>{s.title}</h1></div>
+        <button type="button" className="secondary-button" onClick={() => void list()}><RefreshCw size={16} aria-hidden="true" /> {s.refresh}</button>
+      </div>
       <div className="store-orders-tabs" role="tablist">
         {VIEWS.map((v) => <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'is-active' : ''} onClick={() => { if (v !== view) setOrders(null); setView(v); }}>{s.views[v]}</button>)}
       </div>
@@ -62,20 +91,28 @@ export function StoreOrdersPage() {
         <ul className="order-list">
           {orders === null ? <li role="status">{t.loading}</li> : !orders.length ? <li>{s.empty}</li> : orders.map((o) => (
             <li key={o.id}>
-              <button className={`order-row${selected?.id === o.id ? ' is-active' : ''}`} onClick={() => void open(o.id)}>
-                <span><strong>{o.orderNumber}</strong><span className="shop-muted">{o.customerName} · {o.store.name} · {formatTime(o.createdAt, locale)}</span>
-                  {o.cancelRequested && o.status === 'OPEN' && <span className="field-error">{s.cancelRequest}</span>}</span>
-                <OrderBadges order={o} t={t} />
-                <strong>{formatVND(o.totalAmount)}</strong>
+              <button type="button" className={`order-row${selected?.id === o.id ? ' is-active' : ''}`}
+                aria-pressed={selected?.id === o.id} onClick={() => void open(o.id)}>
+                <span className="order-row-main">
+                  <strong className="operation-number">{o.orderNumber}</strong>
+                  <span className="order-row-meta">{o.customerName} · {o.store.name}</span>
+                  <span className="order-row-meta">{formatTime(o.createdAt, locale)} · {o.fulfillmentMethod === 'PICKUP' ? t.pickup : t.delivery} · {o.paymentMethod === 'CASH' ? t.cash : t.zalopay}</span>
+                  {o.cancelRequested && o.status === 'OPEN' && <span className="field-error">{s.cancelRequest}</span>}
+                </span>
+                <StoreOrderStatus order={o} />
+                <strong className="order-row-total">{formatVND(o.totalAmount)}</strong>
               </button>
             </li>
           ))}
         </ul>
-        <section className="store-order-detail" aria-live="polite">
+        <section className="store-order-detail admin-card" aria-live="polite">
           {!selected ? <p className="shop-muted">{s.select}</p> : (
             <>
-              <h2>{selected.orderNumber}</h2>
-              <OrderBadges order={selected} t={t} />
+              <div className="store-order-title">
+                <h2 className="operation-number">{selected.orderNumber}</h2>
+                <strong className="order-row-total">{formatVND(selected.totalAmount)}</strong>
+              </div>
+              <StoreOrderStatus order={selected} />
               <p>{s.customer}: {selected.customer?.fullName} · {selected.fulfillmentMethod === 'PICKUP' ? t.pickup : t.delivery} · {selected.paymentMethod === 'CASH' ? t.cash : t.zalopay}</p>
               {selected.contact && <p>{selected.contact.name} · {selected.contact.phone} · {selected.contact.address}</p>}
               {selected.note && <p className="shop-muted">{selected.note}</p>}
@@ -86,7 +123,7 @@ export function StoreOrdersPage() {
               {selected.cashCollectedBy && <p className="shop-muted">{s.collectedBy}: {selected.cashCollectedBy}</p>}
               {selected.handedOverBy && <p className="shop-muted">{s.handedBy}: {selected.handedOverBy}</p>}
               {selected.cancelledBy && <p className="shop-muted">{s.cancelledBy}: {selected.cancelledBy} · {selected.cancelReason}</p>}
-              <div className="shop-actions">
+              <div className="shop-actions store-order-actions" role="group" aria-label={s.actionsTitle}>
                 {selected.actions.map((a) => (
                   <button key={a} className={a === 'CANCEL' ? 'danger-button' : a === 'NOTE' ? 'secondary-button' : 'primary-button'}
                     disabled={busy} onClick={() => { setPending(a); setError(''); setReason(''); setCash(''); }}>{s.actions[a] ?? a}</button>

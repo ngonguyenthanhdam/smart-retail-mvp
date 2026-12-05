@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShopCopy, type ShopCopy } from '@/i18n/shop';
+import { usePromotionsCopy } from '@/i18n/promotions';
 import { ApiRequestError } from '@/lib/api';
 import { formatQuantity, formatVND } from '@/lib/format';
 import { newRequestId, orderLabels, shopApi, type OrderDetail, type OrderSummary } from '@/lib/shop';
@@ -76,12 +77,13 @@ export function Timeline({ order, t, locale }: { order: OrderDetail; t: ShopCopy
 }
 
 export function OrderItems({ order, t }: { order: OrderDetail; t: ShopCopy }) {
+  const { p: promo } = usePromotionsCopy();
   return (
     <section className="shop-summary" aria-label={t.items}>
       <ul>
         {order.items.map((i) => (
           <li key={i.productId}>
-            <span>{i.productName} × {formatQuantity(i.quantity)} {i.unitName ?? ''} <span className="shop-muted">@ {formatVND(i.unitPrice)}</span></span>
+            <span>{i.productName} × {formatQuantity(i.quantity)} {i.unitName ?? ''} <span className="shop-muted">@ {formatVND(i.unitPrice)}{i.promotionFlag ? ` · ${promo.promoTag}` : ''}</span></span>
             <span>{formatVND(i.lineTotal)}</span>
           </li>
         ))}

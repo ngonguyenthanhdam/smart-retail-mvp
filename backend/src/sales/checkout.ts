@@ -5,6 +5,7 @@ import type { AuthenticatedUser } from '../auth/auth.types';
 import { activeLocation, itemArray, money, writeActor } from '../common/operations';
 import { bodyObject, uuidValue } from '../common/validation';
 import { decimalValue } from '../common/decimal';
+import { effectivePrices } from '../promotions/effective-price';
 
 export type SaleQuote = {
   lines: {
@@ -12,6 +13,10 @@ export type SaleQuote = {
     quantity: string;
     unitPrice: string;
     lineTotal: string;
+    /** Regular store price when a promotion lowered unitPrice (display only, never charged). */
+    regularPrice?: string;
+    /** unitPrice came from a store promotion in effect when the price was locked. */
+    promotionFlag?: boolean;
     product: { id: string; name: string; trackExpiry: boolean | null };
   }[];
   subtotal: string;
@@ -95,6 +100,8 @@ export async function priceCheckout(
   { requestedItems, expectedTotal, discountAmount }: Pick<Checkout, 'requestedItems' | 'expectedTotal' | 'discountAmount'>,
 ): Promise<SaleQuote> {
   const lines = [];
+  // One effective-price rule (regular price or a lower promotion in effect at this store).
+  const prices = await effectivePrices(tx, locationId, requestedItems.map((i) => i.productId));
   for (const item of requestedItems) {
     const setting = await tx.storeProduct.findFirst({
       where: {
@@ -125,6 +132,9 @@ export async function priceCheckout(
         message: 'This product must be sold in whole units.',
       });
     }
+    const price = prices.get(item.productId);
+    const unitPrice = price && price.effective.lessThan(setting.sellingPrice) ? price.effective : setting.sellingPrice;
+    const promoted = unitPrice.lessThan(setting.sellingPrice);
     lines.push({
       productId: item.productId,
       quantity: item.quantity.toString(),
@@ -133,8 +143,9 @@ export async function priceCheckout(
         name: setting.product.name,
         trackExpiry: setting.product.trackExpiry,
       },
-      unitPrice: setting.sellingPrice.toString(),
-      lineTotal: money(setting.sellingPrice.mul(item.quantity), 'Line total').toString(),
+      unitPrice: unitPrice.toString(),
+      lineTotal: money(unitPrice.mul(item.quantity), 'Line total').toString(),
+      ...(promoted ? { regularPrice: setting.sellingPrice.toString(), promotionFlag: true } : {}),
     });
   }
   const subtotal = money(

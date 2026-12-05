@@ -125,7 +125,7 @@ export function DecisionList<T extends { id: string }>({
                 <option value="">{c.allStores}</option>
                 {state.stores.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.code} · {s.name}
+                    {s.name}
                   </option>
                 ))}
               </select>

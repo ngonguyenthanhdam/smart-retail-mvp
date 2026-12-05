@@ -11,6 +11,7 @@ import { AdminDialog } from '@/components/admin-dialog';
 import { CatalogNav } from '@/components/catalog-nav';
 import { apiRequest } from '@/lib/api';
 import { saveRecord, type Unit, type Page } from '@/lib/catalog';
+import { Plus } from 'lucide-react';
 
 function UnitForm({
   record,
@@ -150,15 +151,16 @@ export function UnitsPage() {
       <div className="page-heading">
         <div>
           <h1>{c.units}</h1>
-          <p className="page-description">{c.unitsDescription}</p>
         </div>
         <button
+          type="button"
           className="primary-button"
           onClick={() => {
             setSuccess('');
             setDialog('new');
           }}
         >
+          <Plus size={17} aria-hidden="true" />
           {c.addUnit}
         </button>
       </div>
@@ -214,33 +216,36 @@ export function UnitsPage() {
         )}
         {!!data?.items.length && (
           <div className="admin-table-scroll" tabIndex={0} role="region" aria-label={c.units}>
-            <table className="admin-table">
+            <table className="admin-table units-table">
               <thead>
                 <tr>
-                  <th>{c.code}</th>
-                  <th>{c.name}</th>
-                  <th>{c.symbol}</th>
-                  <th>{a.actions}</th>
+                  <th scope="col" className="col-code">{c.code}</th>
+                  <th scope="col">{c.name}</th>
+                  <th scope="col">{c.symbol}</th>
+                  <th scope="col" className="col-actions">{a.actions}</th>
                 </tr>
               </thead>
               <tbody>
                 {data.items.map((row) => (
                   <tr key={row.id}>
-                    <td>{row.code}</td>
-                    <th scope="row">{row.name}</th>
+                    <td className="code-cell">{row.code}</td>
+                    <th scope="row"><span className="cell-title">{row.name}</span></th>
                     <td>{row.symbol ?? a.noValue}</td>
-                    <td>
-                      <button
-                        className="text-button"
-                        aria-label={a.editRecord(row.name)}
-                        onClick={() => {
-                          setSuccess('');
-                          setDialog(row);
-                        }}
-                      >
-                        {a.edit}
-                      </button>
-                      {row.deletion && <RecordAction name={row.name} path={`/units/${row.id}`} method="DELETE" deletion={row.deletion} onSaved={() => { setSuccess('deleted'); setQuery({ ...query, page: 1 }); reload(); }} />}
+                    <td className="actions-cell">
+                      <div className="admin-row-actions">
+                        <button
+                          type="button"
+                          className="text-button table-action is-edit"
+                          aria-label={a.editRecord(row.name)}
+                          onClick={() => {
+                            setSuccess('');
+                            setDialog(row);
+                          }}
+                        >
+                          {a.edit}
+                        </button>
+                        {row.deletion && <RecordAction name={row.name} path={`/units/${row.id}`} method="DELETE" deletion={row.deletion} onSaved={() => { setSuccess('deleted'); setQuery({ ...query, page: 1 }); reload(); }} />}
+                      </div>
                     </td>
                   </tr>
                 ))}

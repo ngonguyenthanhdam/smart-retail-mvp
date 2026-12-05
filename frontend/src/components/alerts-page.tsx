@@ -97,7 +97,6 @@ export function AlertsPage() {
         <div className="planning-product">
           <ProductImage name={r.product.name} imageKey={r.product.imageKey} imagePath={r.product.imagePath} />
           <div>
-            <small>{r.product.sku}</small>
             <h3>{r.product.name}</h3>
             <p>
               <Store size={13} />
@@ -171,7 +170,7 @@ export function AlertsPage() {
                 <ArrowRight size={15} />
               </Link>
             ) : (
-              <Link className="text-button" href="/forecasts">
+              <Link className="text-button table-action" href="/forecasts">
                 {p.viewForecast}
                 <ArrowRight size={15} />
               </Link>
@@ -185,9 +184,8 @@ export function AlertsPage() {
       <div className="page-heading">
         <div>
           <h1>{c.alertsTitle}</h1>
-          <p className="page-description">{c.alertsDescription}</p>
         </div>
-        <button className="primary-button" disabled={busy} onClick={evaluate}>
+        <button type="button" className="primary-button" disabled={busy} onClick={evaluate}>
           <RefreshCw size={16} />
           {busy ? p.checking : p.check}
         </button>
@@ -200,15 +198,14 @@ export function AlertsPage() {
           { key: 'resolved', label: p.resolved, icon: CheckCircle2, tone: 'green' },
         ]}
       />
-      <div className="alert-check-info">
-        <p>
-          <Clock3 size={15} />
-          {lastCheck && lastCheck.scope === state.query.locationId
-            ? `${p.latestCheck} ${formatTimestamp(lastCheck.at)}`
-            : p.notChecked}
-        </p>
-        <small>{p.sorted}</small>
-      </div>
+      {lastCheck && lastCheck.scope === state.query.locationId && (
+        <div className="alert-check-info">
+          <p>
+            <Clock3 size={15} aria-hidden="true" />
+            {`${p.latestCheck} ${formatTimestamp(lastCheck.at)}`}
+          </p>
+        </div>
+      )}
       {success && (
         <p className="form-success" role="status">
           {<Feedback text={success} />}
