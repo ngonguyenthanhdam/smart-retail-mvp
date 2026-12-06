@@ -328,7 +328,7 @@ export class BusinessTools {
     const attention = await this.db.customerOrder.groupBy({
       by: ['locationId'], _count: { _all: true },
       where: { ...(sessionScope ? { locationId: sessionScope } : {}), OR: [
-        { paymentStatus: { in: ['REVIEW_REQUIRED', 'REFUND_REQUIRED'] } }, { status: 'OPEN', cancelRequestedAt: { not: null } },
+        { paymentStatus: { in: ['REVIEW_REQUIRED', 'REFUND_REQUIRED', 'REFUND_FAILED'] } }, { status: 'OPEN', cancelRequestedAt: { not: null } },
       ] },
     });
     const stores = new Map((await this.db.location.findMany({

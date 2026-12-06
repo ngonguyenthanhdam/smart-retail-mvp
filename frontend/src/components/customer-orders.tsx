@@ -54,7 +54,9 @@ export function MyOrdersPage() {
 
 export function nextStepKey(order: OrderDetail) {
   if (order.status === 'COMPLETED') return 'DONE';
-  if (order.paymentStatus === 'REFUND_REQUIRED') return 'REFUND';
+  if (order.paymentStatus === 'REFUND_REQUIRED' || order.paymentStatus === 'REFUND_FAILED') return 'REFUND';
+  if (order.paymentStatus === 'REFUNDING') return 'REFUNDING';
+  if (order.paymentStatus === 'REFUNDED') return 'REFUNDED';
   if (order.status === 'CANCELLED') return 'CANCELLED';
   if (order.paymentStatus === 'REVIEW_REQUIRED') return 'REVIEW';
   if (order.paymentMethod === 'ZALOPAY' && ['UNPAID', 'PENDING'].includes(order.paymentStatus)) return 'PAY';
@@ -165,6 +167,12 @@ export function CustomerOrderPage({ id }: { id: string }) {
             </div>
           )}
           {order.payment.paidAt && <p className="shop-muted">{t.paidAt}: {formatTime(order.payment.paidAt, locale)}</p>}
+          {order.refund && (
+            <p className={`order-refund-line is-${order.refund.status.toLowerCase()}`}>
+              <strong>{t.refundTitle}:</strong> {t.refundStatus[order.refund.status] ?? order.refund.status}
+              {order.refund.completedAt ? ` · ${t.refundedAt} ${formatTime(order.refund.completedAt, locale)}` : ''}
+            </p>
+          )}
         </section>
       )}
       <OrderItems order={order} t={t} />

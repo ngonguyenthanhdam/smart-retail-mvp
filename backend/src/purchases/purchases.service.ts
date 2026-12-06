@@ -78,6 +78,19 @@ const detailSelect = {
   },
 } as const;
 
+/** Soft-deleted purchase ids (raw SQL: the column is read the same way with or without a regenerated client). */
+async function hiddenPurchaseIds(db: Prisma.TransactionClient | PrismaService, locationId?: string) {
+  const rows = await db.$queryRaw<{ id: string }[]>(locationId
+    ? Prisma.sql`SELECT id FROM purchase_orders WHERE deleted_at IS NOT NULL AND location_id = ${locationId}::uuid`
+    : Prisma.sql`SELECT id FROM purchase_orders WHERE deleted_at IS NOT NULL`);
+  return rows.map((r) => r.id);
+}
+async function isHidden(db: Prisma.TransactionClient | PrismaService, id: string) {
+  const rows = await db.$queryRaw<{ hidden: boolean }[]>(
+    Prisma.sql`SELECT deleted_at IS NOT NULL AS hidden FROM purchase_orders WHERE id = ${id}::uuid`);
+  return rows[0]?.hidden === true;
+}
+
 @Injectable()
 export class PurchasesService {
   constructor(private readonly prisma: PrismaService) {}
@@ -92,6 +105,8 @@ export class PurchasesService {
     };
     return this.prisma.$transaction(
       async (tx) => {
+        const hidden = await hiddenPurchaseIds(tx, locationId);
+        if (hidden.length) where.id = { notIn: hidden };
         const items = await tx.purchaseOrder.findMany({
           where,
           select: summarySelect,
@@ -111,7 +126,7 @@ export class PurchasesService {
       where: { id: uuidValue(rawId), ...(locationId ? { locationId } : {}) },
       select: detailSelect,
     });
-    if (!row) throw new NotFoundException('Purchase order not found.');
+    if (!row || (await isHidden(this.prisma, row.id))) throw new NotFoundException('Purchase order not found.');
     // What can still be changed on a received purchase, per line and its own lot.
     const adjustability = row.status === 'RECEIVED'
       ? (await this.prisma.$transaction((tx) => lineStates(tx, row.id, false))).map(presentState)
@@ -399,7 +414,12 @@ export class PurchasesService {
     }
   }
 
-  /** Hard delete an unlinked draft (no stock, no recommendation link); linked drafts are cancelled instead. */
+  /**
+   * Delete a purchase from the purchase screens. A draft must be cancelled first.
+   * - Cancelled draft that never touched stock and has no recommendation/import link: hard delete.
+   * - Everything else (received, cancelled after receiving, linked drafts): soft delete. The order
+   *   is only hidden; stock, lots, adjustments, reports and recommendation history stay unchanged.
+   */
   async remove(rawId: string, user: AuthenticatedUser) {
     const id = uuidValue(rawId);
     try {
@@ -407,28 +427,35 @@ export class PurchasesService {
         const actor = await writeActor(tx, user);
         const scope = resolveLocationScope(actor);
         await lockPurchase(tx, id);
-        const current = await tx.purchaseOrder.findFirst({ where: { id, ...(scope ? { locationId: scope } : {}) }, include: { items: true } });
-        if (!current) throw new NotFoundException('Purchase order not found.');
-        if (current.status !== 'DRAFT')
-          throw new ConflictException({ code: 'PURCHASE_NOT_DRAFT', message: 'Only a draft can be deleted. Received purchases are adjusted or cancelled with a reason.' });
-        if (current.replenishmentRecommendationId)
-          throw new ConflictException({ code: 'PURCHASE_LINKED_TO_RECOMMENDATION', message: 'This draft comes from an approved recommendation. Cancel it instead so the decision keeps its history.' });
-        if (current.importJobId)
-          throw new ConflictException({ code: 'PURCHASE_HAS_PROVENANCE', message: 'This draft keeps import provenance. Cancel it instead.' });
-        await tx.purchaseOrderItem.deleteMany({ where: { purchaseOrderId: id } });
-        await tx.purchaseOrder.delete({ where: { id } });
-        await audit(tx, user.id, 'PURCHASE_DRAFT_DELETED', id, {
-          orderNumber: current.orderNumber, locationId: current.locationId,
-          items: current.items.map((i) => ({ productId: i.productId, purchaseQuantity: i.purchaseQuantity.toFixed(), unitCost: i.unitCost.toFixed() })),
+        const current = await tx.purchaseOrder.findFirst({
+          where: { id, ...(scope ? { locationId: scope } : {}) },
+          include: { items: true, _count: { select: { adjustments: true } } },
         });
-        return { deleted: true };
+        if (!current || (await isHidden(tx, id))) throw new NotFoundException('Purchase order not found.');
+        if (current.status === 'DRAFT')
+          throw new ConflictException({ code: 'PURCHASE_CANCEL_FIRST', message: 'Cancel the draft before deleting it.' });
+        const hard = current.status === 'CANCELLED' && !current.receivedAt && !current._count.adjustments
+          && !current.replenishmentRecommendationId && !current.importJobId;
+        const details = {
+          orderNumber: current.orderNumber, displayCode: current.displayCode, status: current.status,
+          locationId: current.locationId,
+          items: current.items.map((i) => ({ productId: i.productId, purchaseQuantity: i.purchaseQuantity.toFixed(), unitCost: i.unitCost.toFixed() })),
+        };
+        if (hard) {
+          await tx.purchaseOrderItem.deleteMany({ where: { purchaseOrderId: id } });
+          await tx.purchaseOrder.delete({ where: { id } });
+          await audit(tx, user.id, 'PURCHASE_DRAFT_DELETED', id, details);
+          return { deleted: true, mode: 'HARD' as const };
+        }
+        await tx.$executeRaw(Prisma.sql`UPDATE purchase_orders SET deleted_at = now(), revision = revision + 1 WHERE id = ${id}::uuid`);
+        await audit(tx, user.id, 'PURCHASE_HIDDEN', id, details);
+        return { deleted: true, mode: 'SOFT' as const };
       });
     } catch (error) {
       databaseError(error);
     }
   }
 
-  /** Adjust a received purchase by signed deltas on each line's own lot. */
   async adjust(rawId: string, input: unknown, user: AuthenticatedUser) {
     const id = uuidValue(rawId);
     const request = adjustmentInput(input, false);
@@ -469,7 +496,7 @@ export class PurchasesService {
         if (previous) return tx.purchaseOrder.findUniqueOrThrow({ where: { id }, select: detailSelect });
         await lockPurchase(tx, id);
         const order = await tx.purchaseOrder.findFirst({ where: { id, ...(scope ? { locationId: scope } : {}) } });
-        if (!order) throw new NotFoundException('Purchase order not found.');
+        if (!order || (await isHidden(tx, id))) throw new NotFoundException('Purchase order not found.');
         if (order.status !== 'RECEIVED')
           throw new ConflictException({ code: 'PURCHASE_NOT_RECEIVED', message: 'Only a received purchase can be adjusted with a reason.' });
         requireRevision(order.revision, request.expectedRevision);

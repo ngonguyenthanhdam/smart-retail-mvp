@@ -1,7 +1,7 @@
 {
   "fromSchemaSha256": "b8758f51cfa650c8d3e9432ebd2a76f879bca01dec33807a19f4d42db5a143d2",
   "beforeExpenseVoidSha256": "f3fdc8926f002a825155e5065cd767d8f369fe0e4fc4fa259e78ce7951b63707",
-  "toSchemaSha256": "b2c831ac771ca0fee23277a3be108fd8afb09e7ce6965866724d72d0a5cb4f25",
+  "toSchemaSha256": "e9dbdd42ac29bb5be12ee95c271f128d9234c68f7c9847a790e54a748f56b812",
   "additionalMigrations": [
     {
       "name": "20261115010000_replenishment_cycles",
@@ -54,6 +54,14 @@
     {
       "name": "20261206010000_store_promotions",
       "sha256": "9219e03d060d389eca264416acef0d74269628487be231e01ac6d3e8eda04612"
+    },
+    {
+      "name": "20261207010000_order_refunds",
+      "sha256": "c079f343b65c64be39fbe897eff9e7b57b9095623d4441e35fe122202c5bff80"
+    },
+    {
+      "name": "20261207020000_purchase_soft_delete",
+      "sha256": "68329ddd15dada2267957ab734422bc5e7efe33b32411884d0d69424bcde3a79"
     }
   ],
   "beforeCsvSha256": "ea335af9ed0b378f063bfe9ef898aec9baf795e6a5d8d3a428a19e9a2469454b",

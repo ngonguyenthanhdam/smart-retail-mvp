@@ -531,6 +531,26 @@
 .retail-ui .workspace-design .store-order-title h2 { margin: 0; font-size: 20px; font-weight: 700; }
 .retail-ui .workspace-design .store-order-detail h3 { margin: var(--rs-space-2) 0 0; font-size: 16px; font-weight: 700; }
 .retail-ui .workspace-design .store-order-actions { display: flex; flex-wrap: wrap; gap: var(--rs-space-2); }
+/* Customer asked to cancel: impossible to miss in the list and in the detail. */
+.retail-ui .workspace-design .store-orders .order-row.is-cancel-requested { border-color: var(--rs-danger); box-shadow: inset 4px 0 0 var(--rs-danger); }
+.retail-ui .workspace-design .store-orders .order-cancel-flag {
+  display: inline-flex; align-items: center; gap: 6px; justify-self: start; margin-top: 4px; padding: 4px 10px;
+  border-radius: 999px; background: var(--rs-danger); color: #fff; font-size: 13px; font-weight: 700; letter-spacing: 0.01em;
+}
+.retail-ui .workspace-design .order-cancel-banner {
+  display: flex; gap: var(--rs-space-3); align-items: flex-start; padding: var(--rs-space-4);
+  border: 2px solid var(--rs-danger); border-radius: var(--rs-radius-md); background: var(--rs-danger-soft); color: var(--rs-danger);
+}
+.retail-ui .workspace-design .order-cancel-banner svg { flex: 0 0 auto; margin-top: 2px; }
+.retail-ui .workspace-design .order-cancel-banner strong { display: block; font-size: 17px; font-weight: 800; letter-spacing: 0.02em; }
+.retail-ui .workspace-design .order-cancel-banner p { margin: 4px 0 0; color: var(--ds-text); font-size: 14px; }
+.retail-ui .workspace-design .order-refund-panel {
+  display: grid; gap: 2px; padding: var(--rs-space-3); border-radius: var(--rs-radius-md);
+  border: 1px solid var(--ds-border); background: var(--rs-accent-canvas);
+}
+.retail-ui .workspace-design .order-refund-panel.is-succeeded { border-color: var(--rs-green-600); }
+.retail-ui .workspace-design .order-refund-panel.is-failed { border-color: var(--rs-danger); background: var(--rs-danger-soft); }
+.retail-ui .workspace-design .order-refund-panel small { color: var(--ds-muted); overflow-wrap: anywhere; }
 @media (min-width: 1200px) {
   .retail-ui .workspace-design .store-orders-body { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
   .retail-ui .workspace-design .store-order-detail { position: sticky; top: var(--rs-space-4); }

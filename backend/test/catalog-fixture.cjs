@@ -43,6 +43,8 @@ async function catalogFixture(t) {
       ids.sale.push(...orders.flatMap((o) => (o.saleId ? [o.saleId] : [])));
       const orderPayments = await prisma.payment.findMany({ where: { customerOrderId: { in: orderIds } }, select: { saleId: true } });
       ids.sale.push(...orderPayments.flatMap((p) => (p.saleId ? [p.saleId] : [])));
+      // ZaloPay refunds of cancelled orders (raw SQL: independent of the generated client).
+      if (orderIds.length) await prisma.$executeRawUnsafe('DELETE FROM payment_refunds WHERE customer_order_id = ANY($1::uuid[])', orderIds);
       await prisma.payment.deleteMany({ where: { OR: [{ userId: { in: ids.user } }, { customerOrderId: { in: orderIds } }] } });
       await prisma.customerOrderEvent.deleteMany({ where: { orderId: { in: orderIds } } });
       await prisma.customerOrderHold.deleteMany({ where: { orderId: { in: orderIds } } });

@@ -177,6 +177,9 @@ test('Customer accounts, store orders (pickup/delivery x cash/ZaloPay), holds an
   let canCancel = true;
   t.mock.method(gateway, 'status', async (action) => action === 'cancel'
     ? { return_code: canCancel ? 1 : 2, sub_return_code: canCancel ? 0 : -403 } : reply);
+  // Refunds of cancelled orders are acknowledged but never completed in this file (order-refunds tests cover them).
+  t.mock.method(gateway, 'refund', async () => ({ return_code: 3, sub_return_code: 1, refund_id: '1' }));
+  t.mock.method(gateway, 'queryRefund', async () => ({ return_code: 3, sub_return_code: -1 }));
   const due = async (paymentId) => {
     await f.prisma.payment.update({ where: { id: paymentId }, data: { nextCheck: new Date(0) } });
     await wallet.tick();
@@ -296,7 +299,10 @@ test('Customer accounts, store orders (pickup/delivery x cash/ZaloPay), holds an
     assert.equal((await call('/orders', other)).body.items.some((o) => o.id === mine.id), false);
     assert.equal((await f.request(`/orders?locationId=${f.storeA.id}`, other)).status, 403);
     assert.equal((await f.request(`/orders/${mine.id}`, admin)).status, 200);
-    assert.equal((await act(mine.id, admin, 'CONFIRM', mine.version)).body.code, 'STORE_STAFF_REQUIRED');
+    // Rule (2026-12-06): ADMIN reads customer orders only; every store action, NOTE included, is refused.
+    assert.equal((await act(mine.id, admin, 'CONFIRM', mine.version)).body.code, 'ADMIN_READ_ONLY');
+    assert.equal((await act(mine.id, admin, 'NOTE', mine.version, { reason: 'Ghi chú' })).body.code, 'ADMIN_READ_ONLY');
+    assert.deepEqual((await call(`/orders/${mine.id}`, admin)).body.actions, []);
     assert.equal((await f.request('/sales', alice.cookie)).status, 403);
   });
 
@@ -368,7 +374,9 @@ test('Customer accounts, store orders (pickup/delivery x cash/ZaloPay), holds an
     const wOrder = async (extra = {}) => (await place(alice.cookie, p, { paymentMethod: 'ZALOPAY', ...extra })).body;
     let order = await pay(await wOrder());
     assert.equal((await call(`/orders/${order.id}/cancel`, alice.cookie, 'POST', {})).body.code, 'PAYMENT_IN_PROGRESS');
-    assert.equal((await act(order.id, staff, 'CANCEL', order.version, { reason: 'Hết hàng' })).body.code, 'PAYMENT_IN_PROGRESS');
+    // Rule (2026-12-06): only the store manager cancels an order the customer did not ask to cancel.
+    assert.equal((await act(order.id, staff, 'CANCEL', order.version, { reason: 'Hết hàng' })).body.code, 'MANAGER_REQUIRED');
+    assert.equal((await act(order.id, manager, 'CANCEL', order.version, { reason: 'Hết hàng' })).body.code, 'PAYMENT_IN_PROGRESS');
     assert.equal((await call('/payments/zalopay/register', staff)).body.active, null);
     assert.equal((await call('/sales', staff, 'POST', { locationId: f.storeA.id, discountAmount: '0', items: [{ productId: p.id, quantity: '1' }] })).status, 201);
     assert.equal((await pay(order)).payment.id, order.payment.id, 'one open wallet request per order');
@@ -385,7 +393,7 @@ test('Customer accounts, store orders (pickup/delivery x cash/ZaloPay), holds an
     await due(order.payment.id);
     order = (await call(`/orders/${order.id}`, staff)).body;
     assert.equal(order.paymentStatus, 'REVIEW_REQUIRED');
-    assert.equal((await act(order.id, staff, 'CANCEL', order.version, { reason: 'Khách hủy' })).body.code, 'PAYMENT_UNDER_REVIEW');
+    assert.equal((await act(order.id, manager, 'CANCEL', order.version, { reason: 'Khách hủy' })).body.code, 'PAYMENT_UNDER_REVIEW');
     assert.equal((await call(`/orders/${order.id}/cancel`, alice.cookie, 'POST', {})).body.code, 'PAYMENT_UNDER_REVIEW');
     assert.equal((await call('/orders?view=attention', staff)).body.items.some((o) => o.id === order.id), true);
     reply = { return_code: 1, sub_return_code: 1, amount: 40000, zp_trans_id: String(receipt++) };
@@ -397,15 +405,19 @@ test('Customer accounts, store orders (pickup/delivery x cash/ZaloPay), holds an
     assert.equal(requested.body.status, 'OPEN');
     assert.ok(requested.body.cancelRequestedAt);
     order = (await call(`/orders/${order.id}`, staff)).body;
+    // Rule (2026-12-06): after the customer's request the only store action is CONFIRM_CANCEL (staff or manager),
+    // and the verified ZaloPay payment is refunded automatically.
+    assert.deepEqual(order.actions, ['CONFIRM_CANCEL', 'NOTE']);
     const salesBefore = await salesOf(p);
-    const cancelled = await act(order.id, staff, 'CANCEL', order.version, { reason: 'Khách yêu cầu hủy' });
+    const cancelled = await act(order.id, staff, 'CONFIRM_CANCEL', order.version);
     assert.equal(cancelled.body.status, 'CANCELLED');
-    assert.equal(cancelled.body.paymentStatus, 'REFUND_REQUIRED');
+    assert.equal(cancelled.body.paymentStatus, 'REFUNDING');
+    assert.equal(cancelled.body.cancelReason, 'CUSTOMER: Mua nhầm');
     assert.equal(await holds(order.id), 0);
     assert.equal(await salesOf(p), salesBefore);
-    const refundEvent = await f.prisma.customerOrderEvent.findFirstOrThrow({ where: { orderId: order.id, action: 'CANCELLED_REFUND_REQUIRED' } });
+    const refundEvent = await f.prisma.customerOrderEvent.findFirstOrThrow({ where: { orderId: order.id, action: 'CANCEL_CONFIRMED' } });
     assert.match(refundEvent.detail.reference, /^••••\d{4}$/);
-    assert.equal((await f.prisma.payment.findUniqueOrThrow({ where: { id: order.payment.id } })).status, 'PAID', 'receipt kept, never marked refunded');
+    assert.equal((await f.prisma.payment.findUniqueOrThrow({ where: { id: order.payment.id } })).status, 'PAID', 'the receipt itself is kept');
     assert.equal((await act(order.id, staff, 'NOTE', cancelled.body.version, { reason: 'Đã liên hệ khách để hoàn tiền' })).status, 200);
     // A QR whose local window passed still wins if the provider later reports success.
     order = await pay(await wOrder(delivery));

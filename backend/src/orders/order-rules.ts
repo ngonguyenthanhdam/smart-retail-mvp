@@ -7,7 +7,7 @@ import { bodyObject, choiceValue, optionalText, requiredText, uuidValue } from '
 
 export const FULFILLMENT_METHODS = ['PICKUP', 'DELIVERY'] as const;
 export const ORDER_PAYMENT_METHODS = ['CASH', 'ZALOPAY'] as const;
-export const STAFF_ACTIONS = ['CONFIRM', 'READY', 'DISPATCH', 'DELIVERY_FAILED', 'HANDOVER', 'CANCEL', 'NOTE'] as const;
+export const STAFF_ACTIONS = ['CONFIRM', 'READY', 'DISPATCH', 'DELIVERY_FAILED', 'HANDOVER', 'CANCEL', 'CONFIRM_CANCEL', 'RETRY_REFUND', 'NOTE'] as const;
 export type StaffAction = (typeof STAFF_ACTIONS)[number];
 
 /** Unpaid cash orders wait a day for the store to confirm; an unpaid wallet order waits 20 minutes. */

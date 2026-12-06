@@ -159,22 +159,12 @@ export function AlertsPage() {
             <PackageSearch size={16} />
             {p.viewLots}
           </button>
-          {!resolved &&
-            !expiry &&
-            (!overstock && !fallback ? (
-              <Link
-                className="primary-button"
-                href={`/replenishment?${new URLSearchParams({ locationId: r.locationId, search: r.product.sku })}`}
-              >
-                {p.viewRecommendations}
-                <ArrowRight size={15} />
-              </Link>
-            ) : (
-              <Link className="text-button table-action" href="/forecasts">
-                {p.viewForecast}
-                <ArrowRight size={15} />
-              </Link>
-            ))}
+          {!resolved && !expiry && (overstock || fallback) && (
+            <Link className="text-button table-action" href="/forecasts">
+              {p.viewForecast}
+              <ArrowRight size={15} />
+            </Link>
+          )}
         </div>
       </article>
     );

@@ -161,8 +161,11 @@ export class PaymentLedger {
       const row = await tx.payment.findUniqueOrThrow({ where: { id, provider } });
       if (row.amount !== amount || (row.paidAt && row.transId !== transId))
         throw new ConflictException('Payment receipt does not match.');
+      // Counter sales stay REVIEW_REQUIRED until their invoice exists (step 2). An online order creates
+      // no invoice here, so its verified payment is PAID at once: the order timeline must not show a
+      // "needs review" step for a normal payment.
       if (!row.paidAt) await tx.payment.update({ where: { id }, data: {
-        transId, paidAt: new Date(), status: 'REVIEW_REQUIRED', qrData: null,
+        transId, paidAt: new Date(), status: row.customerOrderId ? 'PAID' : 'REVIEW_REQUIRED', qrData: null,
       } });
       if (row.customerOrderId) await syncOrderPayment(tx, row.customerOrderId, null);
     });

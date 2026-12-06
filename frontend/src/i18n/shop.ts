@@ -28,7 +28,8 @@ const vi = {
   openWallet: 'Mở trang thanh toán', cancelPayment: 'Hủy mã QR', cancelOrder: 'Hủy đơn', requestCancel: 'Yêu cầu hủy đơn',
   cancelReason: 'Lý do (không bắt buộc)', confirmCancel: 'Xác nhận hủy', receipt: 'Hóa đơn', holdUntil: 'Giữ hàng đến',
   expiresAt: 'Mã QR hết hạn lúc', reference: 'Mã tham chiếu', transaction: 'Mã giao dịch', paidAt: 'Thanh toán lúc',
-  cancelRequested: 'Đã gửi yêu cầu hủy. Cửa hàng sẽ liên hệ để hoàn tiền.', back: 'Về danh sách đơn',
+  cancelRequested: 'Đã gửi yêu cầu hủy. Khi cửa hàng xác nhận, tiền sẽ được hoàn về ví ZaloPay của bạn.', back: 'Về danh sách đơn',
+  refundTitle: 'Hoàn tiền', refundedAt: 'Hoàn tiền lúc',
   status: { OPEN: 'Đang xử lý', COMPLETED: 'Hoàn tất', CANCELLED: 'Đã hủy' } as Record<string, string>,
   fulfillment: {
     PLACED: 'Chờ xác nhận', CONFIRMED: 'Đã xác nhận · đang chuẩn bị', READY: 'Sẵn sàng nhận', OUT_FOR_DELIVERY: 'Đang giao',
@@ -37,8 +38,11 @@ const vi = {
   payment: {
     UNPAID_CASH: 'Chờ thu tiền mặt', PAID_CASH: 'Đã thu tiền mặt', UNPAID: 'Chưa thanh toán', PENDING: 'Đang chờ thanh toán ví',
     PAID: 'Đã thanh toán ví · chờ nhận hàng', PAID_DONE: 'Đã thanh toán', REVIEW_REQUIRED: 'Đang đối soát thanh toán',
-    REFUND_REQUIRED: 'Cần hoàn tiền',
+    REFUND_REQUIRED: 'Cần hoàn tiền', REFUNDING: 'Đang hoàn tiền về ví ZaloPay', REFUNDED: 'Đã hoàn tiền về ví ZaloPay',
+    REFUND_FAILED: 'Hoàn tiền chưa thành công',
   } as Record<string, string>,
+  refundStatus: { PENDING: 'Đang gửi yêu cầu hoàn tiền', PROCESSING: 'ZaloPay đang xử lý hoàn tiền', SUCCEEDED: 'Đã hoàn tiền về ví ZaloPay Sandbox',
+    FAILED: 'Hoàn tiền chưa thành công · cửa hàng đang xử lý' } as Record<string, string>,
   walletStatus: { CREATING: 'Đang tạo', VERIFYING: 'Đang xác minh', PENDING: 'Chờ quét mã', PAID: 'Đã thanh toán',
     FAILED: 'Thất bại', EXPIRED: 'Hết hạn', CANCELLED: 'Đã hủy', REVIEW_REQUIRED: 'Cần đối soát' } as Record<string, string>,
   next: {
@@ -47,6 +51,7 @@ const vi = {
     OUT_FOR_DELIVERY: 'Nhân viên đang giao hàng đến bạn.', DELIVERY_FAILED: 'Cửa hàng sẽ liên hệ để giao lại.',
     DONE: 'Đơn đã hoàn tất.', CANCELLED: 'Đơn đã hủy, hàng giữ đã được trả lại cửa hàng.',
     REVIEW: 'Cửa hàng đang đối soát khoản thanh toán; đơn chưa thể hủy nhanh.', REFUND: 'Đơn đã hủy sau khi thanh toán; cửa hàng đang xử lý hoàn tiền.',
+    REFUNDING: 'Đơn đã hủy; tiền đang được hoàn về ví ZaloPay của bạn.', REFUNDED: 'Đơn đã hủy và tiền đã được hoàn về ví ZaloPay của bạn.',
   },
   events: {
     PLACED: 'Đặt đơn', CONFIRM: 'Cửa hàng xác nhận', READY: 'Sẵn sàng nhận', DISPATCH: 'Bắt đầu giao', DELIVERY_FAILED: 'Giao chưa thành công',
@@ -54,12 +59,17 @@ const vi = {
     CANCELLED_REFUND_REQUIRED: 'Hủy · cần hoàn tiền', NOTE: 'Ghi chú nội bộ', PAYMENT_PENDING: 'Tạo mã thanh toán ví',
     PAYMENT_PAID: 'Thanh toán ví đã xác minh', PAYMENT_UNPAID: 'Mã thanh toán kết thúc, chưa thu tiền',
     PAYMENT_REVIEW_REQUIRED: 'Thanh toán cần đối soát', LATE_PAYMENT_REFUND_REQUIRED: 'Tiền đến sau khi hủy · cần hoàn tiền',
+    CANCEL_CONFIRMED: 'Cửa hàng xác nhận hủy', PAYMENT_REFUNDING: 'Đang hoàn tiền về ví ZaloPay', PAYMENT_REFUNDED: 'Đã hoàn tiền về ví ZaloPay',
+    PAYMENT_REFUND_FAILED: 'Hoàn tiền chưa thành công', REFUND_RETRY: 'Gửi lại yêu cầu hoàn tiền',
   } as Record<string, string>,
   errors: {
     PAYMENT_IN_PROGRESS: 'Đang có mã thanh toán mở. Hủy mã QR hoặc chờ kết thúc trước.',
     PAYMENT_UNDER_REVIEW: 'Thanh toán đang được đối soát, chưa thể hủy.', ORDER_IN_DELIVERY: 'Đơn đang được giao, hãy liên hệ cửa hàng.',
     HOLD_EXPIRED: 'Thời gian giữ hàng đã hết. Vui lòng đặt lại.', ORDER_NOT_PAYABLE: 'Đơn này hiện không thể thanh toán.',
     VERSION_CONFLICT: 'Đơn vừa thay đổi. Đã tải lại thông tin mới nhất.', WALLET_DISABLED: 'Ví ZaloPay Sandbox đang tắt trên máy chủ này.',
+    CANCEL_REQUESTED: 'Khách đã yêu cầu hủy đơn này. Chỉ có thể xác nhận hủy và hoàn tiền.', NO_CANCEL_REQUEST: 'Khách chưa yêu cầu hủy đơn này.',
+    MANAGER_REQUIRED: 'Chỉ quản lý cửa hàng được thực hiện thao tác này.', ADMIN_READ_ONLY: 'Quản trị viên chỉ được xem đơn khách hàng.',
+    REFUND_NOT_RETRYABLE: 'Đơn này không có khoản hoàn tiền cần gửi lại.',
   } as Record<string, string>,
   // registration
   registerTitle: 'Tạo tài khoản khách hàng', registerHint: 'Dùng email và mật khẩu để đăng nhập, đặt hàng và theo dõi đơn.',
@@ -126,7 +136,8 @@ const en: Copy = {
   openWallet: 'Open payment page', cancelPayment: 'Cancel QR', cancelOrder: 'Cancel order', requestCancel: 'Request cancellation',
   cancelReason: 'Reason (optional)', confirmCancel: 'Confirm cancellation', receipt: 'Receipt', holdUntil: 'Items held until',
   expiresAt: 'QR expires at', reference: 'Reference', transaction: 'Transaction', paidAt: 'Paid at',
-  cancelRequested: 'Cancellation requested. The store will contact you about the refund.', back: 'Back to orders',
+  cancelRequested: 'Cancellation requested. Once the store confirms, the money is refunded to your ZaloPay wallet.', back: 'Back to orders',
+  refundTitle: 'Refund', refundedAt: 'Refunded at',
   status: { OPEN: 'In progress', COMPLETED: 'Completed', CANCELLED: 'Cancelled' },
   fulfillment: {
     PLACED: 'Awaiting confirmation', CONFIRMED: 'Confirmed · preparing', READY: 'Ready for pickup', OUT_FOR_DELIVERY: 'Out for delivery',
@@ -135,7 +146,10 @@ const en: Copy = {
   payment: {
     UNPAID_CASH: 'Cash due at handover', PAID_CASH: 'Cash collected', UNPAID: 'Not paid', PENDING: 'Wallet payment pending',
     PAID: 'Paid by wallet · awaiting handover', PAID_DONE: 'Paid', REVIEW_REQUIRED: 'Payment under review', REFUND_REQUIRED: 'Refund required',
+    REFUNDING: 'Refunding to ZaloPay wallet', REFUNDED: 'Refunded to ZaloPay wallet', REFUND_FAILED: 'Refund not completed',
   },
+  refundStatus: { PENDING: 'Sending the refund request', PROCESSING: 'ZaloPay is processing the refund', SUCCEEDED: 'Refunded to the ZaloPay Sandbox wallet',
+    FAILED: 'Refund not completed · the store is handling it' },
   walletStatus: { CREATING: 'Creating', VERIFYING: 'Verifying', PENDING: 'Waiting for scan', PAID: 'Paid',
     FAILED: 'Failed', EXPIRED: 'Expired', CANCELLED: 'Cancelled', REVIEW_REQUIRED: 'Needs review' },
   next: {
@@ -144,6 +158,7 @@ const en: Copy = {
     OUT_FOR_DELIVERY: 'Your order is on its way.', DELIVERY_FAILED: 'The store will contact you to deliver again.',
     DONE: 'The order is complete.', CANCELLED: 'The order was cancelled and held items were returned to the store.',
     REVIEW: 'The store is reconciling the payment; the order cannot be cancelled instantly.', REFUND: 'Cancelled after payment; the store is handling the refund.',
+    REFUNDING: 'Cancelled; the money is being refunded to your ZaloPay wallet.', REFUNDED: 'Cancelled and refunded to your ZaloPay wallet.',
   },
   events: {
     PLACED: 'Order placed', CONFIRM: 'Confirmed by store', READY: 'Ready for pickup', DISPATCH: 'Out for delivery', DELIVERY_FAILED: 'Delivery failed',
@@ -151,12 +166,17 @@ const en: Copy = {
     CANCELLED_REFUND_REQUIRED: 'Cancelled · refund required', NOTE: 'Internal note', PAYMENT_PENDING: 'Wallet QR created',
     PAYMENT_PAID: 'Wallet payment verified', PAYMENT_UNPAID: 'Wallet request ended unpaid',
     PAYMENT_REVIEW_REQUIRED: 'Payment needs review', LATE_PAYMENT_REFUND_REQUIRED: 'Money arrived after cancellation · refund required',
+    CANCEL_CONFIRMED: 'Cancellation confirmed by store', PAYMENT_REFUNDING: 'Refunding to ZaloPay wallet', PAYMENT_REFUNDED: 'Refunded to ZaloPay wallet',
+    PAYMENT_REFUND_FAILED: 'Refund not completed', REFUND_RETRY: 'Refund sent again',
   },
   errors: {
     PAYMENT_IN_PROGRESS: 'A wallet payment is open. Cancel the QR or wait for it to end first.',
     PAYMENT_UNDER_REVIEW: 'The payment is under review; the order cannot be cancelled yet.', ORDER_IN_DELIVERY: 'The order is out for delivery; contact the store.',
     HOLD_EXPIRED: 'The hold time ended. Please order again.', ORDER_NOT_PAYABLE: 'This order cannot be paid now.',
     VERSION_CONFLICT: 'The order just changed. The latest details were reloaded.', WALLET_DISABLED: 'ZaloPay Sandbox is disabled on this server.',
+    CANCEL_REQUESTED: 'The customer asked to cancel this order. Only confirming the cancellation and refund is possible.', NO_CANCEL_REQUEST: 'The customer has not asked to cancel this order.',
+    MANAGER_REQUIRED: 'Only the store manager can do this.', ADMIN_READ_ONLY: 'Administrators can only view customer orders.',
+    REFUND_NOT_RETRYABLE: 'This order has no refund to send again.',
   },
   registerTitle: 'Create a customer account', registerHint: 'Use your email to sign in, order and follow your orders.',
   fullName: 'Full name', email: 'Email', password: 'Password', passwordHint: 'At least 8 characters.',

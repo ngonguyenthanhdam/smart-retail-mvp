@@ -1,6 +1,7 @@
 'use client';
-import { RefreshCw } from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useAuth } from '@/components/auth-provider';
 import { OrderItems, Timeline, formatTime } from '@/components/customer-orders';
 import { useShopCopy } from '@/i18n/shop';
 import { useStoreOrdersCopy } from '@/i18n/store-orders';
@@ -10,6 +11,9 @@ import { orderLabels, shopApi, type OrderDetail, type OrderSummary } from '@/lib
 
 const VIEWS = ['open', 'attention', 'closed', 'all'] as const;
 const REASON_ACTIONS = ['CANCEL', 'NOTE', 'DELIVERY_FAILED'];
+/** Confirmations without a reason field: the customer's request (or the failed refund) is the reason. */
+const NO_REASON_ACTIONS = ['HANDOVER', 'CONFIRM_CANCEL', 'RETRY_REFUND'];
+const fill = (text: string, amount: string) => text.replace('{amount}', amount);
 type StatusOrder = Pick<OrderDetail, 'status' | 'fulfillmentMethod' | 'fulfillmentStatus' | 'paymentMethod' | 'paymentStatus'>;
 const tone = (value: string, done: string[], problem: string[]) =>
   done.includes(value) ? 'is-active' : problem.includes(value) ? 'is-danger' : 'is-warning';
@@ -28,7 +32,7 @@ function StoreOrderStatus({ order }: { order: StatusOrder }) {
     ...(order.status !== 'CANCELLED' ? [{ key: 'fulfillment', label: s.statusLabels.fulfillment, text: t.fulfillment[fulfillment] ?? fulfillment,
       className: tone(fulfillment, ['HANDED_OVER_PICKUP', 'HANDED_OVER_DELIVERY'], ['DELIVERY_FAILED']) }] : []),
     { key: 'payment', label: s.statusLabels.payment, text: t.payment[payment] ?? payment,
-      className: tone(payment, ['PAID_CASH', 'PAID_DONE', 'PAID'], ['REFUND_REQUIRED', 'REVIEW_REQUIRED']) },
+      className: tone(payment, ['PAID_CASH', 'PAID_DONE', 'PAID', 'REFUNDED'], ['REFUND_REQUIRED', 'REVIEW_REQUIRED', 'REFUND_FAILED']) },
   ];
   return (
     <span className="order-status-group">
@@ -45,6 +49,7 @@ function StoreOrderStatus({ order }: { order: StatusOrder }) {
 export function StoreOrdersPage() {
   const s = useStoreOrdersCopy();
   const { t, locale } = useShopCopy();
+  const { user } = useAuth();
   const [view, setView] = useState<(typeof VIEWS)[number]>('open');
   const [orders, setOrders] = useState<OrderSummary[] | null>(null);
   const [selected, setSelected] = useState<OrderDetail | null>(null);
@@ -91,13 +96,15 @@ export function StoreOrdersPage() {
         <ul className="order-list">
           {orders === null ? <li role="status">{t.loading}</li> : !orders.length ? <li>{s.empty}</li> : orders.map((o) => (
             <li key={o.id}>
-              <button type="button" className={`order-row${selected?.id === o.id ? ' is-active' : ''}`}
+              <button type="button" className={`order-row${selected?.id === o.id ? ' is-active' : ''}${o.cancelRequested && o.status === 'OPEN' ? ' is-cancel-requested' : ''}`}
                 aria-pressed={selected?.id === o.id} onClick={() => void open(o.id)}>
                 <span className="order-row-main">
                   <strong className="operation-number">{o.orderNumber}</strong>
                   <span className="order-row-meta">{o.customerName} · {o.store.name}</span>
                   <span className="order-row-meta">{formatTime(o.createdAt, locale)} · {o.fulfillmentMethod === 'PICKUP' ? t.pickup : t.delivery} · {o.paymentMethod === 'CASH' ? t.cash : t.zalopay}</span>
-                  {o.cancelRequested && o.status === 'OPEN' && <span className="field-error">{s.cancelRequest}</span>}
+                  {o.cancelRequested && o.status === 'OPEN' && (
+                    <span className="order-cancel-flag"><AlertTriangle size={15} aria-hidden="true" /> {s.cancelRequest}</span>
+                  )}
                 </span>
                 <StoreOrderStatus order={o} />
                 <strong className="order-row-total">{formatVND(o.totalAmount)}</strong>
@@ -116,35 +123,62 @@ export function StoreOrdersPage() {
               <p>{s.customer}: {selected.customer?.fullName} · {selected.fulfillmentMethod === 'PICKUP' ? t.pickup : t.delivery} · {selected.paymentMethod === 'CASH' ? t.cash : t.zalopay}</p>
               {selected.contact && <p>{selected.contact.name} · {selected.contact.phone} · {selected.contact.address}</p>}
               {selected.note && <p className="shop-muted">{selected.note}</p>}
-              {selected.cancelRequestedAt && selected.status === 'OPEN' && <p className="shop-notice">{s.cancelRequest}: {selected.cancelRequestReason}</p>}
+              {selected.cancelRequestedAt && selected.status === 'OPEN' && (
+                <div className="order-cancel-banner" role="alert">
+                  <AlertTriangle size={22} aria-hidden="true" />
+                  <div>
+                    <strong>{s.cancelRequestTitle}</strong>
+                    <p>{s.cancelRequestReason}: {selected.cancelRequestReason || '—'} · {s.requestedAt} {formatTime(selected.cancelRequestedAt, locale)}</p>
+                    <p>{s.cancelRequestBody}</p>
+                  </div>
+                </div>
+              )}
               {selected.payment && <p className="shop-muted">ZaloPay · {t.walletStatus[selected.payment.status] ?? selected.payment.status}{selected.payment.transaction ? ` · ${t.transaction} ${selected.payment.transaction}` : ''}</p>}
+              {selected.refund && (
+                <div className={`order-refund-panel is-${selected.refund.status.toLowerCase()}`}>
+                  <strong>{s.refundTitle}: {formatVND(String(selected.refund.amount))}</strong>
+                  <span>{t.refundStatus[selected.refund.status] ?? selected.refund.status}
+                    {selected.refund.completedAt ? ` · ${s.refundedAt} ${formatTime(selected.refund.completedAt, locale)}` : ''}</span>
+                  {selected.refund.attempts > 0 && selected.refund.status !== 'SUCCEEDED' && <small>{s.refundAttempts}: {selected.refund.attempts}</small>}
+                  {selected.refund.lastError && selected.refund.status !== 'SUCCEEDED' && <small>{s.refundError}: {selected.refund.lastError}</small>}
+                </div>
+              )}
               <OrderItems order={selected} t={t} />
               {selected.receipt && <p>{t.receipt}: <strong>{selected.receipt.displayCode ?? selected.receipt.invoiceNumber}</strong></p>}
               {selected.cashCollectedBy && <p className="shop-muted">{s.collectedBy}: {selected.cashCollectedBy}</p>}
               {selected.handedOverBy && <p className="shop-muted">{s.handedBy}: {selected.handedOverBy}</p>}
               {selected.cancelledBy && <p className="shop-muted">{s.cancelledBy}: {selected.cancelledBy} · {selected.cancelReason}</p>}
+              {user?.role === 'ADMIN' && <p className="shop-muted">{s.readOnlyAdmin}</p>}
               <div className="shop-actions store-order-actions" role="group" aria-label={s.actionsTitle}>
                 {selected.actions.map((a) => (
-                  <button key={a} className={a === 'CANCEL' ? 'danger-button' : a === 'NOTE' ? 'secondary-button' : 'primary-button'}
-                    disabled={busy} onClick={() => { setPending(a); setError(''); setReason(''); setCash(''); }}>{s.actions[a] ?? a}</button>
+                  <button key={a} className={a === 'CANCEL' || a === 'CONFIRM_CANCEL' ? 'danger-button' : a === 'NOTE' ? 'secondary-button' : 'primary-button'}
+                    disabled={busy} onClick={() => { setPending(a); setError(''); setReason(''); setCash(''); }}>
+                    {a === 'CONFIRM_CANCEL' && selected.paymentMethod === 'ZALOPAY' ? s.confirmCancelRefund : s.actions[a] ?? a}
+                  </button>
                 ))}
               </div>
               {pending && (
                 <form className="shop-fields" onSubmit={submit}>
-                  <p><strong>{s.actions[pending]}</strong></p>
+                  <p><strong>{pending === 'CONFIRM_CANCEL' && selected.paymentMethod === 'ZALOPAY' ? s.confirmCancelRefund : s.actions[pending]}</strong></p>
+                  {pending === 'CONFIRM_CANCEL' && (
+                    <p className="shop-notice">{selected.paymentStatus === 'PAID' ? fill(s.confirmCancelHint, formatVND(selected.totalAmount)) : s.confirmCancelHintCash}</p>
+                  )}
+                  {pending === 'RETRY_REFUND' && <p className="shop-notice">{fill(s.retryRefundHint, formatVND(selected.totalAmount))}</p>}
                   {pending === 'HANDOVER' && selected.paymentMethod === 'CASH' && (
                     <label className="form-field"><span>{s.cashReceived} ({formatVND(selected.totalAmount)})</span>
                       <input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} required />
                       <span className="shop-muted">{s.cashHint}</span></label>
                   )}
                   {pending === 'HANDOVER' && selected.paymentMethod === 'ZALOPAY' && <p className="shop-muted">{s.walletPaid}</p>}
-                  {pending === 'CANCEL' && selected.paymentStatus === 'PAID' && <p className="shop-notice">{s.refundHint}</p>}
-                  {(REASON_ACTIONS.includes(pending) || pending !== 'HANDOVER') && (
+                  {pending === 'CANCEL' && selected.paymentStatus === 'PAID' && <p className="shop-notice">{fill(s.refundHint, formatVND(selected.totalAmount))}</p>}
+                  {(REASON_ACTIONS.includes(pending) || !NO_REASON_ACTIONS.includes(pending)) && (
                     <label className="form-field"><span>{s.reason}</span><input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} /></label>
                   )}
                   <div className="shop-actions">
                     <button type="button" className="secondary-button" onClick={() => setPending(null)}>{s.cancel}</button>
-                    <button type="submit" className="primary-button" disabled={busy}>{s.submit}</button>
+                    <button type="submit" className={pending === 'CONFIRM_CANCEL' || pending === 'CANCEL' ? 'danger-button' : 'primary-button'} disabled={busy}>
+                      {pending === 'CONFIRM_CANCEL' && selected.paymentMethod === 'ZALOPAY' ? s.confirmCancelRefund : s.submit}
+                    </button>
                   </div>
                 </form>
               )}

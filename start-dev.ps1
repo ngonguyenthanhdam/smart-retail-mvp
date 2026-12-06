@@ -273,6 +273,13 @@ try {
         exit 0
     }
     Start-ProjectPostgres
+    # New code must never run against an older schema: apply pending migrations (never resets or deletes data).
+    $migrateArguments = @((Join-Path $ProjectRoot 'scripts/migrate-database.cjs'))
+    if ($Sandbox) { $migrateArguments += '--sandbox' }
+    & node.exe @migrateArguments
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Database migration failed (see the message above). No service was started; the data was not changed.'
+    }
     . (Join-Path $ProjectRoot 'scripts/ollama-runtime.ps1')
     try {
         Start-ProjectOllama $ProjectRoot | Out-Null

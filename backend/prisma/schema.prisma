@@ -171,6 +171,7 @@ model Location {
 model User {
   customerOrders         CustomerOrder[]               @relation("OrderCustomer")
   cancelledOrders        CustomerOrder[]               @relation("OrderCanceller")
+  requestedRefunds       PaymentRefund[]               @relation("RefundRequester")
   collectedOrders        CustomerOrder[]               @relation("OrderCashCollector")
   handedOverOrders       CustomerOrder[]               @relation("OrderHandover")
   orderEvents            CustomerOrderEvent[]
@@ -351,6 +352,8 @@ model PurchaseOrder {
   items                         PurchaseOrderItem[]
   revision                      Int                          @default(0)
   cancelledAt                   DateTime?                    @map("cancelled_at") @db.Timestamptz(6)
+  /// Soft delete: hidden from the purchase screens only; stock and reports keep its data.
+  deletedAt                     DateTime?                    @map("deleted_at") @db.Timestamptz(6)
   adjustments                   PurchaseAdjustment[]
 
   @@index([locationId, orderedAt])
@@ -671,6 +674,7 @@ model Payment {
   /// Order-channel wallet payment; the order (not the payment) owns the stock hold.
   customerOrderId String? @map("customer_order_id") @db.Uuid
   customerOrder   CustomerOrder? @relation(fields: [customerOrderId], references: [id], onDelete: Restrict)
+  refund          PaymentRefund?
 
   @@unique([provider, transId])
   @@index([status, nextCheck])
@@ -733,6 +737,7 @@ model CustomerOrder {
   holds               CustomerOrderHold[]
   events              CustomerOrderEvent[]
   payments            Payment[]
+  refunds             PaymentRefund[]
 
   @@index([customerId, createdAt(sort: Desc)], map: "customer_orders_customer_idx")
   @@index([locationId, status, createdAt(sort: Desc)], map: "customer_orders_location_idx")
@@ -804,4 +809,31 @@ model StorePromotion {
 
   @@index([locationId, productId, startsAt, endsAt], map: "store_promotions_lookup_idx")
   @@map("store_promotions")
+}
+
+/// ZaloPay Sandbox refund of a cancelled online order (one full refund per verified payment).
+/// mRefundId belongs to the current attempt and is stored before the provider is called.
+model PaymentRefund {
+  id               String    @id @db.Uuid
+  paymentId        String    @unique @map("payment_id") @db.Uuid
+  customerOrderId  String    @map("customer_order_id") @db.Uuid
+  amount           Int
+  status           String    @default("PENDING") @db.VarChar(12)
+  mRefundId        String?   @unique @map("m_refund_id") @db.VarChar(64)
+  providerRefundId String?   @map("provider_refund_id") @db.VarChar(40)
+  attempts         Int       @default(0)
+  nextCheck        DateTime  @default(now()) @map("next_check") @db.Timestamptz(6)
+  lastError        String?   @map("last_error") @db.VarChar(300)
+  reason           String?   @db.VarChar(300)
+  requestedById    String?   @map("requested_by") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  completedAt      DateTime? @map("completed_at") @db.Timestamptz(6)
+  payment          Payment       @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  customerOrder    CustomerOrder @relation(fields: [customerOrderId], references: [id], onDelete: Restrict)
+  requestedBy      User?         @relation("RefundRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@index([status, nextCheck], map: "payment_refunds_due_idx")
+  @@index([customerOrderId], map: "payment_refunds_order_idx")
+  @@map("payment_refunds")
 }

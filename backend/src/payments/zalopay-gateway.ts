@@ -19,6 +19,13 @@ interface Reply {
   amount?: number;
   zp_trans_id?: string;
   order_url?: string;
+  return_message?: string;
+  refund_id?: string;
+}
+
+/** Vietnam calendar date as yymmdd (ZaloPay merchant IDs must start with the current date). */
+export function vnDate(at = new Date()) {
+  return new Date(at.getTime() + 7 * 3600_000).toISOString().slice(2, 10).replaceAll('-', '');
 }
 
 @Injectable()
@@ -44,7 +51,7 @@ export class ZaloPayGateway {
       .digest('hex');
   }
   private async post(
-    action: 'create' | 'query' | 'cancel',
+    action: 'create' | 'query' | 'cancel' | 'refund' | 'query_refund',
     body: Record<string, string>,
   ): Promise<Reply> {
     if (!this.enabled)
@@ -60,7 +67,7 @@ export class ZaloPayGateway {
     const result = JSON.parse(
       await response.text(),
       (field: string, value: unknown, context?: { source?: string }) =>
-        field === 'zp_trans_id' && typeof value === 'number' ? context?.source : value,
+        (field === 'zp_trans_id' || field === 'refund_id') && typeof value === 'number' ? context?.source : value,
     );
     if (!Number.isInteger(result?.return_code) || !Number.isInteger(result.sub_return_code))
       throw new Error('Invalid ZaloPay Sandbox response.');
@@ -87,6 +94,34 @@ export class ZaloPayGateway {
       bank_code: '',
       expire_duration_seconds: '300',
       mac: this.sign([app_id, app_trans_id, app_user, amount, app_time, embed_data, item]),
+    });
+  }
+  /**
+   * Full refund of a verified wallet payment. ZaloPay only acknowledges the request here
+   * (return_code 3 = processing); the result comes from queryRefund.
+   */
+  refund(input: { mRefundId: string; zpTransId: string; amount: number; description: string }) {
+    const app_id = this.appId,
+      amount = String(input.amount),
+      timestamp = String(Date.now());
+    return this.post('refund', {
+      app_id,
+      m_refund_id: input.mRefundId,
+      zp_trans_id: input.zpTransId,
+      amount,
+      timestamp,
+      description: input.description,
+      mac: this.sign([app_id, input.zpTransId, amount, input.description, timestamp]),
+    });
+  }
+  queryRefund(mRefundId: string) {
+    const app_id = this.appId,
+      timestamp = String(Date.now());
+    return this.post('query_refund', {
+      app_id,
+      m_refund_id: mRefundId,
+      timestamp,
+      mac: this.sign([app_id, mRefundId, timestamp]),
     });
   }
   status(action: 'cancel' | 'query', row: Payment) {

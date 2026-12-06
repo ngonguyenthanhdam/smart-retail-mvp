@@ -63,14 +63,45 @@ test('Received purchases change only by provable deltas on their own lots', asyn
     const stale = await call(`/purchases/${draft.id}`, { ...body, expectedRevision: 0 }, manager, 'PATCH');
     assert.equal(stale.status, 409);
     assert.equal(stale.body.code, 'REVISION_CONFLICT');
-    assert.equal((await call(`/purchases/${draft.id}`, undefined, manager, 'DELETE')).status, 200);
+    // A draft cannot be deleted directly: cancel it first, then the cancelled draft is hard deleted.
+    const early = await call(`/purchases/${draft.id}`, undefined, manager, 'DELETE');
+    assert.equal(early.status, 409);
+    assert.equal(early.body.code, 'PURCHASE_CANCEL_FIRST');
+    assert.equal((await call(`/purchases/${draft.id}/cancel`, {})).status, 201);
+    assert.equal(await f.prisma.inventoryLot.count({ where: { productId: p1.id } }), before);
+    assert.equal((await call(`/purchases/${draft.id}`, undefined, staff, 'DELETE')).status, 403);
+    const gone = await call(`/purchases/${draft.id}`, undefined, manager, 'DELETE');
+    assert.equal(gone.status, 200);
+    assert.equal(gone.body.mode, 'HARD');
     assert.equal(await f.prisma.purchaseOrder.count({ where: { id: draft.id } }), 0);
     assert.equal(await f.prisma.aiAuditEvent.count({ where: { action: 'PURCHASE_DRAFT_DELETED', recordId: draft.id } }), 1);
-    const kept = await purchase([[p1, 3]]);
-    assert.equal((await call(`/purchases/${kept.id}/cancel`, {})).status, 201);
-    assert.equal(await f.prisma.inventoryLot.count({ where: { productId: p1.id } }), before);
-    assert.equal((await call(`/purchases/${kept.id}`, undefined, manager, 'DELETE')).status, 409);
-    assert.equal((await call(`/purchases/${kept.id}`, undefined, staff, 'DELETE')).status, 403);
+  });
+
+  await t.test('Deleting a received or received-then-cancelled purchase only hides it', async () => {
+    const order = await receive([[p1, 4]]);
+    const lots = await f.prisma.inventoryLot.findMany({ where: { purchaseOrderItemId: order.items[0].id } });
+    assert.equal(lots.length, 1);
+    const hidden = await call(`/purchases/${order.id}`, undefined, manager, 'DELETE');
+    assert.equal(hidden.status, 200, JSON.stringify(hidden.body));
+    assert.equal(hidden.body.mode, 'SOFT');
+    // Data is kept: the order, its lines and its lot are unchanged.
+    assert.equal(await f.prisma.purchaseOrder.count({ where: { id: order.id, status: 'RECEIVED' } }), 1);
+    const after = await f.prisma.inventoryLot.findMany({ where: { purchaseOrderItemId: order.items[0].id } });
+    assert.equal(after[0].quantityOnHand.toFixed(), lots[0].quantityOnHand.toFixed());
+    assert.equal(await f.prisma.aiAuditEvent.count({ where: { action: 'PURCHASE_HIDDEN', recordId: order.id } }), 1);
+    // Hidden from the purchase screens and from further changes.
+    assert.equal((await call(`/purchases/${order.id}`, undefined, manager, 'GET')).status, 404);
+    const list = await call(`/purchases?pageSize=100`, undefined, manager, 'GET');
+    assert.ok(!list.body.items.some((p) => p.id === order.id));
+    assert.equal((await call(`/purchases/${order.id}`, undefined, manager, 'DELETE')).status, 404);
+    assert.equal((await call(`/purchases/${order.id}/cancel`, { reason: 'x', idempotencyKey: randomUUID(), expectedRevision: 1 }, manager, 'POST')).status, 404);
+
+    const reversed = await receive([[p1, 2]]);
+    const cancel = await call(`/purchases/${reversed.id}/cancel`, { reason: 'Wrong supplier', idempotencyKey: randomUUID(), expectedRevision: reversed.revision }, manager, 'POST');
+    assert.equal(cancel.status, 201, JSON.stringify(cancel.body));
+    const soft = await call(`/purchases/${reversed.id}`, undefined, manager, 'DELETE');
+    assert.equal(soft.body.mode, 'SOFT');
+    assert.equal(await f.prisma.purchaseAdjustment.count({ where: { purchaseOrderId: reversed.id } }), 1);
   });
 
   await t.test('100 -> 80 with enough free stock; 80 -> 100; COGS of earlier sales never changes', async () => {

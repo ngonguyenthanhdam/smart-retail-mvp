@@ -16,7 +16,6 @@ import { CopyValue } from './record-reference';
 import { operationTone } from '@/lib/presentation-status';
 import { formatMoney, formatQuantity } from '@/lib/format';
 import { useLossConfirmation } from './price-warning';
-import { PurchaseAdjustDialog } from './purchase-adjust-dialog';
 import { usePurchaseAdjustCopy } from '@/i18n/purchase-adjust';
 
 export function PurchasesPage() {
@@ -31,7 +30,6 @@ export function PurchasesPage() {
   const [busy, setBusy] = useState(false);
   const [success, setSuccess] = useState(false);
   const [confirm, setConfirm] = useState<'cancel' | 'receive' | 'delete' | null>(null);
-  const [adjusting, setAdjusting] = useState<'adjust' | 'cancel' | null>(null);
   const k = usePurchaseAdjustCopy();
   useEffect(() => {
     const id = new URLSearchParams(window.location.search).get('open');
@@ -135,15 +133,7 @@ export function PurchasesPage() {
           onSaved={saved}
         />
       )}
-      {detail && adjusting && (
-        <PurchaseAdjustDialog detail={detail} mode={adjusting} onClose={() => setAdjusting(null)}
-          onSaved={async (result) => {
-            setAdjusting(null);
-            setRevision(revision + 1);
-            setDetail(await apiRequest<PurchaseDetail>(`/purchases/${result.id}`).catch(() => result));
-          }} />
-      )}
-      {detail && !editing && !adjusting && (
+      {detail && !editing && (
         <AdminDialog
           titleId="purchase-detail-title"
           busy={busy}
@@ -177,7 +167,6 @@ export function PurchasesPage() {
             <p>{detail.importJobId ? importCopy.origin.historical : importCopy.origin.live}</p>
             {detail.replenishmentRecommendationId && <p>{decisionCopy.linkedDraft}</p>}
             {detail.items.some((i) => i.costPending) && <p className="form-error">{f.unknownCostHint}</p>}
-            {detail.status === 'RECEIVED' && <p className="field-hint">{k.adjustHint}</p>}
             {error && (
               <p className="form-error" role="alert">
                 {<Feedback text={error} />}
@@ -241,7 +230,7 @@ export function PurchasesPage() {
                 </li>)}
               </ul>
             </section>}
-            {confirm && <p>{confirm === 'receive' ? o.receivePrompt : confirm === 'delete' ? k.deleteHint : o.cancelPrompt}</p>}
+            {confirm && <p>{confirm === 'receive' ? o.receivePrompt : confirm === 'delete' ? (hardDelete(detail) ? k.deleteHint : k.hideHint) : o.cancelPrompt}</p>}
             <div className="admin-form-actions">
               <button
                 className="secondary-button"
@@ -256,6 +245,17 @@ export function PurchasesPage() {
               >
                 {confirm ? a.back : vi.catalog.close}
               </button>
+              {/* A draft is cancelled first; a cancelled or received purchase can then be deleted.
+                  Cancelled plain drafts are deleted for good, everything else is only hidden. */}
+              {detail.status !== 'DRAFT' && (confirm === 'delete' ? (
+                <button className="danger-button" disabled={busy} onClick={() => void transition()}>
+                  {o.confirm}
+                </button>
+              ) : !confirm && (
+                <button className="danger-button" disabled={busy} onClick={() => { setError(''); setConfirm('delete'); }}>
+                  {detail.status === 'CANCELLED' && !detail.receivedAt ? k.deleteDraft : k.deletePurchase}
+                </button>
+              ))}
               {detail.status === 'DRAFT' &&
                 (confirm ? (
                   <button
@@ -274,11 +274,6 @@ export function PurchasesPage() {
                     >
                       {o.cancelPurchase}
                     </button>
-                    {!detail.replenishmentRecommendationId && !detail.importJobId && (
-                      <button className="text-button" disabled={busy} onClick={() => setConfirm('delete')}>
-                        {k.deleteDraft}
-                      </button>
-                    )}
                     <button
                       className="secondary-button"
                       disabled={busy}
@@ -295,22 +290,18 @@ export function PurchasesPage() {
                     </button>
                   </>
                 ))}
-              {detail.status === 'RECEIVED' && !confirm && (
-                <>
-                  <button className="text-button" disabled={busy} onClick={() => { setError(''); setAdjusting('cancel'); }}>
-                    {k.cancelReceived}
-                  </button>
-                  <button className="secondary-button" disabled={busy} onClick={() => { setError(''); setAdjusting('adjust'); }}>
-                    {k.adjust}
-                  </button>
-                </>
-              )}
             </div>
           </div>
         </AdminDialog>
       )}
     </div>
   );
+}
+
+/** Same rule as the backend: a cancelled draft that never touched stock and has no linked history. */
+function hardDelete(detail: PurchaseDetail) {
+  return detail.status === 'CANCELLED' && !detail.receivedAt && !detail.adjustments?.length
+    && !detail.replenishmentRecommendationId && !detail.importJobId;
 }
 
 function usePageCopy() {

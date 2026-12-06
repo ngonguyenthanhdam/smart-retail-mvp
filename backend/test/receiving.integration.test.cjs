@@ -78,7 +78,11 @@ test('Atomic purchase receiving and source linkage', async (t) => {
     const cancel = await f.request(`/purchases/${received.id}/cancel`, manager, 'POST', {});
     assert.equal(cancel.status, 400);
     assert.equal((await cancel.json()).code, 'REASON_REQUIRED');
-    assert.equal((await f.request(`/purchases/${received.id}`, manager, 'DELETE')).status, 409);
+    // Deleting a received purchase only hides it; its lines and lots stay.
+    const hidden = await f.request(`/purchases/${received.id}`, manager, 'DELETE');
+    assert.equal(hidden.status, 200);
+    assert.equal((await hidden.json()).mode, 'SOFT');
+    assert.equal(await f.prisma.purchaseOrderItem.count({ where: { purchaseOrderId: received.id } }), received.items.length);
     await assert.rejects(
       f.prisma.purchaseOrderItem.delete({ where: { id: received.items[0].id } }),
     );

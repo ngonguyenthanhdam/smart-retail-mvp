@@ -15,6 +15,7 @@ import { operationQuery } from '../common/operations';
 import { PrismaService } from '../database/prisma.service';
 import type { SaleQuote } from '../sales/checkout';
 import { PaymentLedger } from './payment-ledger';
+import { OrderRefunds } from './order-refunds';
 import { ZaloPayGateway, orderId, paymentWindow } from './zalopay-gateway';
 
 const provider = 'ZALOPAY';
@@ -73,6 +74,7 @@ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
     private db: PrismaService,
     private ledger: PaymentLedger,
     private gateway: ZaloPayGateway,
+    private refunds: OrderRefunds,
   ) {}
   onModuleInit() {
     if (this.gateway.enabled) {
@@ -98,6 +100,8 @@ export class ZaloPayService implements OnModuleInit, OnModuleDestroy {
         take: 12,
       });
       await Promise.all(rows.map((row) => this.process(row)));
+      // Refunds of cancelled online orders share the loop (never for counter sales).
+      await this.refunds.tick();
     } catch {
       this.logger.warn('Sandbox reconciliation will retry.');
     } finally {

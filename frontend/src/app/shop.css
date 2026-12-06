@@ -58,6 +58,9 @@
 .shop-order-head h1 { margin: 0; font-size: 20px; }
 .shop-next { background: var(--rs-accent-canvas); border-radius: 8px; padding: var(--rs-space-3); margin: 0; }
 .shop-notice { background: var(--rs-warning-soft); color: var(--rs-warning); border-radius: 8px; padding: var(--rs-space-3); margin: 0; }
+.order-refund-line { margin: 0; }
+.order-refund-line.is-succeeded { color: var(--rs-green-800); }
+.order-refund-line.is-failed { color: var(--rs-danger); }
 .shop-wallet { border: 1px dashed var(--rs-line); border-radius: 10px; padding: var(--rs-space-3); }
 .shop-qr { display: flex; flex-wrap: wrap; gap: var(--rs-space-4); align-items: center; }
 .order-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; }

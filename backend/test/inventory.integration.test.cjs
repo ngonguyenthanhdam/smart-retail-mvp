@@ -183,6 +183,7 @@ test('Inventory aggregation, retired expiry, lot ordering and scope', async (t) 
         'inventory_alerts',
         'inventory_lots',
         'locations',
+        'payment_refunds',
         'payment_reservations',
         'payments',
         'products',

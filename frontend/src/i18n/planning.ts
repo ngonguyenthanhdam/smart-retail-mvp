@@ -51,7 +51,6 @@ export const planningCopy = {
   excessAction:
     'Cân nhắc giảm hoặc hoãn nhập thêm. Kiểm tra lượng bán và hạn sử dụng trước khi quyết định.',
   viewLots: 'Kiểm tra tồn theo lô',
-  viewRecommendations: 'Xem đề xuất mặt hàng',
   viewForecast: 'Xem dự báo bán hàng',
   needsAction: 'Cần xử lý',
   resolved: 'Đã hết cảnh báo',

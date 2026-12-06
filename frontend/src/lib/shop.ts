@@ -32,6 +32,9 @@ export type OrderDetail = {
   cancelledAt: string | null; cancelReason: string | null; handedOverAt: string | null;
   payment: null | { id: string; status: string; amount: number; qr: string | null; expiresAt: string; cancelRequested: boolean;
     paidAt: string | null; reference: string | null; transaction: string | null; createdAt: string };
+  /** ZaloPay Sandbox refund of a cancelled online order (lastError is shown to store staff only). */
+  refund?: null | { status: 'PENDING' | 'PROCESSING' | 'SUCCEEDED' | 'FAILED'; amount: number; attempts: number;
+    lastError: string | null; createdAt: string; completedAt: string | null };
   receipt: null | { invoiceNumber: string; displayCode?: string; soldAt: string; totalAmount: string; saleId?: string };
   timeline: { action: string; at: string; from: string | null; to: string | null; actor?: { name: string; role: string } | null; detail?: Record<string, unknown> | null }[];
   actions: string[];

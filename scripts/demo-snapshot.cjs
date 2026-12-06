@@ -38,7 +38,9 @@ const excluded = ['ai_datasets', 'ai_dataset_files', 'ai_training_jobs', 'ai_dep
   // Customer orders carry names, phone numbers and addresses: never published.
   'customer_orders', 'customer_order_items', 'customer_order_holds', 'customer_order_events',
   // Store promotions are operational decisions of a store manager (account references): not published.
-  'store_promotions'];
+  'store_promotions',
+  // ZaloPay refunds of cancelled customer orders: private like the orders they belong to.
+  'payment_refunds'];
 const userReferences = ['created_by', 'requested_by', 'decided_by', 'confirmed_by'];
 const jsonColumns = new Set(['metrics', 'daily_predictions', 'error_report']);
 const snapshotFile = path.join(root, 'datasets/demo/snapshot.json');

@@ -112,6 +112,9 @@ test('Master data CRUD, simplified products and retired expiry tracking', async 
     const deactivate = await call(`/locations/${f.storeA.id}`, { isActive: false }, admin, 'PATCH');
     assert.equal(deactivate.status, 409);
     assert.equal(deactivate.body.code, 'OPEN_PURCHASE');
+    // A draft is cancelled first; only then can it be deleted.
+    assert.equal((await call(`/purchases/${draft.body.id}`, undefined, manager, 'DELETE')).status, 409);
+    assert.equal((await call(`/purchases/${draft.body.id}/cancel`, {}, manager, 'POST')).status, 201);
     assert.equal((await call(`/purchases/${draft.body.id}`, undefined, manager, 'DELETE')).status, 200);
 
     const sold = (await create({ storeIds: [f.storeA.id] })).body;

@@ -18,6 +18,8 @@ import { PrismaService } from '../database/prisma.service';
 import { consumeStock } from '../inventory/consume-stock';
 import { businessDate } from '../inventory/expiry';
 import { ZaloPayService } from '../payments/zalopay.service';
+import { orderRefunds, retryRefunds, summarizeRefunds } from '../payments/order-refunds';
+import { syncOrderPayment } from './order-payment-state';
 import { paymentWindow, orderId as providerOrderId } from '../payments/zalopay-gateway';
 import { priceCheckout, type SaleQuote } from '../sales/checkout';
 import { SalesService } from '../sales/sales.service';
@@ -57,7 +59,11 @@ type OrderDetail = Prisma.CustomerOrderGetPayload<{ include: typeof orderInclude
  *   DISPATCH         CONFIRMED | DELIVERY_FAILED    (delivery)
  *   DELIVERY_FAILED  OUT_FOR_DELIVERY               (delivery)
  *   HANDOVER         READY | OUT_FOR_DELIVERY       (cash counted now, or wallet already PAID)
- *   CANCEL           any open step                  (blocked while a wallet payment is open or under review)
+ *   CANCEL           any open step, STORE_MANAGER only (blocked while a wallet payment is open or under review)
+ *   CONFIRM_CANCEL   after the customer asked to cancel: STAFF or STORE_MANAGER; the only step left then
+ *   RETRY_REFUND     cancelled order whose ZaloPay refund failed (or predates refunds): STORE_MANAGER
+ * A verified ZaloPay payment of a cancelled order is refunded to the wallet automatically (OrderRefunds).
+ * ADMIN reads orders only.
  */
 const NEXT: Partial<Record<StaffAction, { from: string[]; to: string; channel?: 'PICKUP' | 'DELIVERY' }>> = {
   CONFIRM: { from: ['PLACED'], to: 'CONFIRMED' },
@@ -66,7 +72,9 @@ const NEXT: Partial<Record<StaffAction, { from: string[]; to: string; channel?: 
   DELIVERY_FAILED: { from: ['OUT_FOR_DELIVERY'], to: 'DELIVERY_FAILED', channel: 'DELIVERY' },
   HANDOVER: { from: ['READY', 'OUT_FOR_DELIVERY'], to: 'HANDED_OVER' },
 };
-const STORE_ONLY: StaffAction[] = ['CONFIRM', 'READY', 'DISPATCH', 'DELIVERY_FAILED', 'HANDOVER'];
+/** Steps that move the goods on; none is allowed once the customer asked to cancel. */
+const FULFIL: StaffAction[] = ['CONFIRM', 'READY', 'DISPATCH', 'DELIVERY_FAILED', 'HANDOVER'];
+const REFUND_RETRYABLE = ['REFUND_FAILED', 'REFUND_REQUIRED'];
 
 function conflict(code: string, message: string, extra: Record<string, unknown> = {}) {
   return new ConflictException({ code, message, ...extra });
@@ -204,8 +212,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       const order = await this.lock(tx, id);
       const scope = resolveLocationScope(actor);
       if (scope && scope !== order.locationId) throw new NotFoundException('Order not found.');
-      if (STORE_ONLY.includes(action) && actor.role === 'ADMIN')
-        throw new ForbiddenException({ code: 'STORE_STAFF_REQUIRED', message: 'Store staff handle and hand over orders.' });
+      if (actor.role === 'ADMIN')
+        throw new ForbiddenException({ code: 'ADMIN_READ_ONLY', message: 'Administrators view customer orders only.' });
       if (action === 'NOTE') {
         await this.event(tx, id, user.id, 'NOTE', null, null, { note: reason });
         return;
@@ -213,12 +221,35 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       const step = NEXT[action];
       // Retried click: the same action already produced the current state -> one result, no error.
       if (expectedVersion !== order.version) {
-        const done = action === 'CANCEL' ? order.status === 'CANCELLED' : step && order.fulfillmentStatus === step.to;
+        const done = action === 'CANCEL' || action === 'CONFIRM_CANCEL' ? order.status === 'CANCELLED'
+          : action === 'RETRY_REFUND' ? !REFUND_RETRYABLE.includes(order.paymentStatus)
+          : step && order.fulfillmentStatus === step.to;
         if (done) return;
         throw conflict('VERSION_CONFLICT', 'The order changed. Reload it.', { version: order.version });
       }
+      if (action === 'RETRY_REFUND') {
+        if (actor.role !== 'STORE_MANAGER')
+          throw new ForbiddenException({ code: 'MANAGER_REQUIRED', message: 'Only the store manager can retry a refund.' });
+        if (order.status !== 'CANCELLED' || order.paymentMethod !== 'ZALOPAY' || !REFUND_RETRYABLE.includes(order.paymentStatus))
+          throw conflict('REFUND_NOT_RETRYABLE', 'This order has no failed refund.');
+        await retryRefunds(tx, id, user.id, order.cancelReason);
+        await this.event(tx, id, user.id, 'REFUND_RETRY', order.paymentStatus, 'REFUNDING', reason ? { reason } : null);
+        await syncOrderPayment(tx, id, user.id);
+        return;
+      }
       if (order.status !== 'OPEN') throw conflict('ORDER_CLOSED', 'This order is already closed.');
-      if (action === 'CANCEL') return this.staffCancel(tx, order, user.id, reason!);
+      if (order.cancelRequestedAt && FULFIL.includes(action))
+        throw conflict('CANCEL_REQUESTED', 'The customer asked to cancel this order. Confirm the cancellation instead.');
+      if (action === 'CONFIRM_CANCEL') {
+        if (!order.cancelRequestedAt) throw conflict('NO_CANCEL_REQUEST', 'The customer has not asked to cancel this order.');
+        return this.staffCancel(tx, order, user.id, reason ?? `CUSTOMER: ${order.cancelRequestReason ?? 'Customer request'}`);
+      }
+      if (action === 'CANCEL') {
+        // Staff may only carry out a cancellation the customer asked for; the manager decides otherwise.
+        if (actor.role !== 'STORE_MANAGER' && !order.cancelRequestedAt)
+          throw new ForbiddenException({ code: 'MANAGER_REQUIRED', message: 'Only the store manager can cancel a customer order.' });
+        return this.staffCancel(tx, order, user.id, reason!);
+      }
       if (!step || !step.from.includes(order.fulfillmentStatus) || (step.channel && step.channel !== order.fulfillmentMethod))
         throw conflict('INVALID_TRANSITION', 'This step is not available for the order now.', { fulfillmentStatus: order.fulfillmentStatus });
       if (action === 'CONFIRM' && order.paymentMethod === 'ZALOPAY' && order.paymentStatus !== 'PAID')
@@ -283,16 +314,17 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     if (order.paymentStatus === 'REVIEW_REQUIRED')
       throw conflict('PAYMENT_UNDER_REVIEW', 'Reconcile the wallet payment before cancelling.');
     if (order.paymentStatus === 'PAID') {
-      // Verified money: release the goods, keep the receipt, and leave a refund to be settled.
-      // ZaloPay Sandbox exposes no refund here, so the order stays REFUND_REQUIRED until handled outside.
-      await tx.customerOrderHold.deleteMany({ where: { orderId: order.id } });
+      // Verified wallet money: release the goods and refund the full amount to the customer's
+      // ZaloPay Sandbox wallet (OrderRefunds sends it in the background; no money stays with the store).
+      const released = await tx.customerOrderHold.deleteMany({ where: { orderId: order.id } });
       await tx.customerOrder.update({ where: { id: order.id }, data: {
-        status: 'CANCELLED', paymentStatus: 'REFUND_REQUIRED', cancelReason: reason, cancelledById: actorId,
+        status: 'CANCELLED', cancelReason: reason, cancelledById: actorId,
         cancelledAt: new Date(), holdExpiresAt: null, version: { increment: 1 },
       } });
       const paid = await tx.payment.findFirst({ where: { customerOrderId: order.id, status: 'PAID' }, select: { transId: true } });
-      await this.event(tx, order.id, actorId, 'CANCELLED_REFUND_REQUIRED', order.fulfillmentStatus, 'CANCELLED',
-        { reason, reference: maskReference(paid?.transId) });
+      await this.event(tx, order.id, actorId, order.cancelRequestedAt ? 'CANCEL_CONFIRMED' : 'CANCELLED', order.fulfillmentStatus, 'CANCELLED',
+        { reason, releasedLots: released.count, refund: order.totalAmount.toString(), reference: maskReference(paid?.transId) });
+      await syncOrderPayment(tx, order.id, actorId);
       return;
     }
     await this.cancelUnpaid(tx, order, actorId, reason);
@@ -343,7 +375,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
         })();
     if (view === 'open') Object.assign(where, { status: 'OPEN' });
     else if (view === 'attention') Object.assign(where, { OR: [
-      { paymentStatus: { in: ['REVIEW_REQUIRED', 'REFUND_REQUIRED'] } },
+      { paymentStatus: { in: ['REVIEW_REQUIRED', 'REFUND_REQUIRED', 'REFUND_FAILED'] } },
       { status: 'OPEN', cancelRequestedAt: { not: null } },
       { status: 'OPEN', fulfillmentStatus: 'DELIVERY_FAILED' },
     ] });
@@ -390,7 +422,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
     return !!user.locationId && user.locationId === order.locationId;
   }
 
-  private present(order: OrderDetail, user: AuthenticatedUser) {
+  private async present(order: OrderDetail, user: AuthenticatedUser) {
     const customer = user.role === 'CUSTOMER';
     const internal = !customer;
     const latest = order.payments[0] ?? null;
@@ -408,6 +440,7 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       transaction: maskReference(shown.transId),
       createdAt: shown.createdAt,
     };
+    const refund = order.paymentMethod === 'ZALOPAY' ? summarizeRefunds(await orderRefunds(this.db, order.id)) : null;
     const actions: string[] = [];
     if (customer && order.status === 'OPEN') {
       if (order.paymentMethod === 'ZALOPAY' && order.paymentStatus === 'UNPAID' &&
@@ -416,16 +449,22 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       if (['PLACED', 'CONFIRMED', 'READY'].includes(order.fulfillmentStatus) && !order.cancelRequestedAt &&
           ['UNPAID', 'PAID'].includes(order.paymentStatus)) actions.push(order.paymentStatus === 'PAID' ? 'REQUEST_CANCEL' : 'CANCEL');
     }
-    if (internal && order.status === 'OPEN' && (user.role === 'ADMIN' || user.locationId === order.locationId)) {
-      if (user.role !== 'ADMIN') {
+    const storeUser = internal && user.role !== 'ADMIN' && user.locationId === order.locationId;
+    if (storeUser && order.status === 'OPEN') {
+      if (order.cancelRequestedAt) {
+        // The customer asked to cancel: one decision only, for staff and manager alike.
+        actions.push('CONFIRM_CANCEL');
+      } else {
         for (const [action, step] of Object.entries(NEXT))
           if (step.from.includes(order.fulfillmentStatus) && (!step.channel || step.channel === order.fulfillmentMethod) &&
               !(action === 'CONFIRM' && order.paymentMethod === 'ZALOPAY' && order.paymentStatus !== 'PAID') &&
               !(action === 'HANDOVER' && order.paymentMethod === 'ZALOPAY' && order.paymentStatus !== 'PAID')) actions.push(action);
+        if (user.role === 'STORE_MANAGER' && ['UNPAID', 'PAID'].includes(order.paymentStatus)) actions.push('CANCEL');
       }
-      if (['UNPAID', 'PAID'].includes(order.paymentStatus)) actions.push('CANCEL');
     }
-    if (internal) actions.push('NOTE');
+    if (storeUser && user.role === 'STORE_MANAGER' && order.status === 'CANCELLED' && order.paymentMethod === 'ZALOPAY' &&
+        REFUND_RETRYABLE.includes(order.paymentStatus)) actions.push('RETRY_REFUND');
+    if (storeUser) actions.push('NOTE');
     return {
       id: order.id,
       orderNumber: order.orderNumber,
@@ -453,6 +492,8 @@ export class OrdersService implements OnModuleInit, OnModuleDestroy {
       cancelReason: order.cancelReason,
       handedOverAt: order.handedOverAt,
       payment,
+      // ZaloPay refund of a cancelled order; the provider error text is for store staff only.
+      refund: refund && (internal ? refund : { ...refund, lastError: null }),
       receipt: order.sale ? { invoiceNumber: order.sale.invoiceNumber, displayCode: order.sale.displayCode, soldAt: order.sale.soldAt, totalAmount: order.sale.totalAmount.toString(),
         ...(internal ? { saleId: order.sale.id } : {}) } : null,
       timeline: order.events

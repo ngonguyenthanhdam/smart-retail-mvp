@@ -54,7 +54,6 @@ export const planningEn = {
   excessAction:
     'Consider reducing or postponing purchases. Check sales and expiry before deciding.',
   viewLots: 'Review stock by lot',
-  viewRecommendations: 'View product recommendations',
   viewForecast: 'View sales forecast',
   needsAction: 'Action required',
   resolved: 'Resolved',
