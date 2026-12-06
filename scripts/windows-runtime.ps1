@@ -58,10 +58,57 @@ function Test-ProjectPort([int]$Port) {
     return @($listeners | Where-Object { $_.Port -eq $Port }).Count -gt 0
 }
 
+function Test-AsciiPath([string]$Path) {
+    return $Path -notmatch '[^\x20-\x7E]'
+}
+
+# PostgreSQL on Windows writes its own install path into SQL in the ANSI code page, so initdb fails with
+# "invalid byte sequence for encoding UTF8" when the path has accented characters (e.g. a Vietnamese-named OneDrive Desktop folder).
+# Such projects keep PostgreSQL (programs, data, password, log) in an ASCII-only folder outside the project;
+# .local/postgresql-home.txt records it. Projects in ASCII paths keep using .local/postgresql unchanged.
+function Get-ProjectPostgresRoot([string]$Root, [switch]$Create) {
+    $local = Join-Path $Root '.local'
+    $pointer = Join-Path $local 'postgresql-home.txt'
+    if (Test-Path -LiteralPath $pointer -PathType Leaf) {
+        $saved = (Get-Content -LiteralPath $pointer -Raw -Encoding UTF8).Trim()
+        if ($saved) {
+            return $saved
+        }
+    }
+    $inProject = Join-Path $local 'postgresql'
+    $inProjectData = Join-Path $inProject 'data'
+    $hasData = (Test-Path -LiteralPath $inProjectData -PathType Container) -and @(Get-ChildItem -LiteralPath $inProjectData -Force).Count -gt 0
+    if ((Test-AsciiPath $inProject) -or $hasData) {
+        return $inProject
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes([IO.Path]::GetFullPath($Root).TrimEnd('\').ToLowerInvariant()))
+    }
+    finally {
+        $sha.Dispose()
+    }
+    $id = ([BitConverter]::ToString($bytes)).Replace('-', '').Substring(0, 12).ToLowerInvariant()
+    foreach ($base in @($env:LOCALAPPDATA, $env:ProgramData)) {
+        if ($base -and (Test-AsciiPath $base)) {
+            $candidate = Join-Path $base "RetailSense\postgresql-$id"
+            if ($Create) {
+                New-Item -ItemType Directory -Path $candidate -Force | Out-Null
+                New-Item -ItemType Directory -Path $local -Force | Out-Null
+                [IO.File]::WriteAllText($pointer, $candidate, (New-Object System.Text.UTF8Encoding($false)))
+                Write-Host "[INFO] The project path has accented characters; PostgreSQL is kept in $candidate"
+            }
+            return $candidate
+        }
+    }
+    throw 'PostgreSQL needs a folder path without accented characters. Move the project to a folder such as C:\RetailSense and rerun Setup-SmartRetail.bat.'
+}
+
 function Start-ProjectDatabase([string]$Root) {
-    $pgBin = Join-Path $Root '.local/postgresql/pgsql/bin'
+    $pgRoot = Get-ProjectPostgresRoot $Root
+    $pgBin = Join-Path $pgRoot 'pgsql/bin'
     $pgCtl = Join-Path $pgBin 'pg_ctl.exe'
-    $pgData = Join-Path $Root '.local/postgresql/data'
+    $pgData = Join-Path $pgRoot 'data'
     $port = Get-ProjectDatabasePort $Root
     & $pgCtl -D $pgData status | Out-Host
     $status = $LASTEXITCODE
@@ -73,11 +120,11 @@ function Start-ProjectDatabase([string]$Root) {
             throw "Port $port is occupied by another PostgreSQL/process. It was left untouched."
         }
         Write-Host "[START] Project PostgreSQL on port $port"
-        $pgLog = Join-Path $Root '.local/postgresql/runtime.log'
+        $pgLog = Join-Path $pgRoot 'runtime.log'
         $arguments = '-D "{0}" -l "{1}" -w -t 60 start' -f $pgData, $pgLog
         $process = Start-Process -FilePath $pgCtl -ArgumentList $arguments -WindowStyle Hidden -PassThru
         if (-not $process.WaitForExit(60000) -or $process.ExitCode -ne 0) {
-            throw 'PostgreSQL startup failed. Check .local/postgresql/runtime.log; no existing process was stopped.'
+            throw "PostgreSQL startup failed. Check $pgLog; no existing process was stopped."
         }
     }
     else {
@@ -95,7 +142,7 @@ function Start-ProjectDatabase([string]$Root) {
         }
         Start-Sleep -Milliseconds 500
     } while ([DateTime]::UtcNow -lt $deadline)
-    throw 'Project PostgreSQL is not ready. Check .local/postgresql/runtime.log.'
+    throw "Project PostgreSQL is not ready. Check $(Join-Path $pgRoot 'runtime.log')."
 }
 
 function Invoke-ProjectCommand([string]$Executable, [string[]]$Arguments, [string]$Directory, [string]$Label) {

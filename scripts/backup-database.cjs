@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { root, environment } = require('./database-runtime.cjs');
+const postgresHome = require('./postgres-home.cjs');
 
 function main() {
   const config = environment();
@@ -11,7 +12,7 @@ function main() {
   fs.mkdirSync(directory, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const target = path.join(directory, `retailsense-${stamp}.dump`);
-  const local = path.join(root, '.local/postgresql/pgsql/bin');
+  const local = path.join(postgresHome(root), 'pgsql/bin');
   const executable = (name) => fs.existsSync(path.join(local, `${name}.exe`))
     ? path.join(local, `${name}.exe`) : name;
   const env = { ...process.env, PGHOST: url.hostname, PGPORT: url.port || '5432',

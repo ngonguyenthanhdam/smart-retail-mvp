@@ -251,9 +251,14 @@ try {
     Require-Path 'backend' 'Backend directory' 'Container'
     Require-Path 'frontend' 'Frontend directory' 'Container'
     Require-Path 'ml-service' 'ML directory' 'Container'
-    Require-Path '.local\postgresql\pgsql\bin\pg_ctl.exe' 'PostgreSQL control executable'
-    Require-Path '.local\postgresql\pgsql\bin\pg_isready.exe' 'PostgreSQL readiness executable'
-    Require-Path '.local\postgresql\data\PG_VERSION' 'Initialized PostgreSQL data directory'
+    # PostgreSQL may live outside the project when its path has accented characters (Get-ProjectPostgresRoot).
+    $postgresRoot = Get-ProjectPostgresRoot $ProjectRoot
+    foreach ($check in @(@('pgsql\bin\pg_ctl.exe', 'PostgreSQL control executable'), @('pgsql\bin\pg_isready.exe', 'PostgreSQL readiness executable'),
+            @('data\PG_VERSION', 'Initialized PostgreSQL data directory'))) {
+        if (-not (Test-Path -LiteralPath (Join-Path $postgresRoot $check[0]) -PathType Leaf)) {
+            throw "$($check[1]) not found: $(Join-Path $postgresRoot $check[0]). Run Setup-SmartRetail.bat once, then retry this launcher."
+        }
+    }
     Require-Path 'ml-service\.venv\Scripts\python.exe' 'Python virtual environment'
     Require-Path 'backend\package.json' 'Backend package.json'
     Require-Path 'frontend\package.json' 'Frontend package.json'

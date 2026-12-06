@@ -65,7 +65,10 @@ function Expand-ToolArchive([string]$Archive, [string]$Destination, [string]$Nam
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $destinationRoot = [IO.Path]::GetFullPath($Destination).TrimEnd('\') + '\'
     $localRoot = [IO.Path]::GetFullPath($LocalDirectory).TrimEnd('\') + '\'
-    if (-not $destinationRoot.StartsWith($localRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    $postgresRoot = [IO.Path]::GetFullPath((Get-ProjectPostgresRoot $ProjectRoot)).TrimEnd('\') + '\'
+    $allowed = $destinationRoot.StartsWith($localRoot, [StringComparison]::OrdinalIgnoreCase) -or
+        ($Name -eq 'postgresql' -and $destinationRoot.Equals($postgresRoot, [StringComparison]::OrdinalIgnoreCase))
+    if (-not $allowed) {
         throw 'Tool extraction must stay under this project .local directory.'
     }
     $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
@@ -93,7 +96,12 @@ function Expand-ToolArchive([string]$Archive, [string]$Destination, [string]$Nam
 
 function Install-PortableTool([string]$Name) {
     $tool = $Tools.$Name
-    $directory = Join-Path $ProjectRoot $tool.directory
+    $directory = if ($Name -eq 'postgresql') {
+        Get-ProjectPostgresRoot $ProjectRoot -Create
+    }
+    else {
+        Join-Path $ProjectRoot $tool.directory
+    }
     $executable = Join-Path $directory $tool.executable
     $pending = Join-Path $LocalDirectory "install-$Name.pending"
     if ((Test-Path -LiteralPath $executable) -and -not (Test-Path -LiteralPath $pending)) {
@@ -148,7 +156,7 @@ function Ensure-VCRuntime {
 function Initialize-ProjectConfiguration {
     $envPath = Join-Path $ProjectRoot 'backend/.env'
     $statePath = Join-Path $LocalDirectory 'setup-state.json'
-    $pgVersionPath = Join-Path $LocalDirectory 'postgresql/data/PG_VERSION'
+    $pgVersionPath = Join-Path (Get-ProjectPostgresRoot $ProjectRoot) 'data/PG_VERSION'
     $state = $null
     if (Test-Path -LiteralPath $statePath) {
         $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
@@ -235,7 +243,7 @@ function Initialize-ProjectConfiguration {
 }
 
 function Initialize-ProjectDatabase($State) {
-    $pgRoot = Join-Path $LocalDirectory 'postgresql'
+    $pgRoot = Get-ProjectPostgresRoot $ProjectRoot -Create
     $pgData = Join-Path $pgRoot 'data'
     $pgVersionPath = Join-Path $pgData 'PG_VERSION'
     if (-not (Test-Path -LiteralPath $pgVersionPath)) {
@@ -250,7 +258,7 @@ function Initialize-ProjectDatabase($State) {
             Write-Utf8 $passwordPath (New-PrivateSecret 32)
             Protect-PrivateFile $passwordPath
         }
-        Invoke-ProjectCommand (Join-Path $pgRoot 'pgsql/bin/initdb.exe') @('-D', $pgData, '-U', 'postgres', '--encoding=UTF8', '--locale=C', '--auth=scram-sha-256', "--pwfile=$passwordPath") $ProjectRoot 'Initialize a new private PostgreSQL cluster'
+        Invoke-ProjectCommand (Join-Path $pgRoot 'pgsql/bin/initdb.exe') @('-D', $pgData, '-U', 'postgres', '--encoding=UTF8', '--locale=C', '--auth=scram-sha-256', "--pwfile=$passwordPath") $pgRoot 'Initialize a new private PostgreSQL cluster'
     }
     if ((Get-Content -LiteralPath $pgVersionPath -Raw).Trim() -ne '17') {
         throw 'Existing database is not PostgreSQL 17. It was not upgraded or replaced.'
@@ -313,10 +321,13 @@ try {
     if ($CheckOnly) {
         Use-ProjectNode $ProjectRoot
         foreach ($required in @('backend/.env', 'backend/node_modules/.bin/prisma.cmd',
-                'frontend/node_modules/.bin/next.cmd', 'ml-service/.venv/Scripts/python.exe', '.local/postgresql/data/PG_VERSION', '.local/mailpit/mailpit.exe')) {
+                'frontend/node_modules/.bin/next.cmd', 'ml-service/.venv/Scripts/python.exe', '.local/mailpit/mailpit.exe')) {
             if (-not (Test-Path -LiteralPath (Join-Path $ProjectRoot $required))) {
                 throw "Missing $required. Run Setup-SmartRetail.bat."
             }
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path (Get-ProjectPostgresRoot $ProjectRoot) 'data/PG_VERSION'))) {
+            throw 'Missing the initialized PostgreSQL data directory. Run Setup-SmartRetail.bat.'
         }
         $null = Get-ProjectDatabasePort $ProjectRoot
         Write-Host '[OK] Installed prerequisites found. No files, services or databases were changed.'

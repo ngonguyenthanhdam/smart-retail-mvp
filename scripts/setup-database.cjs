@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { sandboxDatabaseName } = require('./sandbox-environment.cjs');
+const postgresHome = require('./postgres-home.cjs');
 const root = path.resolve(__dirname, '..');
 const backendRequire = createRequire(path.join(root, 'backend/package.json'));
 const { Client } = backendRequire('pg');
@@ -28,7 +29,7 @@ async function provision() {
     database: 'postgres',
     user: 'postgres',
     password: fs
-      .readFileSync(path.join(root, '.local/postgresql/superuser.password'), 'utf8')
+      .readFileSync(path.join(postgresHome(root), 'superuser.password'), 'utf8')
       .trim(),
     connectionTimeoutMillis: 10000,
   });

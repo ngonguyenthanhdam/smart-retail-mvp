@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { root, backend, connect } = require('./database-runtime.cjs');
+const postgresHome = require('./postgres-home.cjs');
 const { sandboxEnvironment } = require('./sandbox-environment.cjs');
 const { emptyTarget, load, restoreSnapshot } = require('./demo-snapshot.cjs');
 
@@ -30,7 +31,7 @@ async function setupSandbox() {
       fs.mkdirSync(folder, { recursive:true });
       const file = path.join(folder,'sandbox-' + Date.now() + '.dump');
       const uri = new URL(config.DATABASE_URL);
-      const bin = path.join(root,'.local/postgresql/pgsql/bin');
+      const bin = path.join(postgresHome(root),'pgsql/bin');
       const options = { windowsHide:true, env:{ ...process.env, PGHOST:uri.hostname, PGPORT:uri.port || '5432',
         PGUSER:decodeURIComponent(uri.username), PGPASSWORD:decodeURIComponent(uri.password), PGDATABASE:state.name } };
       execFileSync(path.join(bin,'pg_dump.exe'), ['-Fc','-w','-f',file], options);
