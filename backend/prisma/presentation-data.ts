@@ -74,6 +74,9 @@ const P = (name: string, unit: string, buy: string, ratio: number, price: number
   image: string, category: string, rate: number, kind: 'F' | 'S' | 'D' = 'D', avgKg?: number): ProductDef =>
   ({ name, unit, buy, ratio, price, costRatio, image, category, rate, kind, avgKg });
 const img = (file: string) => `/assets/products/${file}`;
+/** Product photo when the file is present in frontend/public/assets/products, else the category illustration. */
+const withFallback = (file: string, key: string) =>
+  existsSync(resolve(__dirname, '..', '..', '..', 'frontend', 'public', 'assets', 'products', file)) ? img(file) : key;
 const PRODUCTS: ProductDef[] = [
   P('Nước khoáng có ga 330 ml', 'LON', 'THUNG', 24, 8000, 0.66, img('01_nuoc_khoang_co_ga_330ml.png'), 'DM02-01', 14),
   P('Nước cam có ga 330 ml', 'LON', 'THUNG', 24, 11000, 0.67, img('02_nuoc_cam_co_ga_330ml.png'), 'DM02-01', 12),
@@ -95,26 +98,26 @@ const PRODUCTS: ProductDef[] = [
   P('Táo', 'KG', 'KG', 1, 55000, 0.68, img('18_tao.png'), 'DM04', 2, 'S', 0.8),
   P('Cà phê gói 250 g', 'GOI', 'THUNG', 20, 65000, 0.71, img('19_ca_phe_goi_250_g.png'), 'DM05', 1.5),
   P('Khăn giấy hộp', 'HOP', 'THUNG', 30, 18000, 0.69, img('20_khan_giay_hop.png'), 'DM06', 4),
-  P('Nước suối 500 ml', 'CHAI', 'THUNG', 24, 5000, 0.62, 'drinks', 'DM02-01', 30),
-  P('Trà xanh đóng chai 455 ml', 'CHAI', 'THUNG', 24, 10000, 0.68, 'drinks', 'DM02-01', 15),
-  P('Nước tăng lực 250 ml', 'LON', 'THUNG', 24, 12000, 0.69, 'drinks', 'DM02-01', 10),
-  P('Sữa tươi tiệt trùng 1 lít', 'HOP', 'THUNG', 12, 34000, 0.77, 'milk', 'DM02-02', 4),
-  P('Sữa đậu nành 200 ml', 'HOP', 'THUNG', 36, 6500, 0.68, 'milk', 'DM02-02', 10),
-  P('Mì ly hải sản', 'LY', 'THUNG', 24, 9000, 0.71, 'noodles', 'DM05', 10),
-  P('Phở bò ăn liền', 'GOI', 'THUNG', 30, 8000, 0.71, 'noodles', 'DM05', 6),
-  P('Gạo ST25 túi 5 kg', 'TUI', 'THUNG', 4, 175000, 0.80, 'rice', 'DM05', 0.8),
-  P('Bánh quy bơ hộp 300 g', 'HOP', 'THUNG', 12, 45000, 0.69, 'bakery', 'DM09', 1.5),
-  P('Bánh bông lan cuộn', 'CAI', 'THUNG', 24, 12000, 0.67, 'bakery', 'DM09', 7),
-  P('Cá ngừ đóng hộp 140 g', 'HOP', 'THUNG', 48, 28000, 0.72, 'canned', 'DM05', 2.5),
-  P('Pate gan heo hộp 150 g', 'HOP', 'THUNG', 48, 22000, 0.70, 'canned', 'DM05', 2),
-  P('Xúc xích heo 175 g', 'GOI', 'THUNG', 40, 21000, 0.70, 'meat', 'DM01-02', 5),
-  P('Bò viên đông lạnh 500 g', 'GOI', 'THUNG', 20, 69000, 0.73, 'meat', 'DM01-03', 1.2),
-  P('Tôm thẻ đông lạnh 500 g', 'GOI', 'THUNG', 10, 135000, 0.75, 'seafood', 'DM07', 0.8),
-  P('Trứng vịt vỉ 10 quả', 'VI', 'THUNG', 10, 42000, 0.75, 'eggs', 'DM08', 2),
-  P('Tỏi Lý Sơn 200 g', 'GOI', 'THUNG', 25, 28000, 0.66, 'vegetables', 'DM03', 1.5),
-  P('Hành tím túi 300 g', 'TUI', 'THUNG', 25, 18000, 0.65, 'vegetables', 'DM03', 2),
-  P('Cam sành', 'KG', 'KG', 1, 35000, 0.64, 'fruit', 'DM04', 2.5, 'S', 1.2),
-  P('Bột giặt 3 kg', 'TUI', 'THUNG', 4, 135000, 0.78, 'household', 'DM06', 0.8),
+  P('Nước suối 500 ml', 'CHAI', 'THUNG', 24, 5000, 0.62, withFallback('21_nuoc_suoi_500ml.png', 'drinks'), 'DM02-01', 30),
+  P('Trà xanh đóng chai 455 ml', 'CHAI', 'THUNG', 24, 10000, 0.68, withFallback('22_tra_xanh_dong_chai_455ml.png', 'drinks'), 'DM02-01', 15),
+  P('Nước tăng lực 250 ml', 'LON', 'THUNG', 24, 12000, 0.69, withFallback('23_nuoc_tang_luc_250ml.png', 'drinks'), 'DM02-01', 10),
+  P('Sữa tươi tiệt trùng 1 lít', 'HOP', 'THUNG', 12, 34000, 0.77, withFallback('24_sua_tuoi_tiet_trung_1l.png', 'milk'), 'DM02-02', 4),
+  P('Sữa đậu nành 200 ml', 'HOP', 'THUNG', 36, 6500, 0.68, withFallback('25_sua_dau_nanh_200ml.png', 'milk'), 'DM02-02', 10),
+  P('Mì ly hải sản', 'LY', 'THUNG', 24, 9000, 0.71, withFallback('26_mi_ly_hai_san.png', 'noodles'), 'DM05', 10),
+  P('Phở bò ăn liền', 'GOI', 'THUNG', 30, 8000, 0.71, withFallback('27_pho_bo_an_lien.png', 'noodles'), 'DM05', 6),
+  P('Gạo ST25 túi 5 kg', 'TUI', 'THUNG', 4, 175000, 0.80, withFallback('28_gao_st25_tui_5kg.png', 'rice'), 'DM05', 0.8),
+  P('Bánh quy bơ hộp 300 g', 'HOP', 'THUNG', 12, 45000, 0.69, withFallback('29_banh_quy_bo_hop_300g.png', 'bakery'), 'DM09', 1.5),
+  P('Bánh bông lan cuộn', 'CAI', 'THUNG', 24, 12000, 0.67, withFallback('30_banh_bong_lan_cuon.png', 'bakery'), 'DM09', 7),
+  P('Cá ngừ đóng hộp 140 g', 'HOP', 'THUNG', 48, 28000, 0.72, withFallback('31_ca_ngu_dong_hop_140g.png', 'canned'), 'DM05', 2.5),
+  P('Pate gan heo hộp 150 g', 'HOP', 'THUNG', 48, 22000, 0.70, withFallback('32_pate_gan_heo_150g.png', 'canned'), 'DM05', 2),
+  P('Xúc xích heo 175 g', 'GOI', 'THUNG', 40, 21000, 0.70, withFallback('33_xuc_xich_heo_175g.png', 'meat'), 'DM01-02', 5),
+  P('Bò viên đông lạnh 500 g', 'GOI', 'THUNG', 20, 69000, 0.73, withFallback('34_bo_vien_dong_lanh_500g.png', 'meat'), 'DM01-03', 1.2),
+  P('Tôm thẻ đông lạnh 500 g', 'GOI', 'THUNG', 10, 135000, 0.75, withFallback('35_tom_the_dong_lanh_500g.png', 'seafood'), 'DM07', 0.8),
+  P('Trứng vịt vỉ 10 quả', 'VI', 'THUNG', 10, 42000, 0.75, withFallback('36_trung_vit_vi_10_qua.png', 'eggs'), 'DM08', 2),
+  P('Tỏi Lý Sơn 200 g', 'GOI', 'THUNG', 25, 28000, 0.66, withFallback('37_toi_ly_son_200g.png', 'vegetables'), 'DM03', 1.5),
+  P('Hành tím túi 300 g', 'TUI', 'THUNG', 25, 18000, 0.65, withFallback('38_hanh_tim_tui_300g.png', 'vegetables'), 'DM03', 2),
+  P('Cam sành', 'KG', 'KG', 1, 35000, 0.64, withFallback('39_cam_sanh.png', 'fruit'), 'DM04', 2.5, 'S', 1.2),
+  P('Bột giặt 3 kg', 'TUI', 'THUNG', 4, 135000, 0.78, withFallback('40_bot_giat_3kg.png', 'household'), 'DM06', 0.8),
 ];
 
 type StoreDef = {
