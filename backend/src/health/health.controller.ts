@@ -8,7 +8,7 @@ export class HealthController {
 
   @Get()
   @Public()
-  async check(): Promise<{ status: 'ok'; environment?: 'sandbox' }> {
+  async check(): Promise<{ status: 'ok'; environment?: 'sandbox'; public?: true }> {
     try {
       await this.prisma.$queryRaw`SELECT 1`;
     } catch {
@@ -18,6 +18,8 @@ export class HealthController {
       });
     }
 
-    return process.env.RETAILSENSE_SANDBOX === 'true' ? { status: 'ok', environment: 'sandbox' } : { status: 'ok' };
+    if (process.env.RETAILSENSE_SANDBOX === 'true') return { status: 'ok', environment: 'sandbox' };
+    // Lets the public launcher confirm this backend accepts the configured public (ngrok) origin.
+    return process.env.PUBLIC_ORIGIN?.trim() ? { status: 'ok', public: true } : { status: 'ok' };
   }
 }

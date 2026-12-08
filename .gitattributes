@@ -1,4 +1,7 @@
 * text=auto eol=lf
+# cmd.exe needs CRLF in batch files (labels and GOTO break with LF-only files).
+*.bat text eol=crlf
+*.cmd text eol=crlf
 
 # Model metadata is text; serialized model bytes must never be normalized.
 ml-service/models/**/*.json text eol=lf

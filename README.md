@@ -8,9 +8,11 @@ Forecast screens display approximate quantities (whole counted units, one decima
 
 ## Architecture
 
-### Demo HTTPS cho điện thoại (tùy chọn, mặc định tắt)
+### Cài đặt nhanh và mở trang khách hàng qua ngrok
 
-`Start-SmartRetail-Demo.bat` chạy bản build cho buổi trình bày trên database Sandbox: giao diện ở `http://127.0.0.1:3100`, trình duyệt chỉ gọi `/api/...` cùng origin, Next chuyển tiếp sang backend chỉ nghe trên loopback, cookie đăng nhập bật Secure. Launcher này không mở Internet. Khi chủ dự án cho phép công khai, `Open-PublicDemo.bat` xin xác nhận, tạo Cloudflare Quick Tunnel tới đúng cổng 3100, ghi hostname vào allowlist rồi mới khởi động ứng dụng; `Close-PublicDemo.bat` đóng truy cập, localhost vẫn chạy. Giới hạn, chi phí, rollback và checklist: [Demo công khai](docs/PORTABLE_SETUP_GUIDE.md#demo-https-cho-điện-thoại-phương-án-a).
+Trên Windows 10/11 x64, clone repository rồi chạy **`RetailSense.bat`**. Menu gồm các mục: cài đặt, chạy trên máy này, mở hoặc đóng truy cập Internet qua ngrok, xem trạng thái, tạo dữ liệu thuyết trình và kiểm tra môi trường. Trình tự trên máy mới: **1** Cài đặt → điền `GEMINI_API_KEY` (và `NGROK_DOMAIN` nếu cần) trong `backend/.env` → **6** Tạo dữ liệu thuyết trình → **2** Chạy.
+
+**3** (`Open-PublicDemo.bat`) chỉ đưa trang khách hàng ra Internet qua ngrok, dùng database chính. Back office vẫn ở `http://localhost:3000` trên máy chủ. Backend, PostgreSQL, FastAPI và Mailpit không bị công khai. Tài khoản nội bộ không đăng nhập được qua URL công khai. Hướng dẫn và giới hạn: [Mở trang khách hàng ra Internet bằng ngrok](docs/PORTABLE_SETUP_GUIDE.md#mở-trang-khách-hàng-ra-internet-bằng-ngrok).
 
 ### Chạy POS Sandbox trên Windows
 
@@ -587,7 +589,7 @@ Ports checked: PostgreSQL's port in **backend/.env**, ML **8000**, backend **300
 
 The launcher requires the `.local/postgresql/` installation, `ml-service/.venv/`, installed Node dependencies, project-local Node/npm (or a compatible Node 22 on PATH) and `backend/.env`. `Setup-SmartRetail.bat` prepares these on a new machine. Daily startup does not install dependencies, change configuration/schema, seed data or reset databases. Missing prerequisites, conflicts and failed health checks are reported; the `.bat` pauses on failure so you can read the error. Already started windows remain available for diagnosis after a timeout. Check them before retrying.
 
-`Start-SmartRetail-Demo.bat` (`start-dev.ps1 -PublicDemo`) uses the Sandbox ports, database and secrets, but builds backend and frontend first (allow up to 10 minutes on the first start), serves the Next production build from `.next-demo`, proxies `/api` to the loopback backend and sets Secure cookies. It cannot run at the same time as the Sandbox launcher. See [the public demo guide](docs/PORTABLE_SETUP_GUIDE.md#demo-https-cho-điện-thoại-phương-án-a).
+`Open-PublicDemo.bat` (`start-dev.ps1 -Public` behind ngrok) restarts nothing that is already healthy, but requires the backend to run with the public settings: close the regular Backend window first. It adds a customer-only production build of the frontend on `STOREFRONT_PORT` (default 3200, loopback) that ngrok publishes, while the back office stays on port 3000. See [the public storefront guide](docs/PORTABLE_SETUP_GUIDE.md#mở-trang-khách-hàng-ra-internet-bằng-ngrok).
 
 For a terminal-only readiness check without opening the browser, run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start-dev.ps1 -NoBrowser` from the root. Execution-policy bypass applies only to that PowerShell process. The manual startup/stop commands below remain available; stop the three service commands with Ctrl+C in their own windows, then stop PostgreSQL explicitly when finished.
 

@@ -1,5 +1,5 @@
 /**
- * Same-origin API proxy for the public demo build (Prompt 06, option A).
+ * Same-origin API proxy for the public storefront build (ngrok, Open-PublicDemo.bat).
  *
  * The browser only calls relative `/api/...` URLs; the Next server forwards that prefix to the
  * Nest backend on a loopback address. Everything else is served by the Next build.

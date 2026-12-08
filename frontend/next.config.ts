@@ -6,8 +6,8 @@ import {
   apiProxySettings,
 } from './src/lib/api-proxy-config';
 
-// Public-demo builds (opt-in) proxy /api to the loopback backend and use their own build folder,
-// so the localhost dev servers (.next, .next-sandbox) are never overwritten.
+// The public storefront build (Open-PublicDemo.bat) proxies /api to the loopback backend and uses its own
+// build folder, so the localhost dev servers (.next, .next-sandbox) are never overwritten.
 const apiProxy = apiProxySettings(process.env);
 
 const nextConfig: NextConfig = {

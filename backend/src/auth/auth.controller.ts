@@ -6,6 +6,7 @@ import { CurrentUser, Public, Roles } from './auth.decorators';
 import { AuthService } from './auth.service';
 import { ROLE_CODES, type AuthenticatedUser } from './auth.types';
 import { PasswordResetService } from './password-reset.service';
+import { isStorefrontRequest, storefrontCustomerOnly } from './storefront-channel';
 
 @Controller('auth')
 export class AuthController {
@@ -42,9 +43,15 @@ export class AuthController {
   @Header('Cache-Control', 'no-store')
   async login(
     @Body() body: unknown,
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthenticatedUser> {
     const { user, token } = await this.auth.login(body);
+    if (isStorefrontRequest(request.headers) && user.role !== 'CUSTOMER') {
+      // The session was just issued; revoke it so it can never be used from the public URL.
+      await this.auth.revoke(token);
+      throw storefrontCustomerOnly();
+    }
     response.cookie(AUTH_COOKIE, token, {
       ...authCookieOptions(this.config.getOrThrow<boolean>('AUTH_COOKIE_SECURE')),
       maxAge: this.config.getOrThrow<number>('JWT_EXPIRES_SECONDS') * 1000,

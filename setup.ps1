@@ -334,7 +334,7 @@ try {
         exit 0
     }
     New-Item -ItemType Directory -Path $LocalDirectory -Force | Out-Null
-    foreach ($name in @('main', 'ML', 'Backend', 'Frontend', 'Mailpit','Sandbox-main','Sandbox-Backend','Sandbox-Frontend','Sandbox-ML')) {
+    foreach ($name in @('main', 'ML', 'Backend', 'Frontend', 'Storefront', 'Mailpit','Sandbox-main','Sandbox-Backend','Sandbox-Frontend','Sandbox-ML')) {
         try {
             $locks += [IO.File]::Open((Join-Path $LocalDirectory "launcher-$name.lock"), 'OpenOrCreate', 'ReadWrite', 'None')
         }
@@ -391,7 +391,9 @@ try {
     Write-Host '========================================'
     Write-Host 'SMART RETAIL SETUP COMPLETE'
     Write-Host '========================================'
-    Write-Host 'Next: double-click Start-SmartRetail.bat to open http://localhost:3000'
+    Write-Host 'Next: open backend/.env and set GEMINI_API_KEY (AI assistants) and, for public access, NGROK_DOMAIN.'
+    Write-Host 'Then use RetailSense.bat (menu) or Start-SmartRetail.bat to open http://localhost:3000'
+    Write-Host 'Presentation data: Reset-Presentation-Data.bat. Public storefront through ngrok: Open-PublicDemo.bat.'
     Write-Host 'Sandbox POS: Start-SmartRetail-Sandbox.bat. Demo logins are private in .local/sandbox-accounts-*.json.'
     Write-Host 'First login: .local/first-login.txt (new installations only). Keep it private.'
     Write-Host 'The regular database initializes roles and an ADMIN. The separate Sandbox includes demo stores, products and sales.'

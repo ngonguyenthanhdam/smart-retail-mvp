@@ -22,7 +22,10 @@ function scan() {
     }
   }
   const findings = [];
+  // Owner-approved public ZaloPay Sandbox sample (test environment only), committed on purpose.
+  const approved = new Set(['backend/.env.zalopay']);
   for (const filename of files) {
+    if (approved.has(filename)) continue;
     if (/(^|\/)(node_modules|\.next|dist|\.venv|\.local|logs|backups|exports)(\/|$)/.test(filename)
       || /(^|\/)\.env(?:\..+)?$/.test(filename) && !filename.endsWith('.env.example')
       || /\.(dump|backup|password|pem|p12)$/.test(filename)) findings.push(`${filename}: private/generated path`);
@@ -38,6 +41,8 @@ function scan() {
       /\bgithub_pat_[A-Za-z0-9_]{40,}\b/,
       /\bsk-(?:proj-)?[A-Za-z0-9_-]{40,}\b/,
       /\bAKIA[0-9A-Z]{16}\b/,
+      /^\s*NGROK_AUTHTOKEN\s*[:=]\s*["\x27]?[A-Za-z0-9_]{20,}/im,
+      /\bAIza[0-9A-Za-z_-]{35}\b/,
       /[A-Za-z0-9._%+-]+@(?:gmail|hotmail|outlook|yahoo)\.[A-Za-z.]+/i,
     ];
     if (patterns.some((pattern) => pattern.test(text))) findings.push(`${filename}: possible credential or personal email`);
@@ -49,9 +54,10 @@ function scan() {
     'ml-service/models/active-model.json','ml-service/models/demand_model.joblib',
     'ml-service/models/operational/m5-quantity-v2/model.joblib',
     'datasets/demo/snapshot.json','datasets/demo/manifest.json',
-    // Prompt 06: public-demo launchers and the same-origin proxy configuration.
-    'Start-SmartRetail-Sandbox.bat','Start-SmartRetail-Demo.bat','Open-PublicDemo.bat','Close-PublicDemo.bat',
-    'scripts/public-demo.ps1','scripts/sandbox-environment.cjs','frontend/next.config.ts','frontend/src/lib/api-proxy-config.ts'];
+    // Public storefront through ngrok: launchers, same-origin proxy and the customer-only route filter.
+    'RetailSense.bat','Reset-Presentation-Data.bat','Start-SmartRetail-Sandbox.bat','Open-PublicDemo.bat','Close-PublicDemo.bat',
+    'scripts/public-demo.ps1','scripts/sandbox-environment.cjs','frontend/next.config.ts','frontend/src/lib/api-proxy-config.ts',
+    'frontend/src/proxy.ts','frontend/src/lib/storefront-routes.ts','backend/src/auth/storefront-channel.ts'];
   for (const name of required) if (!files.includes(name)) findings.push(`${name}: required file missing from Git candidate set`);
   load();
   if (findings.length) throw new Error(findings.join('\n'));

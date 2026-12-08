@@ -1,5 +1,15 @@
 # Cài RetailSense trên máy Windows mới
 
+## Cài nhanh (khuyến nghị)
+
+1. Clone repository vào một thư mục trên ổ đĩa cục bộ: `git clone https://github.com/ngonguyenthanhdam/smart-retail-mvp.git`.
+2. Chạy `RetailSense.bat` → **1** (hoặc `Setup-SmartRetail.bat`). Setup tự tải Node 22, Python 3.11, PostgreSQL 17 bản portable và Mailpit, cài dependency theo lockfile, áp dụng toàn bộ Prisma migration, tạo `backend/.env` từ `.env.example` (mật khẩu database, JWT và ADMIN đầu tiên sinh ngẫu nhiên) và build ứng dụng. Thông tin ADMIN nằm trong `.local/first-login.txt`.
+3. Mở `backend/.env`, điền `GEMINI_API_KEY` (trợ lý AI). Nếu cần truy cập từ Internet, điền thêm `NGROK_DOMAIN` (xem [Mở trang khách hàng ra Internet bằng ngrok](#mở-trang-khách-hàng-ra-internet-bằng-ngrok)).
+4. Chạy `RetailSense.bat` → **6** (hoặc `Reset-Presentation-Data.bat`) để tạo bộ dữ liệu thuyết trình: 3 cửa hàng, khoảng 40 sản phẩm, 6 tháng lịch sử.
+5. Chạy `RetailSense.bat` → **2** (hoặc `Start-SmartRetail.bat`) và mở `http://localhost:3000`.
+
+`RetailSense.bat` → **7** kiểm tra môi trường mà không thay đổi gì: dependency, PostgreSQL, `GEMINI_API_KEY`, ngrok và authtoken.
+
 ## Clone, cài đặt và đăng nhập
 
 Dùng `Start-SmartRetail.bat` để đăng nhập bằng tài khoản STAFF hiện có và mở quầy tại `http://localhost:3000/sales`. Để trình diễn trên dữ liệu riêng, dùng launcher Sandbox ở bước 3.
@@ -37,50 +47,48 @@ Setup tạo database Sandbox cùng cụm PostgreSQL địa phương nhưng khác
 Ghi nhận số hóa đơn, số lượng tồn và doanh thu trước mỗi giao dịch. Dùng hai đơn riêng. Với đơn đầu, xác nhận ngay trong ví. Với đơn thứ hai, quét khi còn đủ thời gian, chờ bộ đếm còn khoảng 5–10 giây mới xác nhận trong ví. Ghi mã đơn, thời điểm ví xác nhận và trạng thái cuối trong lịch sử. Nếu ZaloPay xác nhận đã thu tiền, kể cả khi POS nhận kết quả sau mốc 0:00, mỗi mã phải có đúng một hóa đơn Sandbox và tồn giảm đúng số lượng. Doanh thu nghiệp vụ tăng đúng bằng số tiền đã xác minh, tính một lần; dữ liệu dùng cho dự báo không đổi. Nếu ZaloPay xác nhận hết hạn, lịch sử hiển thị **Hết hạn**, lô được nhả và giỏ hàng được giữ. Khi mạng gián đoạn, chờ quầy đối soát đơn cũ trước khi tạo đơn tiếp theo.
 
 
-## Demo HTTPS cho điện thoại (phương án A)
+## Mở trang khách hàng ra Internet bằng ngrok
 
-Phương án A dùng chính máy chạy RetailSense, không tốn phí. Trình duyệt điện thoại chỉ thấy một origin HTTPS. Next.js phục vụ giao diện và chuyển tiếp riêng tiền tố `/api` sang backend nghe trên `127.0.0.1`. PostgreSQL, FastAPI, Ollama và Mailpit không được công khai. ZaloPay Sandbox vẫn do backend gọi ra Internet bằng HTTPS và dùng Query Order có sẵn, không cần webhook.
+Máy đang chạy RetailSense đóng vai trò máy chủ. Người bên ngoài mở một URL HTTPS cố định của ngrok, xem sản phẩm, đăng ký/đăng nhập tài khoản khách hàng, đặt hàng (COD hoặc ZaloPay Sandbox) và dùng trợ lý AI. Mọi đơn hàng được lưu vào database chính `retailsense` trên máy này. Admin, Store Manager và Staff tiếp tục làm việc trên `http://localhost:3000` của chính máy đó và thấy ngay đơn khách vừa đặt.
 
-| Thành phần | Bản thường | Bản demo công khai |
+| Thành phần | Chạy ở đâu | Có lộ ra Internet không |
 | --- | --- | --- |
-| Launcher | `Start-SmartRetail.bat` (3000/3001/8000) | `Start-SmartRetail-Demo.bat` (3100/3101/8100, chung database và bí mật với Sandbox) |
-| Gọi API | `http://localhost:3001` trực tiếp | `/api/...` cùng origin, Next proxy sang `http://127.0.0.1:3101` |
-| Cookie đăng nhập | HttpOnly, SameSite=Lax, Secure khi `NODE_ENV=production` | HttpOnly, SameSite=Lax, **Secure** (`AUTH_COOKIE_SECURE=true`) |
-| Origin được phép | `FRONTEND_ORIGIN` | `http://127.0.0.1:3100` và đúng một `PUBLIC_ORIGIN` HTTPS |
-| Backend bind | `0.0.0.0` (có thể đặt `BIND_HOST=127.0.0.1` trong `backend/.env`) | luôn `127.0.0.1` |
-| ZaloPay | theo `ZALOPAY_SANDBOX_DATABASE` của bạn | chỉ bật được trên database Sandbox; `NODE_ENV` vẫn là development nên guard Sandbox giữ nguyên |
-| Build | `next dev`, `tsc-watch` | `npm run build` backend, `next build` vào `.next-demo` rồi `next start` |
+| Storefront (bản build chỉ dành cho khách) | `http://127.0.0.1:3200` (`STOREFRONT_PORT`) | **Có**, qua ngrok. Chỉ có `/shop`, `/account`, `/login`, `/register`, `/forgot-password`, `/reset-password` và các API của khách |
+| Back office (Admin/Manager/Staff) | `http://localhost:3000` | Không |
+| Backend NestJS | `127.0.0.1:3001`, database chính | Không. Chỉ nhận request từ Storefront (proxy `/api` cùng origin) và từ back office trên máy |
+| PostgreSQL, FastAPI, Ollama, Mailpit | loopback | Không |
 
-### Chuẩn bị (không công khai)
+Lớp bảo vệ:
 
-1. Đóng `Start-SmartRetail-Sandbox.bat` nếu đang mở; hai launcher dùng chung cổng.
-2. Chạy `Start-SmartRetail-Demo.bat`. Lần đầu cần tới 10 phút để build. Màn hình báo `PUBLIC DEMO BUILD` và kiểm tra cả `http://127.0.0.1:3100/api/health`.
-3. Mở `http://127.0.0.1:3100` (dùng đúng `127.0.0.1`, không dùng `localhost`). Đăng nhập bằng tài khoản trong `.local/sandbox-accounts-*.json`. Đổi sang mật khẩu mạnh, riêng cho buổi demo, và chỉ dùng các tài khoản này trên bản công khai.
-4. Nếu cần QR, điền `ZALOPAY_APP_ID`/`ZALOPAY_KEY1` Sandbox trong `backend/.env`. Khóa chỉ nằm ở server, không đặt trong biến `NEXT_PUBLIC_*`.
+- `frontend/src/proxy.ts` (chỉ bật trong bản build Storefront) chuyển mọi trang nội bộ về `/shop` và chỉ chuyển tiếp danh sách API của khách hàng (`frontend/src/lib/storefront-routes.ts`). Các API khác trả 404.
+- Mỗi request đi qua Storefront mang header `x-retailsense-channel: storefront` do server ghi đè. Backend (`backend/src/auth/storefront-channel.ts`) từ chối đăng nhập và phiên của ADMIN, STORE_MANAGER, STAFF trên kênh này (mã lỗi `STOREFRONT_CUSTOMER_ONLY`). Xác thực và phân quyền theo vai trò vẫn giữ nguyên.
+- Backend chỉ nghe `127.0.0.1`, cookie đăng nhập bật Secure và CORS chỉ thêm đúng một origin HTTPS của ngrok (`PUBLIC_ORIGIN`). Các giá trị này do launcher đặt cho tiến trình, không ghi vào `backend/.env`.
+- ZaloPay Sandbox do backend gọi ra Internet và tự đối soát bằng Query Order, không cần webhook.
 
-### Bật truy cập từ Internet (chỉ khi chủ dự án cho phép)
+### Cấu hình một lần
 
-1. Đặt `cloudflared.exe` bản chính thức tại `.local\cloudflared\cloudflared.exe` ([Releases](https://github.com/cloudflare/cloudflared/releases)). Xóa `%USERPROFILE%\.cloudflared\config.yml` nếu có, vì file này chặn Quick Tunnel.
-2. Đóng các cửa sổ Sandbox/demo, chạy `Open-PublicDemo.bat` và gõ `PUBLIC`. Script tạo tunnel tới `http://127.0.0.1:3100`, lấy hostname `https://*.trycloudflare.com`, ghi vào `.local/public-demo.env`, rồi mới khởi động bản demo. Trước khi ứng dụng sẵn sàng, hostname chỉ trả trang lỗi của Cloudflare.
-3. Muốn giới hạn người xem, chạy `Open-PublicDemo.bat -AllowedMail "gv1@fpt.edu.vn,gv2@fpt.edu.vn"`: người mở link phải nhập mã một lần gửi tới email đó.
-4. Mở URL trên điện thoại khác mạng, kiểm tra: đăng nhập/đăng xuất, tìm sản phẩm có ảnh, giỏ hàng, đặt đơn, QR hoặc trạng thái đơn, Dashboard, chatbot, đổi VI/EN.
-5. Sau buổi trình bày, chạy `Close-PublicDemo.bat`. Tunnel tắt, file allowlist bị xóa; localhost vẫn chạy. Đóng cửa sổ demo để backend bỏ hostname cũ.
+1. Cài ngrok từ Microsoft Store (hoặc `winget install ngrok -s msstore`).
+2. Dán authtoken ([lấy token](https://dashboard.ngrok.com/get-started/your-authtoken)) vào `NGROK_AUTHTOKEN` trong `backend/.env`. Đây là cách chắc chắn nhất, kể cả với ngrok bản Microsoft Store: bản này có thể không đọc file cấu hình do `ngrok config add-authtoken` tạo ra. Script truyền token qua biến môi trường, không đưa lên dòng lệnh.
+3. Trong `backend/.env`, điền `NGROK_DOMAIN` bằng static domain miễn phí của bạn ([dashboard.ngrok.com/domains](https://dashboard.ngrok.com/domains)), chỉ ghi hostname, ví dụ `ten-cua-ban.ngrok-free.dev`. Để trống thì mỗi lần mở sẽ có URL ngẫu nhiên.
+4. Điền `GEMINI_API_KEY` nếu muốn trợ lý AI hoạt động.
 
-Giới hạn của Quick Tunnel: hostname đổi sau mỗi lần mở, không có cam kết uptime, tối đa 200 request đang xử lý (quá thì trả 429), không hỗ trợ Server-Sent Events. Máy và mạng phải bật suốt buổi demo. Trang web của RetailSense không dùng SSE; chat trả kết quả một lần. Cloudflare chờ phản hồi từ máy nguồn mặc định khoảng 120 giây rồi trả lỗi 524 ([Error 524](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-5xx-errors/error-524)); backend cũng cho chat tối đa 120 giây, nên câu trả lời sát giới hạn có thể bị cắt trên bản công khai. Đo thời gian chat thật trên máy demo trước buổi trình bày.
+`backend/.env` bị `.gitignore` chặn. Không đưa authtoken, mật khẩu hay API key vào file được commit. `node scripts/check-public-package.cjs` báo lỗi nếu phát hiện các giá trị đó.
 
-Không dùng `next dev` cho bản công khai, không mở CORS `*`, không chỉnh `Host`/`X-Forwarded-*` để đổi origin tin cậy. Đăng ký khách hàng vẫn mở trên bản demo: dữ liệu mới chỉ vào database Sandbox.
+### Mở và đóng truy cập công khai
 
-### Quay lại bản trước
+1. Nếu `Start-SmartRetail.bat` đang chạy, đóng cửa sổ **Smart Retail - Backend** (Ctrl+C). Backend phải khởi động lại với cấu hình công khai.
+2. Chạy `RetailSense.bat` → chọn **3** (hoặc `Open-PublicDemo.bat`), gõ `PUBLIC`. Script mở ngrok tới `127.0.0.1:3200`, ghi origin vào `.local/public-demo.env`, khởi động PostgreSQL, ML, Backend, back office và Storefront. Lần đầu mỗi phiên cần vài phút để build Storefront.
+3. Khi xong, màn hình in `PUBLIC STOREFRONT URL: https://<domain>/shop`. Gửi URL đó cho khách. Lần truy cập đầu, gói ngrok miễn phí hiện một trang cảnh báo; bấm **Visit Site** để vào.
+4. Kiểm tra trạng thái: `RetailSense.bat` → **5**.
+5. Đóng truy cập: `RetailSense.bat` → **4** (hoặc `Close-PublicDemo.bat`). Sau đó đóng các cửa sổ Backend và Public Storefront. Chạy lại `Start-SmartRetail.bat` để trở về chế độ chỉ dùng trên máy.
 
-- Đóng tunnel bằng `Close-PublicDemo.bat`, đóng cửa sổ demo, dùng lại `Start-SmartRetail-Sandbox.bat` hoặc `Start-SmartRetail.bat`. Hai launcher cũ không đọc `.local/public-demo.env`.
-- Nếu giao dịch phát sinh trong lúc demo cần giữ, sao lưu Sandbox trước khi đổi phiên bản (`pg_dump` ra `.local/backups`, kiểm tra `pg_restore --list`), đối soát số hóa đơn/thanh toán, rồi mới chuyển checkout.
-- Bản này không thêm migration. Gỡ hoàn toàn bằng cách quay checkout về commit trước; `.next-demo` và `.local/public-demo*` là file sinh ra, có thể xóa.
+Lưu ý: máy và mạng phải bật suốt thời gian demo. Tài khoản ngrok miễn phí chỉ cho một phiên agent cùng lúc. Nếu báo lỗi, script in các dòng cuối của `.local/public-demo/ngrok.log`. `Start-SmartRetail.bat -Public` khởi động các dịch vụ ở chế độ công khai khi tunnel đã được mở bằng `Open-PublicDemo.bat -NoStart`.
 
 ## Phương án B: máy chủ luôn bật
 
 Phương án B cần khi website phải chạy cả lúc máy cá nhân tắt. Đây là đề xuất chưa triển khai và chưa phát sinh chi phí. Giá dưới đây tra ngày 03/12/2026, có thể đổi; kiểm tra lại trên trang chính thức trước khi thuê.
 
-| Tiêu chí | A. Quick Tunnel trên máy cá nhân | B1. VM Linux 4 vCPU/8 GB (ví dụ Hetzner CX33/CAX21) | B2. Render (web + Postgres) | Render Free |
+| Tiêu chí | A. ngrok trên máy cá nhân | B1. VM Linux 4 vCPU/8 GB (ví dụ Hetzner CX33/CAX21) | B2. Render (web + Postgres) | Render Free |
 | --- | --- | --- | --- | --- |
 | Chi phí | 0 | khoảng 6–8 €/tháng + IPv4, backup, egress | Free web không đủ; 2c-8g khoảng 135 USD/tháng, Postgres trả phí, disk 0,25 USD/GB | 0 |
 | Uptime | chỉ khi máy và mạng bật, không SLA | 24/7 | 24/7 với gói trả phí | ngủ sau 15 phút, khởi động lại khoảng 1 phút |
@@ -99,7 +107,7 @@ Số đo tham khảo trên môi trường QA Linux (không có Ollama): backend 
 2. Chạy `Setup-SmartRetail.bat`. Kiểm tra `.local/setup.log` có: dependencies theo hai lockfile, `pip check`, "Model artifacts loaded", migrations, ADMIN khởi tạo, Sandbox nhập 4 cửa hàng/20 sản phẩm/441 hóa đơn, build frontend.
 3. Chạy lại `Setup-SmartRetail.bat` lần hai: Sandbox báo "Existing sandbox data preserved", không nhập đè.
 4. Trong `backend`: `npm run demo:check`, `node ../scripts/check-public-package.cjs`, `npm test`. Trong `frontend`: `npm test`, `npm run build`. Trong `ml-service`: `.venv\Scripts\python.exe -m unittest discover -s tests -v`.
-5. `Start-SmartRetail.bat`, `Start-SmartRetail-Sandbox.bat`, `Start-SmartRetail-Demo.bat` lần lượt (không chạy song song launcher Sandbox và Demo). Tải lên một ảnh sản phẩm, khởi động lại, kiểm tra ảnh còn.
+5. `Start-SmartRetail.bat`, `Start-SmartRetail-Sandbox.bat` lần lượt, rồi `Open-PublicDemo.bat` khi đã cấu hình ngrok. Tải lên một ảnh sản phẩm, khởi động lại, kiểm tra ảnh còn.
 6. Chỉ ghi "máy thứ hai đạt" khi các bước trên chạy trên một máy vật lý khác.
 
 Nếu setup bị ngắt giữa chừng, chạy lại `Setup-SmartRetail.bat`. Bản nhập demo nằm trong một transaction nên không để lại dữ liệu nửa chừng; setup sao lưu Sandbox đã khởi tạo trước khi nhập lại. Nếu Prisma báo migration lỗi (P3009) sau khi bị ngắt trong lúc áp dụng migration, chạy `npx prisma migrate resolve --rolled-back <tên migration>` trong `backend` rồi chạy lại setup.

@@ -14,7 +14,7 @@ const base = () => ({
   JWT_SECRET: randomBytes(48).toString('hex'),
   FRONTEND_ORIGIN: 'http://localhost:3000',
 });
-const tunnel = 'https://brave-owl-demo.trycloudflare.com';
+const tunnel = 'https://brave-owl-demo.ngrok-free.dev';
 
 test('localhost defaults are unchanged: one origin, Secure only in production, bind by profile', () => {
   const dev = validateEnvironment(base());
@@ -42,7 +42,7 @@ test('unsafe public demo settings are rejected before the server starts', () => 
   for (const [patch, message] of [
     [{ PUBLIC_ORIGIN: 'http://demo.example' }, /PUBLIC_ORIGIN/],
     [{ PUBLIC_ORIGIN: tunnel + '/path' }, /PUBLIC_ORIGIN/],
-    [{ PUBLIC_ORIGIN: 'https://*.trycloudflare.com' }, /PUBLIC_ORIGIN/],
+    [{ PUBLIC_ORIGIN: 'https://*.ngrok-free.dev' }, /PUBLIC_ORIGIN/],
     [{ PUBLIC_ORIGIN: 'not a url' }, /PUBLIC_ORIGIN/],
     [{ PUBLIC_ORIGIN: tunnel, AUTH_COOKIE_SECURE: 'false' }, /AUTH_COOKIE_SECURE=true/],
     [{ PUBLIC_ORIGIN: tunnel, AUTH_COOKIE_SECURE: undefined }, /AUTH_COOKIE_SECURE=true/],
@@ -75,7 +75,7 @@ test('AuthGuard accepts mutations only from allowlisted origins, never from forw
   assert.equal(await guard.canActivate(context({ origin: 'http://127.0.0.1:3100' })), true);
   for (const headers of [
     { origin: 'https://evil.example' },
-    { origin: 'https://evil.example', 'x-forwarded-host': 'brave-owl-demo.trycloudflare.com', host: 'brave-owl-demo.trycloudflare.com' },
+    { origin: 'https://evil.example', 'x-forwarded-host': 'brave-owl-demo.ngrok-free.dev', host: 'brave-owl-demo.ngrok-free.dev' },
     { 'sec-fetch-site': 'cross-site' },
   ])
     await assert.rejects(guard.canActivate(context(headers)), (error) => error.getStatus?.() === 403);

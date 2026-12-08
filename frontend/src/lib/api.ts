@@ -13,7 +13,7 @@ export class ApiRequestError extends Error {
   }
 }
 
-/** Absolute API origin on localhost profiles; `/api` (same origin) in the public-demo build. */
+/** Absolute API origin on localhost profiles; `/api` (same origin) in the public storefront build. */
 export const apiUrl = resolveApiBase(process.env.NEXT_PUBLIC_API_URL);
 
 export async function downloadCsv(path: string, filename: string) {

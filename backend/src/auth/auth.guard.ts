@@ -11,6 +11,7 @@ import { JwtService } from '@nestjs/jwt';
 import { readAuthCookie } from './auth-cookie';
 import { PUBLIC_ROUTE } from './auth.decorators';
 import { AuthService } from './auth.service';
+import { isStorefrontRequest, storefrontCustomerOnly } from './storefront-channel';
 import type { AuthenticatedRequest } from './auth.types';
 
 @Injectable()
@@ -62,6 +63,7 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException();
     }
     request.user = await this.auth.sessionUser(subject, stamp, token);
+    if (isStorefrontRequest(request.headers) && request.user.role !== 'CUSTOMER') throw storefrontCustomerOnly();
     return true;
   }
 }

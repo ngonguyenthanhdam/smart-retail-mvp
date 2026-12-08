@@ -2,16 +2,17 @@
 param(
     [switch]$NoBrowser,
     [switch]$Sandbox,
-    # Opt-in public demo build: Sandbox database/secrets, production builds, same-origin /api proxy,
-    # Secure cookie. It opens no Internet access by itself (see scripts/public-demo.ps1).
-    [switch]$PublicDemo,
+    # Public storefront for ngrok (started by Open-PublicDemo.bat): main database, backend on loopback
+    # with PUBLIC_ORIGIN, and a customer-only Next build on STOREFRONT_PORT. The back office stays on
+    # http://localhost:3000. It opens no Internet access by itself (see scripts/public-demo.ps1).
+    [switch]$Public,
 
-    [ValidateSet('ML', 'Backend', 'Frontend', 'Mailpit')]
+    [ValidateSet('ML', 'Backend', 'Frontend', 'Storefront', 'Mailpit')]
     [string]$Service
 )
 
 $ErrorActionPreference = 'Stop'
-if ($PublicDemo) { $Sandbox = [switch]$true }
+if ($Public -and $Sandbox) { throw 'Use either -Public or -Sandbox, not both.' }
 $ProjectRoot = $PSScriptRoot
 $LauncherPath = $PSCommandPath
 $PowerShellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -44,6 +45,22 @@ if ($Sandbox) {
     foreach ($entry in $Services) {
         $entry.Port += 100
         $entry.Url = $entry.Url -replace ':\d+', (':' + $entry.Port)
+    }
+}
+$BackendEnvFile = Join-Path $ProjectRoot 'backend/.env'
+$PublicOriginFile = Join-Path $LocalDirectory 'public-demo.env'
+if ($Public) {
+    $storefrontPort = 3200
+    if (Test-Path -LiteralPath $BackendEnvFile) {
+        $configuredPort = (Read-ProjectEnvironment $BackendEnvFile).STOREFRONT_PORT
+        if ($configuredPort) { $storefrontPort = [int]$configuredPort }
+    }
+    $Services += @{
+        Name = 'Storefront'
+        Title = 'Public Storefront'
+        Directory = 'frontend'
+        Port = $storefrontPort
+        Url = "http://127.0.0.1:$storefrontPort/shop"
     }
 }
 if (!$Sandbox -and (Test-Path -LiteralPath (Join-Path $LocalDirectory 'mailpit/mailpit.exe'))) {
@@ -87,12 +104,14 @@ function Test-ServiceHealth($Entry) {
             return $false
         }
         if ($Entry.Name -eq 'Frontend') {
+            return $response.Content -match '<title>[^<]*RetailSense'
+        }
+        if ($Entry.Name -eq 'Storefront') {
             if ($response.Content -notmatch '<title>[^<]*RetailSense') { return $false }
-            if (-not $PublicDemo) { return $true }
-            # The browser reaches the API only through the same origin: prove the proxy works.
-            $api = Invoke-WebRequest -Uri ($Entry.Url + '/api/health') -UseBasicParsing -TimeoutSec 5
+            # The browser reaches the API only through the same origin: prove the proxy reaches the public backend.
+            $api = Invoke-WebRequest -Uri ("http://127.0.0.1:$($Entry.Port)/api/health") -UseBasicParsing -TimeoutSec 5
             $apiBody = $api.Content | ConvertFrom-Json
-            return $api.StatusCode -eq 200 -and $apiBody.status -eq 'ok' -and $apiBody.environment -eq 'sandbox'
+            return $api.StatusCode -eq 200 -and $apiBody.status -eq 'ok' -and $apiBody.public -eq $true
         }
         $body = $response.Content | ConvertFrom-Json
         if ($Entry.Name -eq 'ML') {
@@ -117,7 +136,7 @@ function Test-ServiceHealth($Entry) {
                 $client.Dispose()
             }
         }
-        return $body.status -eq 'ok' -and (!$Sandbox -or $body.environment -eq 'sandbox')
+        return $body.status -eq 'ok' -and (!$Sandbox -or $body.environment -eq 'sandbox') -and (!$Public -or $Entry.Name -ne 'Backend' -or $body.public -eq $true)
     }
     catch {
         return $false
@@ -149,7 +168,7 @@ function Start-ServiceConsole($Entry) {
 
     $arguments = '-NoProfile -ExecutionPolicy Bypass -NoExit -File "{0}" -Service {1}' -f $LauncherPath, $Entry.Name
     if ($Sandbox) { $arguments += ' -Sandbox' }
-    if ($PublicDemo) { $arguments += ' -PublicDemo' }
+    if ($Public) { $arguments += ' -Public' }
     if ($NoBrowser) {
         $prefix = if ($Sandbox) { 'sandbox-' } else { '' }
         $log = Join-Path $LocalDirectory ("launcher-" + $prefix + $Entry.Name)
@@ -185,23 +204,18 @@ if ($Service) {
         }
         else {
             Use-ProjectNode $ProjectRoot
-            if ($PublicDemo -and $Service -eq 'Backend') {
-                # Compile the current source, then serve it on loopback with the public-demo settings.
-                & npm.cmd run build
-                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-                $env:RETAILSENSE_PUBLIC_DEMO = 'true'
-                & node.exe (Join-Path $ProjectRoot 'scripts/start-sandbox.cjs')
-                exit $LASTEXITCODE
-            }
-            if ($PublicDemo -and $Service -eq 'Frontend') {
-                # Production build in .next-demo; the browser calls /api on the same origin only.
+            if ($Service -eq 'Storefront') {
+                # Customer-only production build in .next-demo; the browser calls /api on the same origin,
+                # and src/proxy.ts forwards only customer API calls to the loopback backend.
+                $backendEntry = $Services | Where-Object { $_.Name -eq 'Backend' }
                 $env:RETAILSENSE_SANDBOX = $null
                 $env:NODE_ENV = $null
                 $env:NEXT_PUBLIC_API_URL = '/api'
-                $env:RETAILSENSE_API_PROXY_TARGET = 'http://127.0.0.1:3101'
+                $env:RETAILSENSE_API_PROXY_TARGET = "http://127.0.0.1:$($backendEntry.Port)"
+                $env:RETAILSENSE_STOREFRONT_ONLY = 'true'
                 & npm.cmd run build
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-                & (Join-Path $ProjectRoot 'frontend\node_modules\.bin\next.cmd') start --hostname 127.0.0.1 --port 3100
+                & (Join-Path $ProjectRoot 'frontend\node_modules\.bin\next.cmd') start --hostname 127.0.0.1 --port $entry.Port
                 exit $LASTEXITCODE
             }
             if ($Sandbox -and $Service -eq 'Backend') {
@@ -215,9 +229,18 @@ if ($Service) {
                 exit $LASTEXITCODE
             }
             if ($Service -eq 'Backend') {
-                $configuration = Read-ProjectEnvironment (Join-Path $ProjectRoot 'backend/.env')
+                $configuration = Read-ProjectEnvironment $BackendEnvFile
                 foreach ($key in $configuration.Keys) {
                     [Environment]::SetEnvironmentVariable($key, $configuration[$key], 'Process')
+                }
+                if ($Public) {
+                    # Same database and accounts; loopback only, Secure cookie and one extra allowed https origin.
+                    if (-not (Test-Path -LiteralPath $PublicOriginFile)) {
+                        throw 'Missing .local/public-demo.env. Start the public mode with Open-PublicDemo.bat.'
+                    }
+                    $env:PUBLIC_ORIGIN = (Read-ProjectEnvironment $PublicOriginFile).PUBLIC_ORIGIN
+                    $env:AUTH_COOKIE_SECURE = 'true'
+                    $env:BIND_HOST = '127.0.0.1'
                 }
             }
             else {
@@ -272,6 +295,12 @@ try {
         Write-Host '[SKIP] Another launcher is still starting this project. See its window.'
         exit 0
     }
+    if ($Public) {
+        $backendEntry = $Services | Where-Object { $_.Name -eq 'Backend' }
+        if ((Test-Listening $backendEntry.Port) -and -not (Test-ServiceHealth $backendEntry)) {
+            throw "A backend without the public settings is running on port $($backendEntry.Port). Close the Backend window of Start-SmartRetail.bat (Ctrl+C), then run Open-PublicDemo.bat again."
+        }
+    }
     Start-ProjectPostgres
     # New code must never run against an older schema: apply pending migrations (never resets or deletes data).
     $migrateArguments = @((Join-Path $ProjectRoot 'scripts/migrate-database.cjs'))
@@ -292,7 +321,7 @@ try {
     }
 
     # Public demo builds backend and frontend first, so it needs longer than the dev servers.
-    $waitSeconds = if ($PublicDemo) { 600 } else { 120 }
+    $waitSeconds = if ($Public) { 600 } else { 120 }
     Write-Host "[WAIT] Checking service health for up to about $waitSeconds seconds..."
     $deadline = [DateTime]::UtcNow.AddSeconds($waitSeconds)
     $pending = @($Services)
@@ -318,15 +347,9 @@ try {
     Write-Host '========================================'
     $website = 'http://localhost:3000'
     if ($Sandbox) { $website = 'http://127.0.0.1:3100'; Write-Host 'SANDBOX - isolated demo database' }
-    if ($PublicDemo) {
-        Write-Host 'PUBLIC DEMO BUILD - same-origin /api proxy, Secure cookie, backend on loopback only'
-        $publicFile = Join-Path $LocalDirectory 'public-demo.env'
-        if (Test-Path -LiteralPath $publicFile) {
-            Write-Host "Allowed public origin: $((Read-ProjectEnvironment $publicFile).PUBLIC_ORIGIN)"
-        }
-        else {
-            Write-Host 'No public origin configured: reachable from this computer only.'
-        }
+    if ($Public) {
+        Write-Host 'PUBLIC MODE - customers use the storefront build; the back office stays on this computer'
+        Write-Host "Public origin  : $((Read-ProjectEnvironment $PublicOriginFile).PUBLIC_ORIGIN)"
     }
     Write-Host "Frontend : $website"
     foreach ($entry in $Services | Where-Object Name -ne 'Frontend') { Write-Host "$($entry.Name) : $($entry.Url)" }

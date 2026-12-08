@@ -32,22 +32,15 @@ function sandboxEnvironment(setup = false) {
   const secrets = read(runtimeFile);
   if (!secrets.JWT_SECRET || secrets.JWT_SECRET === base.JWT_SECRET || !secrets.INITIAL_ADMIN_PASSWORD)
     throw new Error('Sandbox runtime secrets are missing or not isolated.');
-  return { ...base, ...secrets, ...publicDemoEnvironment(databaseName), RETAILSENSE_SANDBOX: 'true', NODE_ENV: 'development',
+  return { ...base, ...secrets, ...publicDemoEnvironment(), RETAILSENSE_SANDBOX: 'true', NODE_ENV: 'development',
     DATABASE_URL: expected.href, INITIAL_ADMIN_USERNAME: 'sandbox-admin', INITIAL_ADMIN_EMAIL: 'admin@sandbox.local',
     INITIAL_ADMIN_FULL_NAME: 'Sandbox Administrator', PORT: '3101', FRONTEND_ORIGIN: 'http://127.0.0.1:3100',
     ML_SERVICE_URL: 'http://127.0.0.1:8100', PRODUCT_UPLOAD_DIR: path.join(root,'.local/sandbox-product-images'),
     AI_STORAGE_ROOT: path.join(root,'.local/sandbox-ai') };
 }
-const publicDemoFile = path.join(root, '.local/public-demo.env');
-// Opt-in public demo (Prompt 06): same isolated Sandbox database and secrets, served through the
-// Next same-origin proxy. Never inherits PUBLIC_ORIGIN/cookie/bind settings from backend/.env.
-function publicDemoEnvironment(databaseName) {
-  const off = { PUBLIC_ORIGIN: '', AUTH_COOKIE_SECURE: '', BIND_HOST: '127.0.0.1' };
-  if (process.env.RETAILSENSE_PUBLIC_DEMO !== 'true') return off;
-  const origin = fs.existsSync(publicDemoFile) ? (read(publicDemoFile).PUBLIC_ORIGIN ?? '').trim() : '';
-  if (origin && !/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(origin))
-    throw new Error('.local/public-demo.env must contain PUBLIC_ORIGIN=https://<hostname> only.');
-  // Secure cookie on, loopback only, and the ZaloPay Sandbox gateway can only match this demo database.
-  return { PUBLIC_ORIGIN: origin, AUTH_COOKIE_SECURE: 'true', BIND_HOST: '127.0.0.1', ZALOPAY_SANDBOX_DATABASE: databaseName };
+// The Sandbox always stays on loopback with its own secrets. Public access (ngrok) uses the main
+// database instead (start-dev.ps1 -Public) and never inherits PUBLIC_ORIGIN/cookie/bind settings here.
+function publicDemoEnvironment() {
+  return { PUBLIC_ORIGIN: '', AUTH_COOKIE_SECURE: '', BIND_HOST: '127.0.0.1' };
 }
-module.exports = { sandboxEnvironment, sandboxDatabaseName, publicDemoFile };
+module.exports = { sandboxEnvironment, sandboxDatabaseName };

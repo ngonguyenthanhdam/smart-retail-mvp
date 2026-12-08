@@ -12,7 +12,7 @@ async function bootstrap(): Promise<void> {
 
   try {
     const config = app.get(ConfigService);
-    // Sandbox and public-demo profiles bind to loopback; only the same-origin proxy reaches them.
+    // Sandbox and public (ngrok) profiles bind to loopback; only the same-origin proxy reaches them.
     await app.listen(config.getOrThrow<number>('PORT'), config.getOrThrow<string>('BIND_HOST'));
   } catch (error) {
     await app.close();
