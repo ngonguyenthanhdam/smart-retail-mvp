@@ -3,7 +3,7 @@ import { Prisma } from '../../generated/prisma/client';
 import type { AuthenticatedUser } from '../auth/auth.types';
 import { bodyObject, requiredText, uuidValue } from '../common/validation';
 import { AiUnavailable, GeminiClient, type GeminiContent } from '../ai-provider/gemini.client';
-import { fold, followUp, matchNames, read, type Reading } from './customer-intent';
+import { fold, followUp, matchNames, mentionedStore, read, withoutStore, type Reading } from './customer-intent';
 import { CustomerData, orderLabels, type CatalogProduct, type CustomerOrderView, type Store } from './customer-data';
 import { cheapestFor, planBasket, similarProducts } from './basket-rules';
 
@@ -36,7 +36,8 @@ export type AssistantReply = {
   suggestions?: string[];
 };
 
-type Memory = { at: number; turns: { role: 'user' | 'model'; text: string }[]; reading: Reading | null };
+/** storeId: store the customer named in the question (kept for follow-ups such as "còn món nào khác?"). */
+type Memory = { at: number; turns: { role: 'user' | 'model'; text: string }[]; reading: Reading | null; storeId?: string | null };
 
 const fmt = (v: Prisma.Decimal | number | string, lang: 'vi' | 'en') =>
   `${new Intl.NumberFormat(lang === 'en' ? 'en-US' : 'vi-VN', { maximumFractionDigits: 0 }).format(Number(v))}${lang === 'en' ? ' VND' : 'đ'}`;
@@ -122,10 +123,21 @@ export class CustomerAssistantService {
     const hint = body.locale === 'en' ? 'en' : 'vi';
     this.limit(userId);
     const memory = this.remember(userId);
-    const reading = followUp(read(message, hint), memory.reading, message);
-
     const stores = await this.data.stores();
-    const selected = stores.find((s) => s.id === selectedId) ?? stores[0] ?? null;
+    // "Mặt hàng nào đang giảm giá tại cửa hàng Quận 1?": the store named in the question wins over the store
+    // chosen in the shop, and its words ("quận", "thủ đức") are not product keywords.
+    const mention = mentionedStore(message, stores);
+    const question = withoutStore(message, mention);
+    const own = read(question, hint);
+    let reading = followUp(own, memory.reading, question);
+    // "Còn Quận 7 thì sao?" right after a sale or best-seller question asks the same thing for another store.
+    if (mention && memory.reading && ['SALE', 'BEST'].includes(memory.reading.intent)
+        && (reading.intent === 'OTHER' || (reading.intent === 'PRODUCT' && !reading.keywords.length && !reading.concept && reading.maxPrice === null)))
+      reading = { ...memory.reading, language: reading.language };
+    // A follow-up without a store name stays at the store named before ("còn món nào khác không?").
+    const scopeId = mention?.store.id ?? (reading !== own ? memory.storeId ?? null : null);
+    const scope = stores.find((s) => s.id === scopeId) ?? null;
+    const selected = scope ?? stores.find((s) => s.id === selectedId) ?? stores[0] ?? null;
     const catalog = ['BASKET', 'PRODUCT', 'SALE', 'BEST'].includes(reading.intent) ? await this.data.catalog() : [];
     const orders = reading.intent === 'ORDER' ? await this.data.orders(userId) : [];
     const facts = this.facts(reading, catalog, orders, stores, selected);
@@ -133,12 +145,12 @@ export class CustomerAssistantService {
     // The backend always reads the data and computes prices, baskets and order states itself (the draft).
     // Gemini then answers the actual question from that data. Internal-data questions are refused by the
     // backend and never reach the model; when Gemini cannot answer, the draft is returned and says so.
-    const draft = await this.direct(message, reading, facts, catalog, stores, selected);
+    const draft = await this.direct(message, reading, facts, catalog, stores, selected, scope);
     let result: AssistantReply;
     if (reading.intent === 'INTERNAL' && draft) result = draft;
     else {
       try {
-        result = await this.withGemini(message, reading, memory, facts, catalog, stores, selected, userId, draft);
+        result = await this.withGemini(message, reading, memory, facts, catalog, stores, selected, userId, draft, scope);
       } catch (error) {
         if (!(error instanceof AiUnavailable)) throw error;
         result = draft ? this.draftOnly(draft, error, reading) : this.withoutGemini(reading, facts, error, selected);
@@ -147,6 +159,7 @@ export class CustomerAssistantService {
     memory.turns.push({ role: 'user', text: message.slice(0, 300) }, { role: 'model', text: result.reply.slice(0, 300) });
     memory.turns = memory.turns.slice(-HISTORY_TURNS * 2);
     memory.reading = reading;
+    memory.storeId = scope?.id ?? null;
     memory.at = Date.now();
     this.memory.set(userId, memory);
     return result;
@@ -179,10 +192,17 @@ export class CustomerAssistantService {
     return { products: products.slice(0, 8), orders: chosen, orderNote, stores };
   }
 
-  private productCard(p: CatalogProduct, selected: Store | null, maxPrice: number | null): ProductCard {
+  /**
+   * only: show this store's offer alone (the customer asked about that store, e.g. its promotions).
+   * saleFirst: discounted offers before regular-price ones (answers about promotions).
+   */
+  private productCard(p: CatalogProduct, selected: Store | null, maxPrice: number | null, opts: { only?: Store | null; saleFirst?: boolean } = {}): ProductCard {
+    const { only, saleFirst } = opts;
     const offers = [...p.offers]
+      .filter((o) => !only || o.storeId === only.id)
       .filter((o) => maxPrice === null || o.price.lte(maxPrice) || !o.available)
-      .sort((a, b) => Number(b.storeId === selected?.id) - Number(a.storeId === selected?.id) || Number(b.available) - Number(a.available) || a.storeName.localeCompare(b.storeName))
+      .sort((a, b) => (saleFirst ? Number(!!b.regular && b.available) - Number(!!a.regular && a.available) : 0)
+        || Number(b.storeId === selected?.id) - Number(a.storeId === selected?.id) || Number(b.available) - Number(a.available) || a.storeName.localeCompare(b.storeName))
       .slice(0, 4);
     return { productId: p.productId, name: p.name, unit: p.unit, offers: offers.map((o) => ({ storeId: o.storeId, store: o.storeName, price: o.price.toString(),
       ...(o.regular ? { regularPrice: o.regular.toString() } : {}), available: o.available })) };
@@ -200,12 +220,18 @@ export class CustomerAssistantService {
     return p.offers.find((o) => o.storeId === selected?.id && o.available) ?? p.offers.find((o) => o.available) ?? null;
   }
 
-  private listText(products: CatalogProduct[], selected: Store | null, lang: 'vi' | 'en') {
+  /** Discounted offer of a product: at the customer's store first, else at any store. */
+  private saleOffer(p: CatalogProduct, selected: Store | null) {
+    return p.offers.find((o) => o.storeId === selected?.id && o.available && o.regular) ?? p.offers.find((o) => o.available && o.regular) ?? null;
+  }
+
+  private listText(products: CatalogProduct[], selected: Store | null, lang: 'vi' | 'en', only?: Store | null, sale = false) {
     return products.slice(0, 5).map((p) => {
-      const o = this.bestOffer(p, selected);
+      const o = only ? p.offers.find((x) => x.storeId === only.id && x.available) ?? null
+        : sale ? this.saleOffer(p, selected) : this.bestOffer(p, selected);
       if (!o) return `${p.name} (${lang === 'en' ? 'out of stock' : 'tạm hết hàng'})`;
       const was = o.regular ? (lang === 'en' ? `, was ${fmt(o.regular, 'en')}` : `, giá gốc ${fmt(o.regular, 'vi')}`) : '';
-      return `${p.name} – ${fmt(o.price, lang)}${p.unit ? `/${p.unit}` : ''}${was} (${o.storeName})`;
+      return `${p.name} – ${fmt(o.price, lang)}${p.unit ? `/${p.unit}` : ''}${was}${only ? '' : ` (${o.storeName})`}`;
     }).join('; ');
   }
 
@@ -215,7 +241,7 @@ export class CustomerAssistantService {
    * when the data alone cannot answer (free-form question, or a product name the backend could not match).
    */
   private async direct(message: string, reading: Reading, facts: ReturnType<CustomerAssistantService['facts']>,
-    catalog: CatalogProduct[], stores: Store[], selected: Store | null): Promise<AssistantReply | null> {
+    catalog: CatalogProduct[], stores: Store[], selected: Store | null, scope: Store | null = null): Promise<AssistantReply | null> {
     const lang = reading.language, en = lang === 'en';
     const out: AssistantReply = { reply: '', mode: 'BACKEND', intent: reading.intent };
     switch (reading.intent) {
@@ -245,6 +271,20 @@ export class CustomerAssistantService {
           : this.plain(reading, out, selected);
         return out;
       case 'SALE': {
+        if (scope) {
+          // Only what is discounted AND can be bought at the store asked about; other stores' deals are not mixed in.
+          const here = catalog.filter((p) => p.offers.some((o) => o.storeId === scope.id && o.available && o.regular))
+            .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+          if (!here.length) {
+            const elsewhere = [...new Set(catalog.flatMap((p) => p.offers.filter((o) => o.available && o.regular).map((o) => o.storeName)))];
+            out.reply = (en ? `${scope.name} has no products on sale right now.` : `Hiện ${scope.name} chưa có sản phẩm nào đang giảm giá.`)
+              + (elsewhere.length ? (en ? ` Other stores with promotions: ${elsewhere.join(', ')}.` : ` Các cửa hàng khác đang có khuyến mãi: ${elsewhere.join(', ')}.`) : '');
+            return out;
+          }
+          out.products = here.slice(0, 6).map((p) => this.productCard(p, scope, null, { only: scope }));
+          out.reply = (en ? `On sale at ${scope.name}: ` : `Đang giảm giá tại ${scope.name}: `) + this.listText(here, scope, lang, scope) + (here.length > 5 ? '…' : '.');
+          return out;
+        }
         const onSale = catalog.filter((p) => p.offers.some((o) => o.available && o.regular))
           .sort((a, b) => Number(!!b.offers.find((o) => o.storeId === selected?.id && o.regular)) - Number(!!a.offers.find((o) => o.storeId === selected?.id && o.regular))
             || a.name.localeCompare(b.name, 'vi'));
@@ -252,13 +292,14 @@ export class CustomerAssistantService {
           out.reply = en ? 'No products are on sale right now.' : 'Hiện chưa có sản phẩm nào đang giảm giá.';
           return out;
         }
-        out.products = onSale.slice(0, 6).map((p) => this.productCard(p, selected, null));
-        out.reply = (en ? 'Products on sale now: ' : 'Các sản phẩm đang giảm giá: ') + this.listText(onSale, selected, lang) + '.';
+        // Every line names the store where the item is actually discounted (never a regular price elsewhere).
+        out.products = onSale.slice(0, 6).map((p) => this.productCard(p, selected, null, { saleFirst: true }));
+        out.reply = (en ? 'Products on sale now: ' : 'Các sản phẩm đang giảm giá: ') + this.listText(onSale, selected, lang, null, true) + (onSale.length > 5 ? '…' : '.');
         return out;
       }
       case 'BEST': {
         // Same ranking as the shop's "Bán chạy" badge: the customer's store first, else the first store that has data.
-        const order = selected ? [selected, ...stores.filter((s) => s.id !== selected.id)] : stores;
+        const order = scope ? [scope] : selected ? [selected, ...stores.filter((s) => s.id !== selected.id)] : stores;
         const byId = new Map(catalog.map((p) => [p.productId, p]));
         let top: CatalogProduct[] = [], at: Store | null = null;
         for (const store of order) {
@@ -267,7 +308,9 @@ export class CustomerAssistantService {
           if (top.length) { at = store; break; }
         }
         if (!top.length || !at) {
-          out.reply = en ? 'There is no best-seller data in the last 30 days yet.' : 'Chưa có dữ liệu sản phẩm bán chạy trong 30 ngày gần nhất.';
+          out.reply = scope
+            ? (en ? `${scope.name} has no best-seller data in the last 30 days yet.` : `${scope.name} chưa có dữ liệu sản phẩm bán chạy trong 30 ngày gần nhất.`)
+            : en ? 'There is no best-seller data in the last 30 days yet.' : 'Chưa có dữ liệu sản phẩm bán chạy trong 30 ngày gần nhất.';
           return out;
         }
         out.products = top.map((p) => this.productCard(p, at, null));
@@ -350,7 +393,7 @@ export class CustomerAssistantService {
   // ---------------------------------------------------------------- Gemini (one call per question)
   private async withGemini(
     message: string, reading: Reading, memory: Memory, facts: ReturnType<CustomerAssistantService['facts']>,
-    catalog: CatalogProduct[], stores: Store[], selected: Store | null, userId: string, draft: AssistantReply | null,
+    catalog: CatalogProduct[], stores: Store[], selected: Store | null, userId: string, draft: AssistantReply | null, scope: Store | null = null,
   ): Promise<AssistantReply> {
     const lang = reading.language;
     const draftIds = (draft?.products ?? []).map((p) => p.productId);
@@ -365,17 +408,20 @@ export class CustomerAssistantService {
       // The backend's own matches first, then products in stock somewhere, so the 60-line limit keeps what can be bought.
       : [...first, ...catalog.filter((p) => !first.includes(p))
         .sort((x, y) => Number(y.offers.some((o) => o.available)) - Number(x.offers.some((o) => o.available)))];
-    const shown = relevant.slice(0, 60);
+    // A sale question about one store: the model sees only that store's discounted items, so it cannot mix in other stores.
+    const shown = reading.intent === 'SALE' && scope && draftProducts.length ? draftProducts : relevant.slice(0, 60);
+    const offersOf = (p: CatalogProduct) => (reading.intent === 'SALE' && scope ? p.offers.filter((o) => o.storeId === scope.id) : p.offers);
     const productCode = new Map(shown.map((p, i) => [`P${i + 1}`, p]));
     const lines: string[] = [];
     lines.push(`Cửa hàng khách đang chọn: ${selected ? `${storeCode.get(selected.id)} = ${selected.name}` : 'chưa chọn'}`);
+    if (scope) lines.push(`KHÁCH HỎI RIÊNG VỀ CỬA HÀNG ${storeCode.get(scope.id)} = ${scope.name}: chỉ trả lời về cửa hàng này, không giới thiệu sản phẩm hay giá của cửa hàng khác (trừ khi cửa hàng này không có thì nói rõ).`);
     lines.push(`Các cửa hàng: ${stores.map((s) => `${storeCode.get(s.id)} = ${s.name}`).join('; ')}`);
     if (reading.budget !== null) lines.push(`Ngân sách của khách: ${fmt(reading.budget, 'vi')}`);
     if (reading.maxPrice !== null) lines.push(`Giá tối đa khách hỏi: ${fmt(reading.maxPrice, 'vi')}`);
     if (['BASKET', 'PRODUCT', 'SALE', 'BEST'].includes(reading.intent)) {
       lines.push('Danh mục (mã | tên | đơn vị | giá bán tại từng cửa hàng, kèm giá gốc nếu đang giảm; "hết hàng" = tạm hết):');
       for (const [code, p] of productCode)
-        lines.push(`${code} | ${p.name.slice(0, 80)} | ${p.unit ?? ''} | ${p.offers.map((o) => `${storeCode.get(o.storeId)} ${o.available ? `${fmt(o.price, 'vi')}${o.regular ? ` (giá gốc ${fmt(o.regular, 'vi')})` : ''}` : 'hết hàng'}`).join(' · ')}`);
+        lines.push(`${code} | ${p.name.slice(0, 80)} | ${p.unit ?? ''} | ${offersOf(p).map((o) => `${storeCode.get(o.storeId)} ${o.available ? `${fmt(o.price, 'vi')}${o.regular ? ` (giá gốc ${fmt(o.regular, 'vi')})` : ''}` : 'hết hàng'}`).join(' · ')}`);
       if (reading.intent === 'PRODUCT' && facts.products.length)
         lines.push(`Backend tìm thấy khớp câu hỏi: ${shown.filter((p) => facts.products.includes(p)).map((p) => [...productCode].find(([, v]) => v === p)![0]).join(', ')}`);
       if (reading.intent === 'PRODUCT' && !facts.products.length) {
@@ -406,7 +452,7 @@ export class CustomerAssistantService {
       }).join('; ')} | tổng ${fmt(b.total, 'vi')}${b.remaining !== null ? ` | còn lại ${fmt(b.remaining, 'vi')}` : ''}`);
     }
     if (draftProducts.length && (reading.intent === 'SALE' || reading.intent === 'BEST'))
-      lines.push(`${reading.intent === 'SALE' ? 'Sản phẩm đang giảm giá' : 'Sản phẩm bán chạy (theo thứ hạng)'} do hệ thống xác định: ${draftProducts.map((p) => [...productCode].find(([, v]) => v === p)?.[0]).filter(Boolean).join(', ')}`);
+      lines.push(`${reading.intent === 'SALE' ? `Sản phẩm đang giảm giá${scope ? ` tại ${scope.name}` : ''}` : `Sản phẩm bán chạy (theo thứ hạng)${scope ? ` tại ${scope.name}` : ''}`} do hệ thống xác định: ${draftProducts.map((p) => [...productCode].find(([, v]) => v === p)?.[0]).filter(Boolean).join(', ')}`);
     if (draft) lines.push(`Kết quả tra cứu của hệ thống (chính xác, dùng làm căn cứ; hãy diễn đạt lại tự nhiên theo đúng câu hỏi): ${draft.reply}`);
 
     const system = `Bạn là "Trợ lý mua sắm RetailSense" – trợ lý AI (dùng mô hình Gemini của Google) trên website RetailSense Shop, nói chuyện thân thiện, tự nhiên như nhân viên tư vấn bán hàng.

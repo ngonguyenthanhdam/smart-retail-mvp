@@ -82,3 +82,30 @@ test('Small talk after a product question is a new topic; follow-up wording stil
     assert.ok(current.keywords.includes('rot'), text);
   }
 });
+
+// QA 2026-12-09: "Mặt hàng nào đang giảm giá tại cửa hàng Quận 1?" listed promotions of every store
+// (canned tuna and cooking oil of Quận 7/Thủ Đức). The store named in the question must be recognised.
+test('The store named in a question is recognised, and its words are not product keywords', () => {
+  const { mentionedStore, withoutStore } = require('../dist/src/customer-assistant/customer-intent.js');
+  const stores = [
+    { id: 'q1', name: 'RetailSense Quận 1' }, { id: 'q7', name: 'RetailSense Quận 7' }, { id: 'td', name: 'RetailSense Thủ Đức' },
+  ];
+  const cases = [
+    ['Mặt hàng nào đang giảm giá tại cửa hàng quận 1?', 'q1'],
+    ['Q1 có gì đang khuyến mãi?', 'q1'],
+    ['Còn Quận 7 thì sao?', 'q7'],
+    ['Chi nhánh Thủ Đức có sữa tươi không?', 'td'],
+    ['RetailSense Thu Duc best sellers', 'td'],
+    ['What is on sale at District 7?', 'q7'],
+    ['Quận 10 có giảm giá không?', null],
+    ['Cửa hàng nào còn sữa tươi?', null],
+    ['Quận 1 và Quận 7 cái nào rẻ hơn?', null],
+  ];
+  for (const [question, id] of cases) assert.equal(mentionedStore(question, stores)?.store.id ?? null, id, question);
+  const q = 'Mặt hàng nào đang giảm giá tại cửa hàng Quận 1?';
+  const reading = read(withoutStore(q, mentionedStore(q, stores)));
+  assert.equal(reading.intent, 'SALE');
+  assert.equal(reading.language, 'vi');
+  const product = read(withoutStore('Chi nhánh Thủ Đức có sữa tươi không?', mentionedStore('Chi nhánh Thủ Đức có sữa tươi không?', stores)));
+  assert.deepEqual(product.keywords, ['sua', 'tuoi']);
+});

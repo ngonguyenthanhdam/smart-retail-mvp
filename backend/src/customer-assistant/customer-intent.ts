@@ -154,3 +154,43 @@ export function matchNames<T extends { folded: string }>(items: T[], reading: Pi
   if (!best || (best < reading.keywords.length && best < 2)) return [];
   return scored.filter((s) => s.score === best).map((s) => s.item);
 }
+
+/**
+ * Store named in the question ("cửa hàng Quận 1", "Q1", "chi nhánh Thủ Đức", "District 7"). The brand words
+ * shared by every store name ("RetailSense") are not needed. Returns the store only when exactly one is named,
+ * with the span of the original text that names it, so the product words of the question stay clean.
+ */
+export function mentionedStore<T extends { id: string; name: string }>(text: string, stores: T[]): { store: T; start: number; end: number } | null {
+  const raw = text.normalize('NFC');
+  // Same folding as fold() but without collapsing spaces, so positions match the original text.
+  const t = raw.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase();
+  if (t.length !== raw.length || !stores.length) return null;
+  const names = stores.map((s) => fold(s.name).split(' '));
+  const shared = names.length > 1 ? names[0]!.filter((w) => names.every((n) => n.includes(w))) : [];
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hits: { store: T; start: number; end: number }[] = [];
+  stores.forEach((store, i) => {
+    const short = names[i]!.filter((w) => !shared.includes(w)).join(' ');
+    if (!short) return;
+    const forms = [esc(short).replace(/ /g, '\\s*')];
+    const district = short.match(/^(?:quan|q\.?)\s*(\d+)$/);
+    if (district) forms.push(`(?:quan|q\\.?|district|dist\\.?)\\s*${district[1]}`);
+    const re = new RegExp(`(?:(?:cua hang|chi nhanh|store|branch)\\s+)?(?:${shared.map(esc).join('\\s+')}\\s+)?(?:${forms.join('|')})(?![a-z0-9])`, 'g');
+    for (const m of t.matchAll(re)) {
+      const before = t[(m.index ?? 0) - 1];
+      if (before && /[a-z0-9]/.test(before)) continue;
+      hits.push({ store, start: m.index ?? 0, end: (m.index ?? 0) + m[0].length });
+    }
+  });
+  const distinct = new Set(hits.map((h) => h.store.id));
+  if (distinct.size !== 1) return null;
+  const first = hits[0]!;
+  return { store: first.store, start: first.start, end: first.end };
+}
+
+/** The question without the words that name the store (they are not product words). */
+export function withoutStore(text: string, mention: { start: number; end: number } | null) {
+  if (!mention) return text;
+  const raw = text.normalize('NFC');
+  return raw.slice(0, mention.start) + ' '.repeat(mention.end - mention.start) + raw.slice(mention.end);
+}
