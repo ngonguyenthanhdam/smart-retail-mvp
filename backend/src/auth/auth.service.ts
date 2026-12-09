@@ -132,6 +132,11 @@ export class AuthService implements OnModuleInit {
     return expires !== undefined && expires > Date.now();
   }
 
+  /** Password reset: forget earlier failed sign-ins of this account so the new password works at once. */
+  clearLoginLockout(id: string) {
+    this.lockout.succeed(`#account:${id}`);
+  }
+
   async currentUser(id: string): Promise<AuthenticatedUser> {
     const user = this.normalize(await this.findAccount(id));
     if (!user) throw new UnauthorizedException();

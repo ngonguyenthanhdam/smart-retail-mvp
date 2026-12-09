@@ -369,4 +369,48 @@ test('Password recovery API with a mocked mail transport', { timeout: 90_000 }, 
     const login = await post('/auth/login', { identifier: user.username, password });
     assert.equal(login.status, 200);
   });
+
+  await t.test('An email typed in another letter case still receives the reset link', async () => {
+    const user = await createUser('mixed_case');
+    const before = messages.length;
+    const response = await post('/auth/forgot-password', { email: user.email.toUpperCase() });
+    assert.equal(response.status, 200);
+    assert.equal(messages.length, before + 1);
+    assert.equal(messages.at(-1).email, user.email);
+    assert.equal(new URL(messages.at(-1).resetUrl).origin, process.env.FRONTEND_ORIGIN);
+  });
+
+  await t.test(
+    'An internal account cannot be reset through the public storefront; the link still works locally',
+    async () => {
+      const user = await createUser('storefront_admin');
+      const token = await requestToken(user);
+      const response = await fetch(`${baseUrl}/auth/reset-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: process.env.FRONTEND_ORIGIN,
+          'x-retailsense-channel': 'storefront',
+        },
+        body: JSON.stringify({ token, newPassword: randomBytes(24).toString('hex') }),
+      });
+      assert.equal(response.status, 403);
+      assert.equal((await response.json()).code, 'STOREFRONT_CUSTOMER_ONLY');
+      await assertPasswordUnchanged(user);
+      assert.equal((await reset(token)).status, 200);
+    },
+  );
+
+  await t.test('A successful reset clears the sign-in lock left by earlier wrong passwords', async () => {
+    const user = await createUser('locked_then_reset');
+    for (let attempt = 0; attempt < 5; attempt++)
+      await post('/auth/login', { identifier: user.username, password: 'wrong-password-123' });
+    const locked = await post('/auth/login', { identifier: user.username, password: originalPassword });
+    assert.equal(locked.status, 429);
+    const token = await requestToken(user);
+    const newPassword = randomBytes(24).toString('hex');
+    assert.equal((await reset(token, newPassword)).status, 200);
+    const login = await post('/auth/login', { identifier: user.username, password: newPassword });
+    assert.equal(login.status, 200);
+  });
 });

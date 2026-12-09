@@ -28,8 +28,12 @@ export class AuthController {
   @Post('reset-password')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
-  async resetPassword(@Body() body: unknown, @Res({ passthrough: true }) response: Response) {
-    const result = await this.passwords.reset(body);
+  async resetPassword(
+    @Body() body: unknown,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.passwords.reset(body, isStorefrontRequest(request.headers));
     response.clearCookie(
       AUTH_COOKIE,
       authCookieOptions(this.config.getOrThrow<boolean>('AUTH_COOKIE_SECURE')),

@@ -8,6 +8,7 @@ import { useState, useSyncExternalStore, type FormEvent } from 'react';
 import { useAuth } from '@/components/auth-provider';
 
 import { AuthRequestError, resetPassword } from '@/lib/auth';
+import { vi as errorCopy } from '@/i18n/messages/errors';
 
 function createResetTokenStore() {
   let token: string | null = null;
@@ -76,6 +77,9 @@ export function ResetPasswordForm() {
     } catch (requestError) {
       if (requestError instanceof AuthRequestError && requestError.status === 400) {
         setRejectedToken(token);
+      } else if (requestError instanceof AuthRequestError && requestError.code === 'STOREFRONT_CUSTOMER_ONLY') {
+        // Internal account link opened on the public site: it still works on the store computer.
+        setError(errorCopy.codes.STOREFRONT_CUSTOMER_ONLY);
       } else {
         setError(vi.auth.resetFailed);
       }

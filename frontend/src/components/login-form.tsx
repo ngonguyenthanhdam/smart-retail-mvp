@@ -8,6 +8,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useAuth } from '@/components/auth-provider';
 
 import { AuthRequestError } from '@/lib/auth';
+import { vi as errorCopy } from '@/i18n/messages/errors';
 import { AuthAlternatives, AuthShell, PasswordInput } from '@/components/auth-shell';
 
 export function LoginForm() {
@@ -51,6 +52,9 @@ export function LoginForm() {
         const until = Date.now() + (requestError.retryAfterSeconds ?? 300) * 1000;
         setLocks((current) => ({ ...current, [identifier.trim().toLowerCase()]: until }));
         setNow(Date.now());
+      } else if (requestError instanceof AuthRequestError && requestError.code === 'STOREFRONT_CUSTOMER_ONLY') {
+        // Admin / manager / staff on the public (ngrok) site: explain instead of a generic failure.
+        setError(errorCopy.codes.STOREFRONT_CUSTOMER_ONLY);
       } else if (requestError instanceof AuthRequestError && (requestError.status === 401 || requestError.status === 400)) {
         const left = requestError.remainingAttempts;
         setError(left !== undefined && left < 5 ? [vi.auth.invalidCredentials, vi.auth.attemptsLeft(left)] : vi.auth.invalidCredentials);
