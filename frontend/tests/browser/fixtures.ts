@@ -408,3 +408,10 @@ export async function mockApi(
   });
   return { writes, unknown };
 }
+
+/** The AI Center Training data tab is hidden by default; tests that use it show it first. */
+export async function showTrainingTab(page: Page) {
+  await page.addInitScript(() =>
+    window.localStorage.setItem('retailsense.aiCenter.trainingTabVisible', '1'),
+  );
+}

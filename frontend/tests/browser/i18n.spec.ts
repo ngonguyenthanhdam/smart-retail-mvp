@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { mockApi, product, store, unit, account } from './fixtures';
+import { mockApi, product, store, unit, account, showTrainingTab } from './fixtures';
 import type { Page } from '@playwright/test';
 
 const renderingErrors = new WeakMap<Page, string[]>();
@@ -114,6 +114,7 @@ test('AI results and every analysis chart keep raw unit selection and display kg
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await mockApi(page);
+  await showTrainingTab(page);
   await page.goto('/ai-center');
   await page.getByRole('button', { name: 'English', exact: true }).click();
   // Prompt 03: the training workflow sits in the Training data tab (no show/hide switch).

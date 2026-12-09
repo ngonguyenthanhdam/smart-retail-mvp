@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockRollout } from './rollout-fixtures';
+import { showTrainingTab } from './fixtures';
 
 async function capture(page: Page, key: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -57,6 +58,7 @@ for (const width of [1440, 375]) {
       files: [{ id: 'file-1', name: 'review-sales.csv', status: 'NEEDS_MAPPING', kind: 'SALES', bytes: 1024, rows: 1, mapping: {}, profile: { columns: ['product_id', 'unit_code'], ignoredColumns: [], sample: [{ row: 2, values: { product_id: 'COFFEE', unit_code: 'KG' } }], issueCount: 1 }, issues: [{ code: 'MISSING_REQUIRED_FIELDS', file: 'review-sales.csv', row: 2, column: 'product_id', reason: 'Mapping required', fix: 'Review columns' }] }] };
     await page.route('**/ai-center/datasets', route => route.fulfill({ json: { items: [dataset] } }));
     await page.route('**/ai-center/datasets/data-review', route => route.fulfill({ json: dataset }));
+    await showTrainingTab(page);
     await page.setViewportSize({ width, height: 960 });
     await page.goto('/ai-center');
     await page.getByRole('button', { name: 'English', exact: true }).click();
